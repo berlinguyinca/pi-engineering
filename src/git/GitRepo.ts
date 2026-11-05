@@ -20,7 +20,7 @@ import { ExclusiveFileLock } from "../platform/eventstore/fileLock.ts";
 import { compactStamp } from "../runtime/rotateFile.ts";
 import { emitTelemetry } from "../telemetry/sink.ts";
 import { readOwnerMarker, writeOwnerMarker } from "./ownerMarker.ts";
-import { safeGit } from "./safeGit.ts";
+import { discoverRepo, safeGit } from "./safeGit.ts";
 import { shortHash } from "./shortHash.ts";
 import { shellQuote } from "./trashStore.ts";
 import { removalBlockers } from "./worktreeSafety.ts";
@@ -233,6 +233,38 @@ export function forgetOpenCache(): void {
  * git; it wraps the commands the vertical slice needs: repo detection, worktree
  * creation, diff capture, commit, and status.
  */
+/**
+ * Repair git's answer to `rev-parse --path-format=absolute --git-common-dir`.
+ *
+ * git builds that answer from the process working directory, but Pi spawns git with `-C <repoRoot>`
+ * and no child cwd (see safeGit.ts) and scrubs `PWD`. On macOS, where `/var` is a symlink to
+ * `/private/var`, the answer can come back with the physical prefix applied twice
+ * (`/private/private/var/...`) — a path that does not exist. Everything derived from it (the
+ * administration lock directory, the candidate state directory, the checkpoint journal) then fails
+ * with ENOENT, and the worktree critical section treats that ENOENT as lock contention.
+ *
+ * A reported directory that exists is returned untouched: it is usually Pi's shadow common dir,
+ * which only git knows. A reported path that does not exist is replaced by the layout resolved from
+ * the filesystem — the same realpath'd discovery Pi uses to decide what it may touch. When neither
+ * resolves, the error names the impossible path rather than letting a caller mkdir it.
+ */
+export async function resolveCommonDir(reported: string, repoRoot: string): Promise<string> {
+  const present = async (path: string): Promise<boolean> => {
+    try {
+      await lstat(path);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (await present(reported)) return reported;
+  const layout = discoverRepo(repoRoot);
+  if (layout !== null && layout !== "invalid" && (await present(layout.commonDir))) return layout.commonDir;
+  throw new Error(
+    `git reported the common directory ${reported}, which does not exist, and the layout under ${repoRoot} resolves to nothing usable; the repository's git administration state is unreachable`,
+  );
+}
+
 export class GitRepo {
   private readonly cwd: string;
   private readonly repoRoot: string;
@@ -398,7 +430,7 @@ export class GitRepo {
   async commonDir(): Promise<string> {
     const r = await this.git(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
     if (r.code !== 0) throw new Error(`git common directory lookup failed: ${r.stderr}`);
-    return r.stdout;
+    return resolveCommonDir(r.stdout, this.repoRoot);
   }
 
   private async candidateStateDir(create = true): Promise<string> {
