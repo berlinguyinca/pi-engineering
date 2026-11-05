@@ -14,7 +14,8 @@ import { test } from "node:test";
 import { contextUtilization } from "../../src/aps/context.ts";
 import { AgentProgressSupervisor, type AgentProgressSupervisorOptions } from "../../src/aps/supervisor.ts";
 import type { AgentLoopCandidateEvent, AgentLoopEvent } from "../../src/aps/types.ts";
-import { WorkerActivityAdapter } from "../../src/aps/workerActivity.ts";
+import type { AlignmentSignal } from "../../src/aps/taskAlignment.ts";
+import { driftSignalsEnabled, WorkerActivityAdapter } from "../../src/aps/workerActivity.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 import type { TelemetryNotice } from "../../src/telemetry/sink.ts";
 import { setTelemetrySink } from "../../src/telemetry/sink.ts";
@@ -244,4 +245,37 @@ test("contextUtilization is reported in the event only when usage and budget are
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(noBudget.events.length, 1);
   assert.equal(noBudget.events[0]!.contextUtilization, null);
+});
+
+test("(d) live drift watch stays off unless switched on affirmatively, then flags contract violations", () => {
+  const watch = { allowedScope: ["src/panel/**"], declaredTasks: ["WI-1"], declaredArtifacts: [{ kind: "docs" as const }] };
+  const off = setup({}, { drift: watch }); // PI_TASK_DRIFT_SIGNALS absent
+  emitTool(off.bus, "write", { path: "/home/u/proj/src/other/x.ts" }, "ok");
+  assert.deepEqual(off.adapter.driftSignals, []); // default off: no contract evaluation at all
+
+  for (const value of [undefined, "", "0", "false", "ture", "off", "1x"]) assert.equal(driftSignalsEnabled({ PI_TASK_DRIFT_SIGNALS: value }), false);
+  for (const value of ["1", "true", "TRUE", "On", " on ", "YES"]) assert.equal(driftSignalsEnabled({ PI_TASK_DRIFT_SIGNALS: value }), true);
+
+  const seen: AlignmentSignal[] = [];
+  const on = setup({}, { drift: watch, env: { PI_TASK_DRIFT_SIGNALS: "1" }, onDrift: (signal) => seen.push(signal) });
+  const expanded = setup({}, { drift: { ...watch, declaredTasks: ["WI-2"] }, env: { PI_TASK_DRIFT_SIGNALS: "1" } });
+  emitTool(on.bus, "write", { path: "/home/u/proj/src/panel/Feed.ts" }, "ok"); // in scope, but no source artifact declared
+  emitTool(on.bus, "read", { path: "/home/u/proj/src/other/x.ts" }, "ok"); // read-only investigation stays silent
+  emitTool(on.bus, "write", { path: "/home/u/proj/src/panel/Feed.ts" }, "ok"); // repeat collapses to first observation
+  assert.deepEqual(on.adapter.driftSignals.map((s) => [s.kind, s.subject, s.iteration]), [["undeclared_artifact", "src/panel/Feed.ts", 0]]);
+  assert.deepEqual(seen.map((s) => s.subject), ["src/panel/Feed.ts"]); // the sink rides the same signal
+  assert.equal(on.adapter.actions.length, 3); // the action log itself is unchanged by the watch
+  emitTool(expanded.bus, "write", { path: "/home/u/proj/src/panel/Feed.ts" }, "ok");
+  assert.deepEqual(expanded.adapter.driftSignals.map((s) => s.kind), ["task_expansion", "undeclared_artifact"]); // every kind rides the live path
+});
+
+test("(e) a failing drift sink never breaks the observed session", () => {
+  const on = setup({}, {
+    drift: { allowedScope: ["src/panel/**"], declaredTasks: ["WI-1"], declaredArtifacts: [{ kind: "docs" as const }] },
+    env: { PI_TASK_DRIFT_SIGNALS: "true" },
+    onDrift: () => { throw new Error("sink exploded"); },
+  });
+  emitTool(on.bus, "write", { path: "/home/u/proj/src/panel/Feed.ts" }, "ok");
+  assert.equal(on.adapter.driftSignals.length, 1);
+  assert.equal(on.adapter.actions.length, 1);
 });
