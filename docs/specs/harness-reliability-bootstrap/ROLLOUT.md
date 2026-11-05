@@ -2,6 +2,20 @@
 
 Written read-only on base `fc471225`. Every flag name below was opened in source at that commit and is cited `file:line`; every number comes from a file I read. Where no flag exists the row says **no flag — revert**. Nothing here turns on new recovery by default.
 
+**Path key** — rows below cite some files by basename; those resolve at this commit as follows (this repository has more than one file of each of these names, so the bare name alone is not a path). Every mapping below was produced by `find src scripts -name <basename>` at `fc471225`; nothing was inferred from the row it belongs to.
+
+| Bare cite | Actual path | Same name also at |
+| --- | --- | --- |
+| `executor.ts` | `src/plannerWorker/executor.ts` | `src/bar/executor.ts` |
+| `contract.ts` | `src/plannerWorker/contract.ts` | `src/cav/contract.ts`, `src/runtime/host/contract.ts` |
+| `entry.ts` | `src/runtime/host/entry.ts` | — |
+| `resultGate.ts` | `src/bootstrap/resultGate.ts` | — |
+| `stateDir.ts` | `src/runtime/isolation/stateDir.ts` | — |
+| `missionPlanner.ts` | `src/orchestration/missionPlanner.ts` | — |
+| `resilientStream.ts`, `resilientInference.ts`, `resilientStreamOptin.ts`, `resilienceConfig.ts` | `src/inference/…` | — |
+| `errorReader.ts`, `errorAggregate.ts`, `evidenceBundle.ts` | `src/incidents/…` | — |
+| `diagnose-errors.ts` | `scripts/diagnose-errors.ts` | — ; its tests are `test/unit/diagnose-errors-cli.test.ts` and `test/unit/diagnose-errors-command.test.ts` (no `scripts/diagnose-errors.test.ts` exists) |
+
 ## 0. Two corrections to the facts handed to this task
 
 | Handed fact | What the source / filesystem actually shows |
@@ -39,7 +53,7 @@ Written read-only on base `fc471225`. Every flag name below was opened in source
 | Unit suite, raw `npm-test` log | **210** `✖` lines, **2971** `✔` lines, 3550 lines, **no summary line recorded** (0 `ℹ` matches) — so totals are line counts, not runner-reported | `docs/specs/harness-reliability-bootstrap-20261103/BASELINE-unit-suite-at-c349613b.txt` — **never committed, so not present in this checkout**; counts read from the untracked copy in the conductor worktree (§0) |
 | Full suite at bootstrap start | tests 4079, pass 3761, **fail 315**, skipped 3 — with a runner summary | `docs/specs/harness-reliability-bootstrap-20261103/B00/logs/04-npm-test.out:26754-26761`, at `0b86fc127578422d81551abcf1b20d5eab5f86bb` (`B00/logs/02-git-rev-parse.out`) |
 | Drift detector vs fixture | precision **1**, recall **0.667**, TP 2 / FP 0 / FN 1 / TN 2, `missedIds:["drift-03"]`, 5 tasks | `docs/specs/harness-reliability-bootstrap-20261103/V02/logs/03-runner-output.json`; reproduced byte-identically here by `node --experimental-strip-types scripts/bench-task-drift.ts` (exit 0) |
-| V05 proof set (measured here) | **66 tests / 66 pass / 0 fail** | `node --test --test-force-exit --import ./test/support/isolatedState.ts` over `test/unit/{planner-worker-scope-gate,recovery-optin,gateway-fallback,diagnose-errors-cli,diagnose-errors-command,worker-error-events,session-error-writer,error-reader,recovery-recommend,resolution-evidence}.test.ts` |
+| V05 proof set (measured here) | **72 tests / 72 pass / 0 fail**, `suites 1`, exit 0 — reproduced in two separate worktrees at this base | `node --test --test-force-exit --import ./test/support/isolatedState.ts` over `test/unit/{planner-worker-scope-gate,recovery-optin,gateway-fallback,diagnose-errors-cli,diagnose-errors-command,worker-error-events,session-error-writer,error-reader,recovery-recommend,incident-resolution-evidence}.test.ts`. The tenth file is `incident-resolution-evidence.test.ts`; this row first named `resolution-evidence.test.ts`, **which does not exist** (`ls test/unit/resolution-evidence.test.ts` → no such file; `grep -rln resolution-evidence test` → only `test/unit/incident-resolution-evidence.test.ts`). That draft reported 66 passing because `node --test` **silently skips a nonexistent path when several paths are given** — measured: the nine-real-plus-one-missing command exits 0 with a full pass and prints nothing about the missing path, while the same missing path passed alone exits 1 with `Could not find`. A proof-set command is therefore only as good as its file list: check it against `git ls-files`, never against the exit code. |
 | Herdr diagnostics view | 36 / 36 pass / 0 fail | `591264f9`: `node --test packages/diagnostics-{model,source,timeline,view,route}.test.js packages/task-drift-view.test.js` |
 
 **These drift numbers measure a detector against a hand-labelled fixture, not model quality.** `test/fixtures/harness-drift/README.md:3-6`: "Nothing here is a workload, a benchmark of a model, or a statement about real model quality: it is a **detector-evaluation fixture only**"; `scripts/bench-task-drift.ts:3-5`: "No live models… main() always exits 0 — a missed task is a reported recall miss, and this is a measurement tool, not a gate." Do not read precision 1 as "the harness never over-flags".
