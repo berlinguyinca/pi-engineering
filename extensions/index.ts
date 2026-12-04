@@ -15,6 +15,7 @@ import {
   type ExtensionAPI,
   type ExtensionCommandContext,
   type ExtensionContext,
+  SettingsManager,
   getAgentDir,
 } from "@earendil-works/pi-coding-agent";
 import { hindsightBlackholeOption } from "../src/blackhole/hindsight.ts";
@@ -74,6 +75,7 @@ import { migrateConfiguredPins } from "../src/models/pinMigration.ts";
 import { describeProviderSync, parseCanonicalProviders, planProviderSync } from "../src/models/providerSync.ts";
 import { DEFAULT_PROBE_TIMEOUT_MS, refreshConfiguredProviders } from "../src/models/refresh.ts";
 import { registerModelTabs } from "../src/models/registerModelTabs.ts";
+import { resyncScopedModels, scopeReached } from "../src/models/scopeResync.ts";
 import {
   fetchCanonicalText,
   parseSyncSource,
@@ -1719,6 +1721,39 @@ ${RECOVERY_PROMPT}`;
     };
   }
 
+  /**
+   * Make the running session see what `/model-refresh` just wrote. Pi resolves
+   * `enabledModels` once at startup and `ctx.reload()` neither reloads the model
+   * registry nor re-resolves that scope, so new models stay out of `/model`,
+   * Ctrl+P cycling and the picker until a restart. The registry is refreshed and
+   * the scope re-resolved here (see src/models/scopeResync.ts for the limits of
+   * doing that through the extension API). Failures are reported, never thrown:
+   * the configuration is already saved and the reload must still run.
+   */
+  async function syncSessionModels(ctx: ExtensionCommandContext): Promise<string[]> {
+    const lines: string[] = [];
+    try {
+      await ctx.modelRegistry.refresh();
+      const settings = SettingsManager.create(ctx.cwd, dirname(defaultModelsPath()));
+      const models = ctx.modelRegistry.getAvailable();
+      const scope = resyncScopedModels(ctx.scopedModels, settings.getEnabledModels(), models);
+      if (!scopeReached(ctx.scopedModels, scope)) {
+        lines.push("Model scope could not be updated in this session; restart Pi to see new models in /model.");
+      } else if (scope.added.length > 0 || scope.removed.length > 0) {
+        lines.push(`Model scope updated: ${scope.added.length} added, ${scope.removed.length} removed.`);
+      }
+      for (const pattern of scope.unmatched) lines.push(`  enabledModels entry matches no model: ${pattern}`);
+      const provider = settings.getDefaultProvider();
+      const model = settings.getDefaultModel();
+      if (provider && model && !models.some((m) => m.provider === provider && m.id === model)) {
+        lines.push(`  defaultModel ${provider}/${model} is not served; pick one with /model.`);
+      }
+    } catch (err) {
+      lines.push(`Could not update the model scope: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    return lines;
+  }
+
   // ─── /model-refresh: make the configured catalogue match the gateway ─────
   // Model configuration drifts silently and expensively. Measured against a
   // live gateway, a working models.json had one model configured at 1,048,576
@@ -1758,7 +1793,7 @@ ${RECOVERY_PROMPT}`;
       const lines = [...out.lines];
       if (name === "refresh-models") lines.push("(/refresh-models is now /model-refresh; the old name still works.)");
       reload = out.written && !dryRun;
-      if (reload) lines.push("Configuration saved. Reloading Pi…");
+      if (reload) lines.push(...(await syncSessionModels(ctx)), "Configuration saved. Reloading Pi…");
       ctx.ui.notify(lines.join("\n"), out.failed ? "warning" : "info");
     } catch (err) {
       ctx.ui.notify(
@@ -1837,7 +1872,7 @@ ${RECOVERY_PROMPT}`;
             lines.push(`Model refresh failed: ${err instanceof Error ? err.message : String(err)}`);
           }
         }
-        if (written) lines.push("Configuration saved. Reloading Pi…");
+        if (written) lines.push(...(await syncSessionModels(ctx)), "Configuration saved. Reloading Pi…");
         ctx.ui.notify(lines.join("\n"), failed ? "warning" : "info");
       } catch (err) {
         ctx.ui.notify(

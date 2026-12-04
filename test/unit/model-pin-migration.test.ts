@@ -213,3 +213,24 @@ test("an operator alias that shares no name with the id still takes the pin", ()
   // Among aliases that all resolve to it, the most specific name wins.
   assert.equal(aliasForPin("laya-typed-decisions-modality-text-quant-fp16", served), "laya-text");
 });
+
+test("a dangling hand-written default falls back to the base size when no family alias is served", () => {
+  // `qwen3.8-flash_next` left the catalogue and the family alias `qwen3.8` is not
+  // served either (the gateway moved on to a new family); `qwen3.8-flash` is.
+  const catalog: PinCatalog = { aliasOnly: true, ids: new Set(["qwen4", "qwen3.8-flash", "qwen3.8-flash-vision"]) };
+  const settings = `{\n  "defaultProvider": "metabolomics",\n  "defaultModel": "qwen3.8-flash_next"\n}\n`;
+  const plan = planPinMigration(settings, new Map([["metabolomics", catalog]]));
+  assert.match(plan.text, /"defaultModel": "qwen3\.8-flash"/);
+  assert.equal(plan.unresolved.length, 0);
+});
+
+test("a served family alias beats the base-size fallback for a flash_next pin", () => {
+  const settings = `{\n  "defaultProvider": "metabolomics",\n  "defaultModel": "qwen3.8-flash_next"\n}\n`;
+  const both: PinCatalog = { aliasOnly: true, ids: new Set(["qwen3.8", "qwen3.8-flash"]) };
+  assert.match(planPinMigration(settings, new Map([["metabolomics", both]])).text, /"defaultModel": "qwen3\.8"/);
+  const baseOnly: PinCatalog = { aliasOnly: true, ids: new Set(["qwen3.8-flash"]) };
+  assert.match(
+    planPinMigration(settings, new Map([["metabolomics", baseOnly]])).text,
+    /"defaultModel": "qwen3\.8-flash"/,
+  );
+});
