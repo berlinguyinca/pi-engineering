@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ScopedModel } from "@earendil-works/pi-coding-agent";
-import { resyncScopedModels } from "../../src/models/scopeResync.ts";
+import { resyncScopedModels, scopeReached } from "../../src/models/scopeResync.ts";
 
 type ScopeModel = ScopedModel["model"];
 
@@ -66,4 +66,20 @@ test("a frozen scope is reported as not applied rather than throwing", () => {
   const scoped = Object.freeze([{ model: model("p", "a") }]) as readonly ScopedModel[];
   const result = resyncScopedModels(scoped, ["p/*"], [model("p", "a"), model("p", "b")]);
   assert.equal(result.applied, false);
+});
+
+test("a removals-only resync on a copied scope is not reported as reached", () => {
+  const session: ScopedModel[] = [{ model: model("p", "old") }, { model: model("p", "a") }];
+  // Pi hands out a fresh copy on each access: the splice never reaches `session`.
+  const copy = [...session];
+  const result = resyncScopedModels(copy, ["p/*"], [model("p", "a")]);
+  assert.deepEqual(result.added, []);
+  assert.deepEqual(result.removed, ["p/old"]);
+  assert.equal(scopeReached(session, result), false);
+  assert.equal(scopeReached(copy, result), true);
+});
+
+test("a no-op resync counts as reached", () => {
+  const scoped: ScopedModel[] = [{ model: model("p", "a") }];
+  assert.equal(scopeReached(scoped, resyncScopedModels(scoped, undefined, [])), true);
 });

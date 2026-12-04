@@ -30,6 +30,8 @@ export interface ScopeResyncResult {
   removed: string[];
   /** Patterns that match no model in the refreshed registry. */
   unmatched: string[];
+  /** Every `provider/id` key the scope should now hold; empty when nothing was resolved. */
+  resolved: string[];
   /** False when the scope could not be written back (see the module note). */
   applied: boolean;
 }
@@ -43,7 +45,7 @@ export function resyncScopedModels(
   patterns: readonly string[] | undefined,
   models: readonly ScopeModel[],
 ): ScopeResyncResult {
-  const result: ScopeResyncResult = { added: [], removed: [], unmatched: [], applied: true };
+  const result: ScopeResyncResult = { added: [], removed: [], unmatched: [], resolved: [], applied: true };
   if (!patterns || patterns.length === 0) return result;
 
   const previous = new Map(scoped.map((entry) => [modelKey(entry.model), entry]));
@@ -63,6 +65,7 @@ export function resyncScopedModels(
   // empty scope as "unscoped", so keep what the session has rather than guess.
   if (scoped.length === 0 || next.size === 0) return result;
 
+  result.resolved = [...next.keys()];
   result.added = [...next.keys()].filter((key) => !previous.has(key));
   result.removed = [...previous.keys()].filter((key) => !next.has(key));
   try {
@@ -71,4 +74,15 @@ export function resyncScopedModels(
     result.applied = false;
   }
   return result;
+}
+
+/**
+ * Whether `live`, re-read after the resync, holds exactly the resolved scope
+ * (additions and removals). False means the write went to a copy.
+ */
+export function scopeReached(live: readonly ScopedModel[], result: ScopeResyncResult): boolean {
+  if (!result.applied) return false;
+  if (result.resolved.length === 0) return true;
+  const keys = live.map((entry) => modelKey(entry.model));
+  return keys.length === result.resolved.length && result.resolved.every((key, i) => keys[i] === key);
 }

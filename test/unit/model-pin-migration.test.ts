@@ -223,3 +223,14 @@ test("a dangling hand-written default falls back to the base size when no family
   assert.match(plan.text, /"defaultModel": "qwen3\.8-flash"/);
   assert.equal(plan.unresolved.length, 0);
 });
+
+test("a served family alias beats the base-size fallback for a flash_next pin", () => {
+  const settings = `{\n  "defaultProvider": "metabolomics",\n  "defaultModel": "qwen3.8-flash_next"\n}\n`;
+  const both: PinCatalog = { aliasOnly: true, ids: new Set(["qwen3.8", "qwen3.8-flash"]) };
+  assert.match(planPinMigration(settings, new Map([["metabolomics", both]])).text, /"defaultModel": "qwen3\.8"/);
+  const baseOnly: PinCatalog = { aliasOnly: true, ids: new Set(["qwen3.8-flash"]) };
+  assert.match(
+    planPinMigration(settings, new Map([["metabolomics", baseOnly]])).text,
+    /"defaultModel": "qwen3\.8-flash"/,
+  );
+});

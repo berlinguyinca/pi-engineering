@@ -75,7 +75,7 @@ import { migrateConfiguredPins } from "../src/models/pinMigration.ts";
 import { describeProviderSync, parseCanonicalProviders, planProviderSync } from "../src/models/providerSync.ts";
 import { DEFAULT_PROBE_TIMEOUT_MS, refreshConfiguredProviders } from "../src/models/refresh.ts";
 import { registerModelTabs } from "../src/models/registerModelTabs.ts";
-import { resyncScopedModels } from "../src/models/scopeResync.ts";
+import { resyncScopedModels, scopeReached } from "../src/models/scopeResync.ts";
 import {
   fetchCanonicalText,
   parseSyncSource,
@@ -1737,8 +1737,7 @@ ${RECOVERY_PROMPT}`;
       const settings = SettingsManager.create(ctx.cwd, dirname(defaultModelsPath()));
       const models = ctx.modelRegistry.getAvailable();
       const scope = resyncScopedModels(ctx.scopedModels, settings.getEnabledModels(), models);
-      const live = new Set(ctx.scopedModels.map((entry) => `${entry.model.provider}/${entry.model.id}`));
-      if (!scope.applied || scope.added.some((key) => !live.has(key))) {
+      if (!scopeReached(ctx.scopedModels, scope)) {
         lines.push("Model scope could not be updated in this session; restart Pi to see new models in /model.");
       } else if (scope.added.length > 0 || scope.removed.length > 0) {
         lines.push(`Model scope updated: ${scope.added.length} added, ${scope.removed.length} removed.`);

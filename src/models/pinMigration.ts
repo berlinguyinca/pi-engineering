@@ -126,11 +126,11 @@ function pinCandidates(stale: string): string[] {
     const [family, a, b] = stale.split("-");
     if (family && a && b) candidates.push(`${family}-${a}_${b}`);
     if (family && a) candidates.push(`${family}-${a}`);
-    // `flash_next` is a preview build of `flash`: when the preview alias is gone
-    // and no family alias is served (the catalogue has moved on to a new family),
-    // the base size is the nearest model that still answers.
-    if (family && a?.includes("_")) candidates.push(`${family}-${a.split("_")[0]}`);
+    // The family alias wins when it is served. `flash_next` is a preview build of
+    // `flash`, so only when no family alias is served (the catalogue has moved on
+    // to a new family) is the base size the nearest model that still answers.
     if (family) candidates.push(family);
+    if (family && a?.includes("_")) candidates.push(`${family}-${a.split("_")[0]}`);
   }
   return candidates;
 }
