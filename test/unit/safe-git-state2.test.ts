@@ -10,6 +10,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -34,7 +35,9 @@ import {
 
 let root = "";
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "safe-git-state2-"));
+  // Canonical path: the state root is resolved with realpath, and on macOS
+  // $TMPDIR sits behind the /tmp -> /private/tmp symlink.
+  root = realpathSync(mkdtempSync(join(tmpdir(), "safe-git-state2-")));
   stateHooks.stateRoot = join(root, "state");
   mkdirSync(join(root, "home"));
 });

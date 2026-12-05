@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
@@ -51,7 +51,7 @@ describe("WorkspaceManifestResolver path policy", () => {
 
   it("extracts a quoted absolute repository path containing spaces", async () => {
     const launchCwd = await mkdtemp(join(tmpdir(), "pi-eng-meta-"));
-    const container = await mkdtemp(join(tmpdir(), "pi-eng-spaced-"));
+    const container = await realpath(await mkdtemp(join(tmpdir(), "pi-eng-spaced-")));
     const fixture = await makeFixtureRepo();
     const spacedRepo = join(container, "repository with spaces");
     await rename(fixture.root, spacedRepo);
@@ -163,7 +163,7 @@ describe("WorkspaceManifestResolver path policy", () => {
     // The runtime installs itself under <home>/.pi/agent/git/<host>/<owner>/<repo>,
     // so a checkout there is a workspace, while the rest of <home>/.pi stays
     // protected. A fake HOME keeps the check hermetic.
-    const fakeHome = await mkdtemp(join(tmpdir(), "pi-eng-fakehome-"));
+    const fakeHome = await realpath(await mkdtemp(join(tmpdir(), "pi-eng-fakehome-")));
     const agentRepo = join(fakeHome, ".pi", "agent", "git", "example.com", "acme", "fixture");
     const configRepo = join(fakeHome, ".pi", "other", "fixture");
     for (const root of [agentRepo, configRepo]) {
@@ -264,7 +264,7 @@ describe("WorkspaceManifestResolver path policy", () => {
   });
 
   it("accepts an empty Git repository with a valid HEAD during role preflight", async () => {
-    const root = await mkdtemp(join(tmpdir(), "pi-eng-empty-repo-"));
+    const root = await realpath(await mkdtemp(join(tmpdir(), "pi-eng-empty-repo-")));
     cleanup.push(() => rm(root, { recursive: true, force: true }));
     await exec("git", ["init", "-q", root]);
     await exec("git", ["-C", root, "config", "user.email", "test@example.com"]);
@@ -431,7 +431,7 @@ describe("WorkspaceManifestResolver path policy", () => {
   });
 
   it("binds owner/repo request references to child git checkouts when launching from a non-git workspace parent", async () => {
-    const launchCwd = await mkdtemp(join(tmpdir(), "pi-eng-parent-"));
+    const launchCwd = await realpath(await mkdtemp(join(tmpdir(), "pi-eng-parent-")));
     const repoA = await makeFixtureRepo();
     const repoB = await makeFixtureRepo();
     // Move the fixture checkouts so they are immediate children of the parent.
@@ -895,7 +895,7 @@ describe("WorkspaceManifestResolver re-review (PR #106)", () => {
 
   it("an input file outside any repository keeps the launch repository as the target; another repository does not", async () => {
     const [launch, other] = await repos(2);
-    const dir = await mkdtemp(join(tmpdir(), "pi-eng-crash-"));
+    const dir = await realpath(await mkdtemp(join(tmpdir(), "pi-eng-crash-")));
     cleanup.push(() => rm(dir, { recursive: true, force: true }));
     const log = join(dir, "crash.log");
     await writeFile(log, "boom\n");

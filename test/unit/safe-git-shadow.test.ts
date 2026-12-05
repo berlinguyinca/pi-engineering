@@ -13,6 +13,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -32,7 +33,9 @@ import { resetTelemetrySinks, setTelemetrySink } from "../../src/telemetry/sink.
 
 const MODES: GitTrust[] = ["strict", "operator"];
 // a private shadow root for this file alone: other test files running in parallel never add to or remove from it
-const shadowDir = mkdtempSync(join(tmpdir(), "safe-git-shadow-root-"));
+// Canonical path: git writes realpath'd gitdir: files, and on macOS $TMPDIR
+// sits behind the /tmp -> /private/tmp symlink.
+const shadowDir = realpathSync(mkdtempSync(join(tmpdir(), "safe-git-shadow-root-")));
 stateHooks.shadowRoot = shadowDir;
 
 afterEach(() => {
@@ -42,7 +45,7 @@ afterEach(() => {
 });
 
 function lab() {
-  const root = mkdtempSync(join(tmpdir(), "safe-git-shadow-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "safe-git-shadow-")));
   mkdirSync(join(root, "home"));
   const marks = join(root, "M");
   mkdirSync(marks);

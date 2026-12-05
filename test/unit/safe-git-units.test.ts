@@ -8,7 +8,7 @@
 delete process.env.HERDR_DISABLED;
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -153,7 +153,9 @@ test("withoutInjectedConfig removes every way to inject config and nothing else;
 });
 
 function lab() {
-  const root = mkdtempSync(join(tmpdir(), "safe-git-units-"));
+  // Canonical path: discoverRepo answers with git's realpath, and on macOS
+  // $TMPDIR sits behind the /tmp -> /private/tmp symlink.
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "safe-git-units-")));
   mkdirSync(join(root, "home"));
   const marks = join(root, "M");
   mkdirSync(marks);

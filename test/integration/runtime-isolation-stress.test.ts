@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -52,7 +52,9 @@ describe("hostile concurrency", { concurrency: false }, () => {
   });
 
   async function scratch(label: string): Promise<{ root: string; stateDir: string }> {
-    const root = await mkdtemp(join(tmpdir(), `pi-eng-stress-${label}-`));
+    // Canonical path: the runtime binds repos by realpath, and on macOS
+    // $TMPDIR sits behind the /tmp -> /private/tmp symlink.
+    const root = await realpath(await mkdtemp(join(tmpdir(), `pi-eng-stress-${label}-`)));
     const stateDir = await makeStateDir(`stress-${label}-state`);
     cleanup.push(root, stateDir);
     return { root, stateDir };

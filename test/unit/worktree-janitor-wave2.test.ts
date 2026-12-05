@@ -8,6 +8,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  realpath,
   rename,
   rm,
   stat,
@@ -675,7 +676,9 @@ const OLD = new Date("2020-01-01T00:00:00Z");
 /** A fixture repo inside its own parent directory, so sibling `.pi-eng-trash` dirs never touch other tests (or $TMPDIR). */
 async function isolatedFixture(): Promise<{ root: string; cleanup: () => Promise<void> }> {
   const inner = await makeFixtureRepo();
-  const parent = await mkdtemp(join(tmpdir(), "pi-eng-iso-"));
+  // Canonical path: GitRepo.open answers with git's realpath, and on macOS
+  // $TMPDIR sits behind the /tmp -> /private/tmp symlink.
+  const parent = await realpath(await mkdtemp(join(tmpdir(), "pi-eng-iso-")));
   const root = join(parent, "repo");
   await rename(inner.root, root);
   return { root, cleanup: () => rm(parent, { recursive: true, force: true }) };

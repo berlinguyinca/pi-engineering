@@ -101,28 +101,32 @@ function isBusy(error: unknown): boolean {
  * read-then-write cannot be interleaved by another process). A busy write lock
  * is retried with jitter until MAX_SYNC_BLOCK_MS has passed in total, then
  * SqliteBusyError is thrown: the main thread is never blocked longer than that
- * (plus one statement's busy_timeout).
+ * (plus one jitter pause).
  */
 export function immediate<T>(db: Database, fn: () => T, budgetMs = MAX_SYNC_BLOCK_MS): T {
   const started = Date.now();
   // The connection's own setting (openDatabase may have been given another one).
   const configured = busyTimeoutOf(db);
   for (let attempt = 1; ; attempt++) {
+    // node:sqlite's busy_timeout is not a hard wall-clock bound: Node 26
+    // retries a locked BEGIN internally for roughly 2.6x the configured value
+    // (measured: 2000 -> ~5.5 s). So BEGIN waits zero here and this bounded
+    // retry loop owns the budget on every Node release.
+    db.exec("PRAGMA busy_timeout = 0");
+    let busyError: unknown;
+    let begun = false;
     try {
-      // SQLite's own wait inside BEGIN must fit the remaining budget too.
-      const wait = Math.max(1, Math.min(budgetMs - (Date.now() - started), configured));
-      const narrowed = wait < configured;
-      if (narrowed) db.exec(`PRAGMA busy_timeout = ${wait}`);
-      try {
-        db.exec("BEGIN IMMEDIATE");
-      } finally {
-        if (narrowed) db.exec(`PRAGMA busy_timeout = ${configured}`);
-      }
+      db.exec("BEGIN IMMEDIATE");
+      begun = true;
     } catch (error) {
-      if (!isBusy(error)) throw error;
+      busyError = error;
+    }
+    db.exec(`PRAGMA busy_timeout = ${configured}`);
+    if (!begun) {
+      if (!isBusy(busyError)) throw busyError;
       const waited = Date.now() - started;
       const pause = Math.min(5 + Math.floor(Math.random() * 20 * attempt), 100);
-      if (waited + pause >= budgetMs) throw new SqliteBusyError(waited, error);
+      if (waited + pause >= budgetMs) throw new SqliteBusyError(waited, busyError);
       sleepSync(pause);
       continue;
     }
