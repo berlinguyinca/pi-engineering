@@ -478,14 +478,16 @@ describe("workspace authority corpus (PR #106 final reviews)", () => {
       return repo.root;
     };
     const [L, T, R, R2] = [await make(), await make(), await make(), await make()];
-    const spacedParent = await mkdtemp(join(tmpdir(), "pi-eng-corpus-spaced-"));
+    // Canonical paths: the resolver canonicalizes with realpath, and on macOS
+    // $TMPDIR sits behind the /tmp -> /private/tmp symlink.
+    const spacedParent = await realpath(await mkdtemp(join(tmpdir(), "pi-eng-corpus-spaced-")));
     const S = join(spacedParent, "repo with spaces");
     await rename(await make(), S);
-    const D = await mkdtemp(join(tmpdir(), "pi-eng-corpus-data-"));
+    const D = await realpath(await mkdtemp(join(tmpdir(), "pi-eng-corpus-data-")));
     const F = join(D, "crash.log");
     await writeFile(F, "boom\n");
     await mkdir(join(R!, "src"), { recursive: true });
-    const linkParent = await mkdtemp(join(tmpdir(), "pi-eng-corpus-link-"));
+    const linkParent = await realpath(await mkdtemp(join(tmpdir(), "pi-eng-corpus-link-")));
     const LN = join(linkParent, "to-ref");
     await symlink(R!, LN, "dir");
     disposers.push(

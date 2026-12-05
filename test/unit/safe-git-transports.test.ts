@@ -10,7 +10,16 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -32,7 +41,9 @@ const prior: Record<string, string | undefined> = {};
 const KEYS = ["HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"];
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "safe-git-transports-"));
+  // Canonical path: safeGit keys pins and safe.directory checks by realpath,
+  // and on macOS $TMPDIR sits behind the /tmp -> /private/tmp symlink.
+  root = realpathSync(mkdtempSync(join(tmpdir(), "safe-git-transports-")));
   state = join(root, "state");
   stateHooks.stateRoot = state;
   testHooks.localTransports = false; // the suite default is "on"; these tests are about the refusal

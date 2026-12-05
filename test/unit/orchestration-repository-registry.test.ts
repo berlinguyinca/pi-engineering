@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -62,7 +62,7 @@ function manifest(missionId: string, bindings: RepositoryBinding[]): WorkspaceMa
 
 describe("RepositoryRegistry shared repository opens", () => {
   it("opens a repository bound by many manifests once per runtime", async () => {
-    const root = await mkdtemp(join(tmpdir(), "pi-eng-registry-"));
+    const root = await realpath(await mkdtemp(join(tmpdir(), "pi-eng-registry-")));
     const opened = fakeOpened(root);
     const calls: OpenCall[] = [];
     const registry = new RepositoryRegistry({
@@ -82,8 +82,8 @@ describe("RepositoryRegistry shared repository opens", () => {
   });
 
   it("still opens distinct roots separately and keeps per-binding context", async () => {
-    const rootA = await mkdtemp(join(tmpdir(), "pi-eng-registry-a-"));
-    const rootB = await mkdtemp(join(tmpdir(), "pi-eng-registry-b-"));
+    const rootA = await realpath(await mkdtemp(join(tmpdir(), "pi-eng-registry-a-")));
+    const rootB = await realpath(await mkdtemp(join(tmpdir(), "pi-eng-registry-b-")));
     const calls: OpenCall[] = [];
     const registry = new RepositoryRegistry({
       openRepo: countingOpenRepo([fakeOpened(rootA), fakeOpened(rootB), fakeOpened(rootA), fakeOpened(rootB)], calls),
@@ -107,7 +107,7 @@ describe("RepositoryRegistry shared repository opens", () => {
   });
 
   it("retries a failed open instead of caching the failure", async () => {
-    const root = await mkdtemp(join(tmpdir(), "pi-eng-registry-retry-"));
+    const root = await realpath(await mkdtemp(join(tmpdir(), "pi-eng-registry-retry-")));
     let attempts = 0;
     const registry = new RepositoryRegistry({
       openRepo: async () => {
@@ -123,7 +123,7 @@ describe("RepositoryRegistry shared repository opens", () => {
   });
 
   it("rejects registration when the repository cannot be opened (unchanged semantics)", async () => {
-    const root = await mkdtemp(join(tmpdir(), "pi-eng-registry-fail-"));
+    const root = await realpath(await mkdtemp(join(tmpdir(), "pi-eng-registry-fail-")));
     const registry = new RepositoryRegistry({ openRepo: async () => null });
     await assert.rejects(
       () => registry.register(manifest("MSN-Z", [binding("repo-z", root)])),
@@ -133,7 +133,7 @@ describe("RepositoryRegistry shared repository opens", () => {
   });
 
   it("concurrent registers for the same root share one in-flight open", async () => {
-    const root = await mkdtemp(join(tmpdir(), "pi-eng-registry-conc-"));
+    const root = await realpath(await mkdtemp(join(tmpdir(), "pi-eng-registry-conc-")));
     let opens = 0;
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {

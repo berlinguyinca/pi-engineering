@@ -3,10 +3,14 @@
  * response headers for as long as admission plus generation take. Node's
  * global fetch would cut that off after undici's default 300 s headers/body
  * timeouts, a fixed wall clock the mission cannot opt out of. Completions
- * therefore must not depend on the global fetch dispatcher's timeouts.
+ * therefore must not ride the global fetch dispatcher at all: the transport
+ * is node:http(s), and only the caller's `timeoutMs` or `signal` ends it.
  *
- * The test shrinks the process-wide fetch dispatcher's timeouts to 400 ms and
- * has a real local gateway answer after 1.5 s.
+ * The invariant is proven directly — a completion against a real local
+ * gateway that answers after 1.5 s must never touch `globalThis.fetch`.
+ * (Older Node releases let a test shrink the fetch dispatcher's timeouts;
+ * Node 26's fetch keeps its dispatcher internal and never consults the
+ * `undici.globalDispatcher.*` symbols, so that knob is gone.)
  */
 
 import assert from "node:assert/strict";
@@ -14,10 +18,6 @@ import { after, before, test } from "node:test";
 import { chatCompletion } from "../../src/plannerWorker/gateway.ts";
 import { type GatewayServer, startGatewayServer } from "../support/gatewayServer.ts";
 
-const DISPATCHER = Symbol.for("undici.globalDispatcher.1");
-type Dispatcher = { constructor: new (opts: Record<string, number>) => unknown };
-const globals = globalThis as unknown as Record<symbol, Dispatcher | undefined>;
-let original: Dispatcher | undefined;
 let server: GatewayServer;
 
 before(async () => {
@@ -28,37 +28,27 @@ before(async () => {
       return { content: "finally" };
     },
   });
-  // Materialise fetch's global dispatcher, then swap in one with tiny timeouts.
-  await fetch(`${server.baseUrl}/models`).then((r) => r.text());
-  original = globals[DISPATCHER];
-  assert.ok(original, "node's fetch has a global undici dispatcher");
-  globals[DISPATCHER] = new original.constructor({ headersTimeout: 400, bodyTimeout: 400 }) as Dispatcher;
 });
 
 after(async () => {
-  globals[DISPATCHER] = original;
   await server.close();
 });
 
-test("a completion whose headers arrive after the fetch dispatcher's timeouts still completes", async () => {
-  // The knob is live: plain fetch now gives up on the slow gateway.
-  await assert.rejects(
-    fetch(`${server.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        model: "slow",
-        messages: [
-          { role: "system", content: "s" },
-          { role: "user", content: "u" },
-        ],
-      }),
-    }).then((r) => r.text()),
-    (err: unknown) => (err as { cause?: { code?: string } }).cause?.code === "UND_ERR_HEADERS_TIMEOUT",
-  );
-  const out = await chatCompletion({ baseUrl: server.baseUrl }, { model: "slow", system: "s", user: "u" });
-  assert.equal(out.ok, true, out.ok ? "" : out.message);
-  assert.equal(out.ok && out.content, "finally");
+test("a completion against a slow gateway completes without riding the global fetch dispatcher", async () => {
+  const realFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = ((...args: Parameters<typeof fetch>) => {
+    fetchCalls++;
+    return realFetch(...args);
+  }) as typeof fetch;
+  try {
+    const out = await chatCompletion({ baseUrl: server.baseUrl }, { model: "slow", system: "s", user: "u" });
+    assert.equal(out.ok, true, out.ok ? "" : out.message);
+    assert.equal(out.ok && out.content, "finally");
+    assert.equal(fetchCalls, 0, "the completion must not ride the global fetch dispatcher");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
 
 test("the caller's signal still ends a completion", async () => {

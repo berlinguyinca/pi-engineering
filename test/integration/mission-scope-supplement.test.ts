@@ -23,7 +23,7 @@
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -103,7 +103,9 @@ let blockedId: string;
 let requestBefore: string;
 
 before(async () => {
-  parent = await mkdtemp(join(tmpdir(), "pi-eng-629-parent-"));
+  // Canonical path: the resolver canonicalizes with realpath, and on macOS
+  // $TMPDIR sits behind the /tmp -> /private/tmp symlink.
+  parent = await realpath(await mkdtemp(join(tmpdir(), "pi-eng-629-parent-")));
   app = join(parent, "app");
   await makeCheckout(app);
   runtime = await EngineeringRuntime.open({ cwd: parent, worker: new FakeWorkerExecutor({}) });

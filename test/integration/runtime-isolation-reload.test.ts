@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
-import { cp, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, describe, it } from "node:test";
@@ -26,7 +26,9 @@ async function reloadedModules(): Promise<{
   EngineeringRuntime: typeof EngineeringRuntime;
   RuntimeSession: typeof RuntimeSession;
 }> {
-  const dir = await mkdtemp(join(tmpdir(), "pi-eng-reload-"));
+  // Canonical path: the ESM loader answers module URLs with realpath, and on
+  // macOS $TMPDIR sits behind the /tmp -> /private/tmp symlink.
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "pi-eng-reload-")));
   await cp(join(REPO_ROOT, "src"), join(dir, "src"), { recursive: true });
   await cp(join(REPO_ROOT, "package.json"), join(dir, "package.json"));
   await symlink(join(REPO_ROOT, "node_modules"), join(dir, "node_modules"), "dir");
@@ -46,7 +48,7 @@ describe("in-process reload of Pi Engineering", () => {
   });
 
   it("keeps the session, its single writer and its ownership across a reload while work is active", async () => {
-    const root = await mkdtemp(join(tmpdir(), "pi-eng-reload-repo-"));
+    const root = await realpath(await mkdtemp(join(tmpdir(), "pi-eng-reload-repo-")));
     cleanup.push(root);
     const repo = await makeGitRepo(join(root, `repo-${randomUUID().slice(0, 8)}`));
     await mkdir(join(repo, ".pi-eng"), { recursive: true });
@@ -112,7 +114,7 @@ describe("in-process reload of Pi Engineering", () => {
   });
 
   it("hands the session's long-lived objects to the reloaded code: registry instance and heartbeat driver", async () => {
-    const root = await mkdtemp(join(tmpdir(), "pi-eng-reload-takeover-"));
+    const root = await realpath(await mkdtemp(join(tmpdir(), "pi-eng-reload-takeover-")));
     cleanup.push(root);
     const repo = await makeGitRepo(join(root, `repo-${randomUUID().slice(0, 8)}`));
     const before = await EngineeringRuntime.open({ cwd: repo, worker: new FakeWorkerExecutor({}) });
