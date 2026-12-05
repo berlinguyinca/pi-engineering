@@ -7,13 +7,7 @@
   "engines": {
     "node": ">=22.18 <26"
   },
-  "keywords": [
-    "pi-package",
-    "engineering",
-    "orchestration",
-    "ledger",
-    "agent"
-  ],
+  "keywords": ["pi-package", "engineering", "orchestration", "ledger", "agent"],
   "exports": {
     ".": "./src/index.ts"
   },
@@ -63,9 +57,7 @@
     "typescript": "^5.6.0"
   },
   "pi": {
-    "extensions": [
-      "./src/runtime/host/entry.ts"
-    ]
+    "extensions": ["./src/runtime/host/entry.ts"]
   },
   "piEngineering": {
     "runtimeApi": 1,

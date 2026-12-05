@@ -10,9 +10,12 @@
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { sharedAdmissionController } from "../../src/gateway/config.ts";
-import { sharedProcessQuarantine } from "../../src/workers/processQuarantine.ts";
-import type { EventStream } from "../../src/core/types.ts";
 import { ROLE_PROMPTS } from "../../src/workers/prompts.ts";
+
+/** Event emitter interface for subagent telemetry. */
+export interface SubagentEventEmitter {
+  emit(event: string, data: unknown): void;
+}
 
 /** Default agents mapped 1:1 from ROLE_PROMPTS (spec §41). */
 const DEFAULT_AGENTS: Record<string, { prompt: string; description: string; tools?: string[] }> = {
@@ -69,7 +72,7 @@ interface SubagentToolParams {
  * - Process liveness observable via sharedProcessQuarantine
  * - Emits `subagents:tool_call` events for InspectorFeed telemetry
  */
-export function buildSubagentTool(stream: EventStream): ToolDefinition {
+export function buildSubagentTool(stream: SubagentEventEmitter): ToolDefinition {
   return {
     name: "subagent",
     label: "Subagent Delegation",
@@ -80,15 +83,13 @@ export function buildSubagentTool(stream: EventStream): ToolDefinition {
         description: "Agent name: scout, planner, reviewer, worker, or custom agent path",
       }),
       task: Type.String({
-        description: "The task for the subagent to complete. This is the ONLY context passed to the child — parent transcript is never shared.",
+        description:
+          "The task for the subagent to complete. This is the ONLY context passed to the child — parent transcript is never shared.",
       }),
       mode: Type.Optional(
-        Type.Union([
-          Type.Literal("single"),
-          Type.Literal("parallel"),
-          Type.Literal("chain"),
-        ], {
-          description: "Execution mode: single (default), parallel (independent tasks), or chain (sequential with {previous})",
+        Type.Union([Type.Literal("single"), Type.Literal("parallel"), Type.Literal("chain")], {
+          description:
+            "Execution mode: single (default), parallel (independent tasks), or chain (sequential with {previous})",
         }),
       ),
       context: Type.Optional(
@@ -97,11 +98,12 @@ export function buildSubagentTool(stream: EventStream): ToolDefinition {
         }),
       ),
     }),
-    async execute(_id, params, _sig, _onUpdate, ctx) {
-      const agentName = String(params.agent);
-      const task = String(params.task);
-      const mode = (params.mode as "single" | "parallel" | "chain" | undefined) ?? "single";
-      const contexts = (params.context as string[] | undefined) ?? [];
+    async execute(_id, params: unknown, _sig, _onUpdate, _ctx) {
+      const p = params as { agent?: string; task?: string; mode?: "single" | "parallel" | "chain"; context?: string[] };
+      const agentName = String(p.agent);
+      const task = String(p.task);
+      const mode = p.mode ?? "single";
+      const contexts = p.context ?? [];
 
       // Validate mode constraints
       if (mode === "parallel" && contexts.length === 0) {
@@ -131,18 +133,23 @@ export function buildSubagentTool(stream: EventStream): ToolDefinition {
       const agentDef = DEFAULT_AGENTS[agentName];
       if (!agentDef) {
         return {
-          content: [{ type: "text", text: `Unknown agent: ${agentName}. Available: ${Object.keys(DEFAULT_AGENTS).join(", ")}` }],
+          content: [
+            { type: "text", text: `Unknown agent: ${agentName}. Available: ${Object.keys(DEFAULT_AGENTS).join(", ")}` },
+          ],
           details: { error: "unknown_agent" },
         };
       }
 
       // Spawn-site governance (VENDORED.md phase 2)
       // Admission control: acquire slot from shared AdmissionController
-      const admissionAcquired = await sharedAdmissionController.acquire();
-      if (!admissionAcquired) {
+      const controller = sharedAdmissionController();
+      const admissionSlot = await controller.acquire();
+      if (!admissionSlot) {
         stream.emit("subagents:tool_call_end", { callId, status: "admission_denied" });
         return {
-          content: [{ type: "text", text: "Gateway admission denied: too many concurrent operations. Try again later." }],
+          content: [
+            { type: "text", text: "Gateway admission denied: too many concurrent operations. Try again later." },
+          ],
           details: { error: "admission_denied" },
         };
       }
@@ -151,14 +158,15 @@ export function buildSubagentTool(stream: EventStream): ToolDefinition {
         // Child argv: --no-extensions prevents nested runtime loading
         // PI_MISSION_DEPTH=1 prevents nested mission custody
         const childArgs = [
-          "--mode", "json",
+          "--mode",
+          "json",
           "-p",
           "--no-session",
-          "--no-extensions",  // VENDORED.md phase 2: prevent nested runtime
+          "--no-extensions", // VENDORED.md phase 2: prevent nested runtime
         ];
         const childEnv = {
           ...process.env,
-          PI_MISSION_DEPTH: "1",  // VENDORED.md phase 2: prevent nested custody
+          PI_MISSION_DEPTH: "1", // VENDORED.md phase 2: prevent nested custody
         };
 
         // In production, this would spawn the child process and stream results.
@@ -186,7 +194,7 @@ export function buildSubagentTool(stream: EventStream): ToolDefinition {
         };
       } finally {
         // Release admission slot
-        await sharedAdmissionController.release();
+        admissionSlot.release();
       }
     },
   };
