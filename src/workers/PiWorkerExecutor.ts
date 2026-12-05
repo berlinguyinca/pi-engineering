@@ -306,7 +306,7 @@ export interface PiWorkerExecutorOptions {
    * `DEFAULT_ROLLOUT_PHASE` (full enforcement + observability).
    */
   rolloutPhase?: import("../aps/rollout.ts").ApsRolloutPhase;
-  /** E06 capture: opens the E05 occurrence sink for one worker session (a writer binds ONE stream, hence a factory). Absent (default) = no capture at all. */
+  /** E06 capture: opens the E05 occurrence sink for one worker session (a writer binds ONE stream, hence a factory). Absent (default) = no capture at all. Production arms it late, through `setWorkerErrorWriter`, because the namespace exists only after the runtime resolves its binding. */
   workerErrorWriter?: (req: WorkerRequest) => ErrorOccurrenceWriter | undefined;
 }
 
@@ -346,8 +346,9 @@ export class PiWorkerExecutor implements WorkerExecutor {
   private readonly escalation: import("../aps/escalation.ts").EscalationOptions | false | undefined;
   /** APS rollout gate (Phase 6). */
   private readonly rollout: import("../aps/rollout.ts").ApsRollout;
-  /** E06 capture-sink factory (`undefined` = capture not armed). */
-  private readonly workerErrorWriter: ((req: WorkerRequest) => ErrorOccurrenceWriter | undefined) | undefined;
+  /** E06 capture-sink factory (`undefined` = capture not armed).
+   * Not readonly: production arms it once the runtime namespace exists, via setWorkerErrorWriter(). */
+  private workerErrorWriter: ((req: WorkerRequest) => ErrorOccurrenceWriter | undefined) | undefined;
   /** APS observability accumulator (Phase 6). */
   readonly observability: import("../aps/observability.ts").ApsObservability = new ApsObservability();
   private modelRuntime: ModelRuntime | undefined;
@@ -439,6 +440,16 @@ export class PiWorkerExecutor implements WorkerExecutor {
   /** Key persisted transcripts by the orchestrator's state worktree, not the candidate cwd. */
   setTranscriptDir(dir: string | undefined): void {
     this.transcriptDir = dir;
+  }
+
+  /**
+   * Arm (or disarm) E06's capture seam after construction, the same way `setTranscriptDir` re-points
+   * transcripts: the namespace a stream lives in is resolved by the runtime, which is later than the
+   * executor is built. Without this, the only supplier of the option is a caller that already has the
+   * namespace, and production has none — so terminal worker failures reach no occurrence sink at all.
+   */
+  setWorkerErrorWriter(factory: ((req: WorkerRequest) => ErrorOccurrenceWriter | undefined) | undefined): void {
+    this.workerErrorWriter = factory;
   }
 
   rearmResilience(patch: {
