@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type {
+  EvidencePolicy,
+  EvidencePolicyInput,
+  EvidencePolicyVerdict,
   RunBackend,
   RunExecutor,
   RunHandle,
   RunOutcome,
+  RunQueue,
   RunRequest,
   RunStatus,
-  EvidencePolicy,
-  EvidencePolicyInput,
-  EvidencePolicyVerdict,
-  RunQueue,
 } from "../../src/work/runExecutor.ts";
 
 describe("RunExecutor interface (MEF Phase 3)", () => {

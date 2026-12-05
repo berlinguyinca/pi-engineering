@@ -121,3 +121,58 @@ test("after mission tool reports unavailable, engineering prompts still produce 
 test("MISSION_UNAVAILABLE_RETRY_TURNS is still exported and positive", () => {
   assert.ok(MISSION_UNAVAILABLE_RETRY_TURNS > 0);
 });
+
+// ─── Regression guard: the directive path is dead even with legacy opt-in ───
+// The Opus review (PR #747) found that the tests above never exercise
+// `legacy_auto_invoke: true`, so a regression that brought the directive back
+// for operators with that flag would ship without a failing test. These tests
+// set the flag and prove the directive is never emitted regardless.
+
+async function withLegacyAutoInvoke<T>(run: () => Promise<T>): Promise<T> {
+  const prior = process.env.PI_ENGINEERING_POLICY;
+  process.env.PI_ENGINEERING_POLICY = JSON.stringify({ execution: { legacy_auto_invoke: true } });
+  try {
+    return await run();
+  } finally {
+    if (prior === undefined) delete process.env.PI_ENGINEERING_POLICY;
+    else process.env.PI_ENGINEERING_POLICY = prior;
+  }
+}
+
+test("REGRESSION: legacy_auto_invoke:true still never emits the Mission directive", async () => {
+  await withLegacyAutoInvoke(async () => {
+    const hook = autoInvokeHandler(loadExtension());
+    const result = (await hook({ type: "before_agent_start", prompt: PROMPT }, { mode: "tui" })) as
+      | { message?: { customType?: string } }
+      | undefined;
+    // The directive must NEVER come back, even when the operator opts in.
+    // This is the exact case the Opus review said was untested.
+    assert.notEqual(
+      result?.message?.customType,
+      "pi-engineering:auto-invoke",
+      "REGRESSION: legacy_auto_invoke:true brought back the Mission directive",
+    );
+  });
+});
+
+test("REGRESSION: legacy_auto_invoke:true with engineering prompt produces only advice or nothing", async () => {
+  await withLegacyAutoInvoke(async () => {
+    const hook = autoInvokeHandler(loadExtension());
+    const result = (await hook({ type: "before_agent_start", prompt: PROMPT }, { mode: "tui" })) as
+      | { message?: { customType?: string; content?: string } }
+      | undefined;
+    if (result?.message) {
+      // If anything is emitted, it must be delegation advice, never a directive
+      assert.equal(
+        result.message.customType,
+        "pi-engineering:delegation",
+        `Expected delegation advice but got ${result.message.customType}`,
+      );
+      // The advice must not tell the model to call the mission tool
+      assert.ok(
+        !result.message.content?.includes("call the `mission` tool"),
+        "Delegation advice must not direct the model to call the mission tool",
+      );
+    }
+  });
+});
