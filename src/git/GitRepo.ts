@@ -20,7 +20,7 @@ import { ExclusiveFileLock } from "../platform/eventstore/fileLock.ts";
 import { compactStamp } from "../runtime/rotateFile.ts";
 import { emitTelemetry } from "../telemetry/sink.ts";
 import { readOwnerMarker, writeOwnerMarker } from "./ownerMarker.ts";
-import { discoverRepo, safeGit } from "./safeGit.ts";
+import { discoverRepo, noOptionalLocks, safeGit } from "./safeGit.ts";
 import { shortHash } from "./shortHash.ts";
 import { shellQuote } from "./trashStore.ts";
 import { removalBlockers } from "./worktreeSafety.ts";
@@ -1577,19 +1577,19 @@ export class GitRepo {
   }
 
   async isClean(): Promise<boolean> {
-    const r = await this.git(["status", "--porcelain"]);
+    const r = await this.git(noOptionalLocks(["status", "--porcelain"]));
     return r.code === 0 && r.stdout.length === 0;
   }
 
   /** Noncritical panel-only best effort; safety decisions use the checked query methods below. */
   async status(): Promise<string> {
-    const r = await this.git(["status", "--short"]);
+    const r = await this.git(noOptionalLocks(["status", "--short"]));
     return r.stdout;
   }
 
   /** Working-tree status inside a specific path (e.g. a candidate worktree). */
   async statusIn(path: string): Promise<string> {
-    const args = ["-C", path, "status", "--short"];
+    const args = noOptionalLocks(["-C", path, "status", "--short"]);
     const r = this.requireQuery(await this.git(args), `status query in ${path}`, args);
     return r.stdout;
   }
@@ -2695,8 +2695,8 @@ export class GitRepo {
     const mergeState = async (): Promise<{ mergeHead: boolean; unmerged: boolean; dirty: boolean }> => {
       const [mergeHead, unmerged, status] = await Promise.all([
         this.git(["-C", candidate.path, "rev-parse", "-q", "--verify", "MERGE_HEAD"]),
-        this.git(["-C", candidate.path, "diff", "--name-only", "--diff-filter=U"]),
-        this.git(["-C", candidate.path, "status", "--porcelain", "--untracked-files=all"]),
+        this.git(noOptionalLocks(["-C", candidate.path, "diff", "--name-only", "--diff-filter=U"])),
+        this.git(noOptionalLocks(["-C", candidate.path, "status", "--porcelain", "--untracked-files=all"])),
       ]);
       return {
         mergeHead: mergeHead.code === 0 && mergeHead.stdout.length > 0,
@@ -2897,7 +2897,7 @@ export class GitRepo {
           candidateSha,
         };
       }
-      const incumbentStatus = await this.git(["status", "--porcelain", "--untracked-files=all"]);
+      const incumbentStatus = await this.git(noOptionalLocks(["status", "--porcelain", "--untracked-files=all"]));
       const incumbentDirt = incumbentStatus.stdout
         .split("\n")
         .filter((line) => line.length > 0 && !line.startsWith("?? .pi-eng/"))
@@ -3166,7 +3166,7 @@ export class GitRepo {
 
   /** NUL-safe working-tree paths, including both endpoints of renames/copies. */
   async statusPathsIn(path: string): Promise<string[]> {
-    const args = ["-C", path, "status", "--porcelain=v1", "-z", "--untracked-files=all"];
+    const args = noOptionalLocks(["-C", path, "status", "--porcelain=v1", "-z", "--untracked-files=all"]);
     const r = this.requireQuery(
       await this.git(args, {
         preserveStdout: true,
@@ -3218,7 +3218,7 @@ export class GitRepo {
     if (!commit) return paths.length ? [...paths] : ["<unbound-evidence>"];
     const spec = paths.length ? ["--", ...paths] : [];
     const committed = await this.git(["diff", "--name-only", `${commit}..HEAD`, ...spec]);
-    const uncommitted = await this.git(["status", "--porcelain", ...spec]);
+    const uncommitted = await this.git(noOptionalLocks(["status", "--porcelain", ...spec]));
     if (committed.code !== 0 || uncommitted.code !== 0) {
       return paths.length ? [...paths] : ["<git-error>"];
     }

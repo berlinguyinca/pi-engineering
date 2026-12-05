@@ -23,6 +23,7 @@ import type { VerificationProvider } from "../../src/verify/Verifier.ts";
 import { PiWorkerExecutor } from "../../src/workers/PiWorkerExecutor.ts";
 import type { WorkerExecutor, WorkerRequest, WorkerRun } from "../../src/workers/WorkerExecutor.ts";
 import { makeFixtureRepo } from "../fixtures/make-fixture.ts";
+import { repositoryState } from "../support/repoState.ts";
 
 let dogfoodParent: string | undefined;
 
@@ -173,28 +174,6 @@ async function greenFixture() {
 const sameModelRouter: NonNullable<EngineeringRuntimeOptions["roleRouter"]> = {
   route: async (_role, query) => query?.requester,
 };
-
-async function repositoryState(root: string) {
-  const [head, indexTree, status, tracked, untracked] = await Promise.all([
-    exec("git", ["-C", root, "rev-parse", "HEAD"]),
-    exec("git", ["-C", root, "write-tree"]),
-    exec("git", ["-C", root, "status", "--porcelain=v2", "-z"]),
-    exec("git", ["-C", root, "ls-files", "-z"]),
-    exec("git", ["-C", root, "ls-files", "--others", "--exclude-standard", "-z"]),
-  ]);
-  const files = [...new Set([...tracked.stdout.split("\0"), ...untracked.stdout.split("\0")].filter(Boolean))].sort();
-  const worktree = Object.fromEntries(
-    await Promise.all(
-      files.map(async (path) => [
-        path,
-        createHash("sha256")
-          .update(await readFile(join(root, path)))
-          .digest("hex"),
-      ]),
-    ),
-  );
-  return { head: head.stdout.trim(), indexTree: indexTree.stdout.trim(), status: status.stdout, worktree };
-}
 
 async function fakeInstalledPi(status = "COMPLETE") {
   const directory = await mkdtemp(join(resolve(process.cwd(), ".."), "pi-eng-fake-installed-"));

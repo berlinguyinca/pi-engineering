@@ -640,6 +640,19 @@ export function subcommandIndex(args: readonly string[]): number {
   return i;
 }
 
+/**
+ * `--no-optional-locks` for a read-only probe, in the one position git accepts it: as its own option,
+ * before the subcommand (as a sub-command argument it is a usage error, exit 129). A command that only
+ * reports what it read must not become the holder of `.git/index.lock`: `status` and a worktree `diff`
+ * refresh the index and take that lock to write the refreshed copy back, so an unflagged reader both
+ * risks failing on a lock it does not need and blocks the writers around it. Idempotent.
+ */
+export function noOptionalLocks(args: readonly string[]): string[] {
+  if (args.includes("--no-optional-locks")) return [...args];
+  const at = subcommandIndex(args);
+  return [...args.slice(0, at), "--no-optional-locks", ...args.slice(at)];
+}
+
 const DIFFING = new Set(["diff", "show", "log"]);
 /** Network subcommands: refused while the remote URLs differ from the pin or the operator's allow-list. */
 const NETWORK_SUBCOMMANDS = new Set(["fetch", "pull", "push", "ls-remote", "clone", "submodule", "lfs"]);
