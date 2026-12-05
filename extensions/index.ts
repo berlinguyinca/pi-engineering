@@ -187,6 +187,7 @@ import {
 } from "../src/work/summaryText.ts";
 import { mergeWorkGraphs } from "../src/work/types.ts";
 import { PiWorkerExecutor } from "../src/workers/PiWorkerExecutor.ts";
+import { buildSubagentTool } from "./subagent/tool.ts";
 
 /**
  * pi-engineering-runtime — extension entry point.
@@ -1156,12 +1157,15 @@ export default function (pi: ExtensionAPI) {
   // generation-handover case). It cannot prevent Pi's own post-load uniqueness
   // check, which fails the second copy of this runtime from outside the
   // extension — load one runtime per session (docs/usage.md).
-  const registration = registerToolsTolerant(
-    pi as Parameters<typeof registerToolsTolerant>[0],
-    buildCoreTools(resolveServices, {
+  // The subagent delegation tool rides the same tolerant registration: an
+  // operator-installed copy of the upstream example (same tool name) is
+  // skipped with a notice instead of failing session load.
+  const registration = registerToolsTolerant(pi as Parameters<typeof registerToolsTolerant>[0], [
+    ...buildCoreTools(resolveServices, {
       unavailableReason: (cwd) => runtimeOpenFailures.get(cwd) ?? null,
     }),
-  );
+    buildSubagentTool({ events: pi.events }),
+  ]);
   const skippedNotice = describeSkippedTools(registration.skipped);
   if (skippedNotice && typeof pi.on === "function") {
     let announced = false;
