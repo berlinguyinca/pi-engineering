@@ -1,0 +1,104 @@
+# Vendored: subagent engine
+
+## Upstream
+
+- **Package:** `@earendil-works/pi-coding-agent`
+- **Version (pinned):** `1.3.0+diagnostics.795f90e25068`
+- **Path:** `examples/extensions/subagent/` (`index.ts`, `agents.ts`)
+- **License:** MIT (caveat emptor: examples carry the package license; see
+  `extensions/split-view/VENDORED.md` for this repo's vendoring policy)
+- **Upstream SHA256 (at pin):**
+  - `index.ts` → `sha256:1d11858d163e2a3a258af51c1923fc55ad825813acd6224462fd25ad61f5401b`
+  - `agents.ts` → `sha256:cc85ecd33b89aa575bea3d2a9a9da7654a6305da4de02e5041aa5342a1de29b4`
+
+## Vendoring approach
+
+The upstream example is a standalone extension entry point
+(`export default function (pi: ExtensionAPI)`). pi-engineering needs the same
+engine behind a **core tool** registered through
+`buildCoreTools`/`registerToolsTolerant` (one runtime per session; collision
+with an operator-installed copy of the example must skip with a notice, not
+fail session load). So `index.ts` is vendored as `engine.ts` behind an
+exported factory, and the repo-owned glue lives in `tool.ts`.
+
+- `engine.ts` — upstream `index.ts`, adapted (patch list below)
+- `agents.ts` — upstream `agents.ts`, verbatim (only whitespace/format)
+- `tool.ts` — repo glue (NOT upstream): built-in agents mapped 1:1 from
+  `src/workers/prompts.ts` `ROLE_PROMPTS`, shared gateway admission wiring
+
+Not vendored: upstream `README.md`, `AGENTS.md`, and the optional
+`prompts/*.md` workflow presets (they target upstream's prompt-template
+install flow, which this runtime does not use).
+
+## Patch list (engine.ts)
+
+Every local patch is marked `P#` in the source with a comment.
+
+- **P1 — child argv `--no-extensions`.** The spawn site appends
+  `--no-extensions` so the child `pi` process never loads a second copy of
+  this runtime (one-runtime-per-session rule, `docs/usage.md`).
+- **P2 — child env `PI_MISSION_DEPTH=1`.** Spawn options set
+  `PI_MISSION_DEPTH: "1"` so a child can never take nested mission custody
+  (`src/orchestration/missionMode.ts` depth guard) even if child extension
+  loading were re-enabled in future.
+- **P3 — shared admission.** `runSingleAgent` acquires a slot from an
+  injected `SubagentAdmissionSource` (in production, the shared
+  `AdmissionController` from `src/gateway/config.ts`) before spawning and
+  releases it in `finally` when the child is reaped. A subagent fan-out
+  cannot stampede a busy InferWeave node.
+- **P4 — `subagents:tool_call` events.** `tool_execution_start` events
+  parsed from the child's JSON-mode stdout are re-emitted on the pi event bus
+  as `subagents:tool_call` `{ toolName, input, agent, toolCallId }`, feeding
+  the herdr InspectorFeed subagent lane (`src/runtime/herdr/InspectorFeed.ts`).
+- **P5 — bounded chain handoff.** `{previous}` substitution moved into the
+  exported pure function `applyChainPrevious`, which caps the inserted output
+  at `PER_TASK_OUTPUT_CAP` (50 KB) — INV-001 bounded context. Upstream capped
+  only the model-visible parallel output, not the chain handoff.
+- **P6 — injectable invocation.** `deps.invocation` overrides
+  `getPiInvocation` for deterministic tests (a real executable fixture
+  replaces the child `pi` binary; no mocks).
+- **P7 — factory entry point.** `export default function (pi)` +
+  `pi.registerTool(...)` is replaced by
+  `export function createSubagentTool(deps): ToolDefinition` using
+  `defineTool`. Built-in agents (`deps.builtinAgents`) merge at the LOWEST
+  priority; user/project definitions from discovery always win.
+- **P9 — abort escalation fix.** Upstream guards the post-SIGTERM SIGKILL
+  with `proc.killed`, which Node sets to `true` as soon as the first `kill()`
+  succeeds — so the escalation never fires and a child ignoring SIGTERM hangs
+  the abort path. The vendored engine tracks real process exit instead.
+- **P8 — `formatReadLineRange` shim.** The pinned pi release does not export
+  `formatReadLineRange`; a local equivalent for the read-tool call preview
+  replaces the import.
+
+Type-level adaptations only (no behavior change): `noUncheckedIndexedAccess`
+non-null assertions on provably-in-range indexed reads, a content-part type
+narrow in `getFinalOutput`, biome formatting (tabs → repo 2-space style).
+Several internals were exported for unit tests (`applyChainPrevious`,
+`truncateParallelOutput`, `getFinalOutput`, `MAX_PARALLEL_TASKS`,
+`PER_TASK_OUTPUT_CAP`).
+
+## Security review
+
+- **Command injection:** child is spawned with `shell: false` and an argv
+  array; the task text is passed as a single argv element, never through a
+  shell. No change from upstream.
+- **Context exfiltration:** child runs with the parent's environment plus
+  `PI_MISSION_DEPTH=1`. Upstream behavior retained (the child is a real pi
+  agent by design); the depth marker prevents mission-custody escalation.
+- **Resource bounds:** parallel tasks capped at 8, concurrency 4, per-task
+  model-visible output capped at 50 KB (upstream), chain handoff capped at
+  50 KB (P5), admission slots bound total gateway concurrency (P3).
+- **Prompt files:** upstream writes the agent system prompt to a temp file
+  via `withFileMutationQueue` and unlinks it in `finally` (upstream
+  behavior, unchanged).
+- **Nested runtime:** P1+P2 together close both the extension-loading and
+  mission-custody paths for nesting.
+
+## Refresh procedure
+
+1. Diff upstream `index.ts`/`agents.ts` at the new pin against `engine.ts`
+   (strip the `P#`-marked hunks) and `agents.ts`.
+2. Re-apply the `P#` patches; re-run the sha256 check above against the new
+   pin and update this file.
+3. `npm run typecheck && npx biome check extensions/subagent &&
+   node --test test/unit/subagent-extension.test.ts`.
