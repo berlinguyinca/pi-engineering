@@ -1,0 +1,665 @@
+▶ WorkspaceManifestResolver path policy
+  ✖ authorizes an explicitly named absolute repository instead of the launch cwd (88.885208ms)
+  ✖ deduplicates lexical aliases after canonicalization (83.500459ms)
+  ✖ extracts a quoted absolute repository path containing spaces (81.211458ms)
+  ✖ does not include sentence-ending punctuation in an absolute path (72.79225ms)
+  ✖ ignores a lone slash between two words instead of extracting a filesystem-root candidate (97.794917ms)
+  ✖ ignores a prose token with a slash between two word characters instead of a nonexistent path (94.00075ms)
+  ✖ still extracts a genuine absolute repository path from the request text (73.17775ms)
+  ✖ authorizes multiple explicitly named repositories while selecting one primary binding (143.337084ms)
+  ✔ rejects the protected filesystem root (23.754333ms)
+  ✔ rejects the protected home directory (4.35775ms)
+  ✔ rejects the protected Pi config (3.967708ms)
+  ✔ rejects the protected Codex config (4.119834ms)
+  ✖ authorizes a Pi-managed git checkout under the agent git root instead of refusing it as configuration (95.423709ms)
+  ✔ refuses a nonexistent filesystem target instead of falling back to the launch cwd (8.998417ms)
+  ✔ rejects a symlink that escapes the explicitly named lexical root (82.350875ms)
+  ✖ stops execution when an authorized subdirectory is replaced by a symlink after preflight (73.642958ms)
+  ✖ uses a canonical Git launch cwd only when the request names no absolute path (94.343583ms)
+  ✖ accepts an empty Git repository with a valid HEAD during role preflight (42.020625ms)
+  ✖ isolates identical repo ids by mission and exposes a staged manifest only after activation (134.587291ms)
+  ✖ removes repository membership when a newer exact manifest is activated (73.142708ms)
+  ✖ rejects an async-local repository scope after a newer manifest replaces it (80.583ms)
+  ✖ fails closed when a path has no direct or common-Git active manifest match (137.682416ms)
+  ✖ fails closed when a path matches more than one active manifest (72.250042ms)
+  ✖ restages and activates a durable manifest after bind-before-activate crash (77.527708ms)
+  ✖ binds owner/repo request references to child git checkouts when launching from a non-git workspace parent (143.730916ms)
+  ✔ never widens authority to the parent directory itself when request references do not match child checkouts (38.169167ms)
+  ✖ does not treat a repository path found in repository content as user authorization (158.074917ms)
+  ✖ ignores a quoted filesystem root in prose instead of refusing the mission (session review) (93.8835ms)
+  ✔ refuses an existing non-repository write target instead of falling back to the launch cwd (75.547083ms)
+  ✖ ignores paths named in a negation ('do not touch X') (147.523667ms)
+  ✖ refuses a target whose own sentence carries a restriction word, pointing at directives (final review C) (84.830292ms)
+  ✖ binds a second repository described as read-only as a read root, not a writable repository (188.511583ms)
+✖ WorkspaceManifestResolver path policy (2675.764542ms)
+▶ WorkspaceManifestResolver per-clause path intent (PR #106 review)
+  ✖ reproduction: read-only reference and implement target in one sentence (203.272875ms)
+  ✖ reproduction: target first, then 'keeping X read-only' (208.078541ms)
+  ✖ a restriction word in the target's sentence refuses with the directive hint (Do not stop until X passes its tests) (147.095333ms)
+  ✖ a restriction word in the target's sentence refuses with the directive hint (Don't just read X, fix the bug there) (149.925458ms)
+  ✖ a restriction word in the target's sentence refuses with the directive hint (Never leave X broken: fix the failing build) (162.10075ms)
+  ✖ a restriction word in the target's sentence refuses with the directive hint (Don’t just read X, fix the bug there) (155.147375ms)
+  ✔ refuses instead of falling back to the launch cwd when a named target is not a git repository (72.015209ms)
+  ✔ refuses instead of falling back when every named path is read-only (141.946833ms)
+  ✖ binds the repository of an explicitly named file instead of the launch cwd (136.399583ms)
+  ✖ cannot smuggle a write target past 'do not touch' with a list (292.629167ms)
+  ✖ keeps every path in a read-only list read-only (272.9115ms)
+  ✔ does not let a read-only remark after a comma promote the path to writable (201.811625ms)
+  ✖ separates 'do not modify X' from a write target joined by 'but' (204.87725ms)
+  ✖ recognizes negation hidden behind zero-width or full-width characters (204.987333ms)
+  ✖ classifies quoted paths per clause (215.422208ms)
+  ✖ treats 'X must not be modified' as read-only (218.414083ms)
+  ✔ still refuses a directed mutation into the filesystem root (70.715208ms)
+  ✔ never makes a protected path writable even when it is listed with a real target (137.567334ms)
+✖ WorkspaceManifestResolver per-clause path intent (PR #106 review) (3196.159334ms)
+▶ WorkspaceManifestResolver re-review (PR #106)
+  ✔ never falls back to a launch directory the request excluded (75.882209ms)
+  ✔ refuses a mutation-directed path that does not exist instead of writing the launch repo (156.925875ms)
+  ✖ keeps a non-target path read-only: Leave REF alone and fix TARGET (200.987042ms)
+  ✖ keeps a non-target path read-only: Do not make any changes to REF; fix TARGET (203.138167ms)
+  ✖ keeps a non-target path read-only: REF must stay unchanged. Fix TARGET. (209.373583ms)
+  ✖ keeps a non-target path read-only: Copy the approach of REF, then implement it in TARGET (202.654917ms)
+  ✖ keeps a non-target path read-only: Look at REF and fix the same bug in TARGET (211.723709ms)
+  ✖ a mutation verb with 'from' still targets the path (140.14425ms)
+  ✔ never makes a system or credential directory writable (103.08325ms)
+  ✖ an input file outside any repository keeps the launch repository as the target; another repository does not (158.1225ms)
+✖ WorkspaceManifestResolver re-review (PR #106) (1662.569583ms)
+ℹ tests 60
+ℹ suites 3
+ℹ pass 16
+ℹ fail 44
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 7673.641917
+
+✖ failing tests:
+
+test at test/unit/workspace-manifest.test.ts:24:3
+✖ authorizes an explicitly named absolute repository instead of the launch cwd (88.885208ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-GFCeXh -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-GFCeXh
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:29:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Promise.all (index 0)
+      at async Suite.run (node:internal/test_runner/test:1869:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:38:3
+✖ deduplicates lexical aliases after canonicalization (83.500459ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-1voV30 -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-1voV30
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:43:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:52:3
+✖ extracts a quoted absolute repository path containing spaces (81.211458ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-spaced-5q5DJV/repository with spaces -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-spaced-5q5DJV/repository with spaces
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:64:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:69:3
+✖ does not include sentence-ending punctuation in an absolute path (72.79225ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-63wMg3 -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-63wMg3
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:74:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:79:3
+✖ ignores a lone slash between two words instead of extracting a filesystem-root candidate (97.794917ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + '/private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-a6UDNK'
+  - '/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-a6UDNK'
+  
+      at TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:92:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '/private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-a6UDNK',
+    expected: '/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-a6UDNK',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/unit/workspace-manifest.test.ts:97:3
+✖ ignores a prose token with a slash between two word characters instead of a nonexistent path (94.00075ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + '/private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-rjCi3H'
+  - '/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-rjCi3H'
+  
+      at TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:109:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '/private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-rjCi3H',
+    expected: '/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-rjCi3H',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/unit/workspace-manifest.test.ts:113:3
+✖ still extracts a genuine absolute repository path from the request text (73.17775ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-VM4Hdu -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-VM4Hdu
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:118:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:127:3
+✖ authorizes multiple explicitly named repositories while selecting one primary binding (143.337084ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-S5uVEE -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-S5uVEE
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:133:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:162:3
+✖ authorizes a Pi-managed git checkout under the agent git root instead of refusing it as configuration (95.423709ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + '/private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fakehome-WOuPBH/.pi/agent/git/example.com/acme/fixture'
+  - '/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fakehome-WOuPBH/.pi/agent/git/example.com/acme/fixture'
+  
+      at TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:184:14)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '/private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fakehome-WOuPBH/.pi/agent/git/example.com/acme/fixture',
+    expected: '/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fakehome-WOuPBH/.pi/agent/git/example.com/acme/fixture',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/unit/workspace-manifest.test.ts:234:3
+✖ stops execution when an authorized subdirectory is replaced by a symlink after preflight (73.642958ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-FBLGkK/src -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-FBLGkK/src
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:238:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:256:3
+✖ uses a canonical Git launch cwd only when the request names no absolute path (94.343583ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + '/private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-f3OJZV'
+  - '/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-f3OJZV'
+  
+      at TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:262:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '/private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-f3OJZV',
+    expected: '/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-f3OJZV',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/unit/workspace-manifest.test.ts:266:3
+✖ accepts an empty Git repository with a valid HEAD during role preflight (42.020625ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-empty-repo-YRcrKT -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-empty-repo-YRcrKT
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:274:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:283:3
+✖ isolates identical repo ids by mission and exposes a staged manifest only after activation (134.587291ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-Q2ZiCS -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-Q2ZiCS
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:287:27)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:335:3
+✖ removes repository membership when a newer exact manifest is activated (73.142708ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-jWi0WE -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-jWi0WE
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:338:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:366:3
+✖ rejects an async-local repository scope after a newer manifest replaces it (80.583ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-IVAkrL -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-IVAkrL
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:369:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:387:3
+✖ fails closed when a path has no direct or common-Git active manifest match (137.682416ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-NZotXC -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-NZotXC
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:391:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:400:3
+✖ fails closed when a path matches more than one active manifest (72.250042ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-9qIUiW -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-9qIUiW
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:403:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:411:3
+✖ restages and activates a durable manifest after bind-before-activate crash (77.527708ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-UMKQI3 -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-UMKQI3
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:414:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:433:3
+✖ binds owner/repo request references to child git checkouts when launching from a non-git workspace parent (143.730916ms)
+  Error [WorkspaceScopeError]: Authorized workspace is not inside a Git repository: /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-parent-fLYZIl
+      at WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:434:23)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:444:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:468:3
+✖ does not treat a repository path found in repository content as user authorization (158.074917ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + '/private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-EpPJzO'
+  - '/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-EpPJzO'
+  
+      at TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:477:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '/private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-EpPJzO',
+    expected: '/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-EpPJzO',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/unit/workspace-manifest.test.ts:481:3
+✖ ignores a quoted filesystem root in prose instead of refusing the mission (session review) (93.8835ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + '/private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-mj58Y3'
+  - '/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-mj58Y3'
+  
+      at TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:489:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '/private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-mj58Y3',
+    expected: '/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-mj58Y3',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/unit/workspace-manifest.test.ts:505:3
+✖ ignores paths named in a negation ('do not touch X') (147.523667ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-cxCdUT -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-cxCdUT
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:509:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:520:3
+✖ refuses a target whose own sentence carries a restriction word, pointing at directives (final review C) (84.830292ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-FvJ37e -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-FvJ37e
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:528:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:536:3
+✖ binds a second repository described as read-only as a read root, not a writable repository (188.511583ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-MmGyYy -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-MmGyYy
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:540:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:582:3
+✖ reproduction: read-only reference and implement target in one sentence (203.272875ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-J9AF4J -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-J9AF4J
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:584:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Promise.all (index 0)
+      at async Suite.run (node:internal/test_runner/test:1869:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:593:3
+✖ reproduction: target first, then 'keeping X read-only' (208.078541ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-jnimW7 -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-jnimW7
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:595:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:609:5
+✖ a restriction word in the target's sentence refuses with the directive hint (Do not stop until X passes its tests) (147.095333ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-HSpk0s -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-HSpk0s
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:617:24)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:609:5
+✖ a restriction word in the target's sentence refuses with the directive hint (Don't just read X, fix the bug there) (149.925458ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-D8gos2 -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-D8gos2
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:617:24)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:609:5
+✖ a restriction word in the target's sentence refuses with the directive hint (Never leave X broken: fix the failing build) (162.10075ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-4iMhUO -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-4iMhUO
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:617:24)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:609:5
+✖ a restriction word in the target's sentence refuses with the directive hint (Don’t just read X, fix the bug there) (155.147375ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-ugaaZE -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-ugaaZE
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:617:24)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:643:3
+✖ binds the repository of an explicitly named file instead of the launch cwd (136.399583ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-ri4m4M/src -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-ri4m4M/src
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:645:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:649:3
+✖ cannot smuggle a write target past 'do not touch' with a list (292.629167ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-xizmJS -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-xizmJS
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:655:20)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:669:3
+✖ keeps every path in a read-only list read-only (272.9115ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-AZYUcI -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-AZYUcI
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:671:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:692:3
+✖ separates 'do not modify X' from a write target joined by 'but' (204.87725ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-70nitT -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-70nitT
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:694:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:702:3
+✖ recognizes negation hidden behind zero-width or full-width characters (204.987333ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-0OgfR0 -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-0OgfR0
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:704:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:712:3
+✖ classifies quoted paths per clause (215.422208ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-EisGRC -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-EisGRC
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:714:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:722:3
+✖ treats 'X must not be modified' as read-only (218.414083ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-LUsPqU -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-LUsPqU
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:724:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:793:5
+✖ keeps a non-target path read-only: Leave REF alone and fix TARGET (200.987042ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-ygHZJu -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-ygHZJu
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:795:24)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:793:5
+✖ keeps a non-target path read-only: Do not make any changes to REF; fix TARGET (203.138167ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-uE9V42 -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-uE9V42
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:795:24)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:793:5
+✖ keeps a non-target path read-only: REF must stay unchanged. Fix TARGET. (209.373583ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-KuKfc1 -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-KuKfc1
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:795:24)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:793:5
+✖ keeps a non-target path read-only: Copy the approach of REF, then implement it in TARGET (202.654917ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-QqWvhL -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-QqWvhL
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:795:24)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:793:5
+✖ keeps a non-target path read-only: Look at REF and fix the same bug in TARGET (211.723709ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-7eJJ5w -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-7eJJ5w
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:795:24)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:801:3
+✖ a mutation verb with 'from' still targets the path (140.14425ms)
+  Error [WorkspaceScopeError]: Explicit workspace path crosses a symlink boundary: /var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-2Ufjkz -> /private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-2Ufjkz
+      at canonicalExistingDirectory (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:101:11)
+      at async WorkspaceManifestResolver.resolveCandidates (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:432:25)
+      at async WorkspaceManifestResolver.resolve (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/src/orchestration/workspaceManifest.ts:385:22)
+      at async TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:803:22)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    category: 'WORKSPACE_SCOPE_MISMATCH'
+  }
+
+test at test/unit/workspace-manifest.test.ts:818:3
+✖ an input file outside any repository keeps the launch repository as the target; another repository does not (158.1225ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    [
+  +   '/private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-Q3cyxV'
+  -   '/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-Q3cyxV'
+    ]
+  
+      at TestContext.<anonymous> (file:///Users/wohlgemuth/IdeaProjects/worktrees/pi-b00-baseline-20261103/test/unit/workspace-manifest.test.ts:825:12)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ '/private/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-Q3cyxV' ],
+    expected: [ '/var/folders/m_/hg7g2z1s1tg_b_l04fzrrrtm0000gn/T/pi-eng-fixture-Q3cyxV' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }

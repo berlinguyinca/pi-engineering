@@ -1,0 +1,172 @@
+{
+  "specVersion": "1.2.0",
+  "taskId": "B00",
+  "status": "PASS",
+  "repo": "pi-engineering-runtime",
+  "baseSha": "0b86fc127578422d81551abcf1b20d5eab5f86bb",
+  "resultSha": "0b86fc127578422d81551abcf1b20d5eab5f86bb",
+  "taskAuthorityHash": "581342ee84ca05fe4ec06bd7d753f18cb0d99309eafb6ad914b0fe8b48f5006c",
+  "changedFiles": [
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/BASELINE.md",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/B00.operator-approval.md"
+  ],
+  "commands": [
+    {
+      "command": "git status --short",
+      "cwd": "worktrees/pi-b00-baseline-20261103",
+      "exitCode": 0,
+      "outputArtifact": "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/01-git-status.log",
+      "note": "clean"
+    },
+    {
+      "command": "git rev-parse HEAD",
+      "cwd": "worktrees/pi-b00-baseline-20261103",
+      "exitCode": 0,
+      "outputArtifact": "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/02-git-rev-parse.log",
+      "note": "0b86fc127578422d81551abcf1b20d5eab5f86bb"
+    },
+    {
+      "command": "npm run typecheck",
+      "cwd": "worktrees/pi-b00-baseline-20261103",
+      "revision": "0b86fc127578422d81551abcf1b20d5eab5f86bb",
+      "exitCode": 0,
+      "outputArtifact": "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/03-npm-typecheck.log",
+      "note": "typecheck:core + typecheck:scripts silent"
+    },
+    {
+      "command": "npm test",
+      "cwd": "worktrees/pi-b00-baseline-20261103",
+      "revision": "0b86fc127578422d81551abcf1b20d5eab5f86bb",
+      "exitCode": 1,
+      "outputArtifact": "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/04-npm-test.out",
+      "note": "spec-reporter markers: 4021 pass / 651 fail, wall 20m42s; NON-HERMETIC (live model activity, log 15)"
+    },
+    {
+      "command": "npm run typecheck",
+      "cwd": "worktrees/pi-b00-baseline-20261103",
+      "revision": "06d0dbc3784f8237a7be313ef7a4de377ec1c9f4",
+      "exitCode": 0,
+      "outputArtifact": "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/10-typecheck-installed-revision.log",
+      "note": "installed extension revision also typechecks"
+    },
+    {
+      "command": "node --test --test-concurrency=4 --test-force-exit --import ./test/support/isolatedState.ts --test-reporter=junit --test-reporter-destination=<junit> \"test/unit/**/*.test.ts\"",
+      "cwd": "worktrees/pi-b00-baseline-20261103",
+      "exitCode": 1,
+      "outputArtifact": "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/14-unit-junit.xml",
+      "note": "205 suites; suite attrs 1413 tests / 223 failures; <testcase> nodes 3308 / 256"
+    },
+    {
+      "command": "node --test --test-concurrency=4 --test-force-exit --import ./test/support/isolatedState.ts --test-reporter=junit --test-reporter-destination=<junit> \"test/unit/**/*.test.ts\"  (rerun for exit-code capture)",
+      "cwd": "worktrees/pi-b00-baseline-20261103",
+      "exitCode": 1,
+      "outputArtifact": "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/24-exit-code-capture.log",
+      "note": "<testcase> 3308 / 256 failures"
+    },
+    {
+      "command": "TMPDIR=<resolved real path> node --test --test-concurrency=4 --test-force-exit --import ./test/support/isolatedState.ts --test-reporter=junit --test-reporter-destination=<junit> \"test/unit/**/*.test.ts\"",
+      "cwd": "worktrees/pi-b00-baseline-20261103",
+      "exitCode": 1,
+      "outputArtifact": "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/25-unit-glob-default-vs-resolved-full.log",
+      "note": "205 suites; failures 223 -> 8 (215 environment-caused, 8 environment-independent)"
+    },
+    {
+      "command": "node --test --test-concurrency=1 --test-force-exit --import ./test/support/isolatedState.ts test/unit/workspace-manifest.test.ts",
+      "cwd": "worktrees/pi-b00-baseline-20261103",
+      "exitCode": 1,
+      "outputArtifact": "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/24-exit-code-capture.log",
+      "note": "TMPDIR inherited (symlink /var/folders/... ) -> fails"
+    },
+    {
+      "command": "TMPDIR=<resolved real path> node --test --test-concurrency=1 --test-force-exit --import ./test/support/isolatedState.ts test/unit/workspace-manifest.test.ts",
+      "cwd": "worktrees/pi-b00-baseline-20261103",
+      "exitCode": 0,
+      "outputArtifact": "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/24-exit-code-capture.log",
+      "note": "identical command passes once TMPDIR is the real path"
+    },
+    {
+      "command": "git diff --name-only && git diff --check && git status --porcelain",
+      "cwd": "worktrees/pi-b00-baseline-20261103",
+      "exitCode": 0,
+      "outputArtifact": "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/24-exit-code-capture.log",
+      "note": "no tracked source edits by B00; only untracked docs/specs/harness-reliability-bootstrap-20261103/"
+    }
+  ],
+  "evidence": [
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/01-git-status.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/01-git-status.out",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/02-git-rev-parse.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/02-git-rev-parse.out",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/03-npm-typecheck.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/03-npm-typecheck.out",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/04-npm-test.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/04-npm-test.out",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/05-metabolomics-models.json",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/05-probe-models.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/05b-metabolomics-models.json",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/05b-probe-metabolomics-auth.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/06-route-availability.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/07-existing-functionality.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/07b-existing-functionality-corrected.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/08-candidate-paths-across-revisions.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/09-file-line-evidence.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/10-typecheck-installed-revision.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/11-default-tmpdir.out",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/11-tmpdir-probe.out",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/11-tmpdir-symlink-probe.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/12-full-suite-resolved-tmpdir.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/12-full-suite-resolved-tmpdir.out",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/13-audit-doc-seams-across-revisions.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/13-tmpdir-ab.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/14-unit-junit.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/14-unit-junit.xml",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/14b-unit-junit-summary.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/15-nonhermetic-evidence.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/16-file-line-evidence-installed-revision.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/17-b02-candidate-target-check.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/18-b01-b06-target-check.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/19-unit-ab-default-vs-resolved-tmpdir.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/20-concurrency-vs-tmpdir-isolation.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/21-tmpdir-causality-rigorous.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/22-tmpdir-ab-remaining-files.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/23-environment-independent-failures.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/24-exit-code-capture.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/24-unit-junit-rerun.xml",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/logs/25-unit-glob-default-vs-resolved-full.log",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/authority/task-authority.txt",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/BASELINE.md (120 lines, sha256 83776a80a44db6cacc1b96458517e80259a3595cdf9a0e4243624ff9cf0bb2d7)",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/B00.operator-approval.md (57 lines, verdict APPROVE recorded 2026-11-03T22:34:50Z)",
+    "docs/specs/harness-reliability-bootstrap-20261103/B00/B00.handoff.json (this record)",
+    "spec package (66 files, untracked) in the PRIMARY checkout at the same package-relative path: /Users/wohlgemuth/IdeaProjects/pi-engineering-runtime/docs/specs/harness-reliability-bootstrap-20261103 (manifests/tasks.json, manifests/sequence.txt, tasks/01-B00.md, tasks/02-B01.md, templates/handoff.schema.json, templates/operator-approval.md); the loaded pi-engineering extension blocked writes there, so B00 artifacts live in the isolated worktree",
+    "schema for this record: /Users/wohlgemuth/IdeaProjects/pi-engineering-runtime/docs/specs/harness-reliability-bootstrap-20261103/templates/handoff.schema.json",
+    "totals: tracked diff +0/-0 (no source edits); 44 untracked artifact files, ~74.9k lines, ~6.0 MB (2 junit XML + 2 full-suite .out logs = 99% of lines). An exact self-count is impossible by construction — this totals line is itself part of the counted set — so the figure is +/-1 by design.",
+    "handoffHash convention: sha256 over UTF-8 canonical JSON (sorted keys, ',' and ':' separators, ensure_ascii=False) of this record WITHOUT the handoffHash field",
+    "archive integrity: zip sha256 b5c913937b5577bf32a5d039a11c0aef2854e8e6925f1681d0b119060b081abc, 66 files, extraction diff vs archive exit 0",
+    "status changed BLOCKED -> PASS after operator approval 2026-11-03T22:34:50Z (operator reply 'approve'); blockedReasons[] is retained as the record of items adjudicated at approval, not live blockers",
+    "adopted at approval: base SHA for B01 = c2b75dc93885d246d712d656f72de1764cf198e0 (origin/main tip at approval; installed 06d0dbc3 verified an ancestor of it via `git merge-base --is-ancestor`); hermetic verification set; repo-layer metabolomics model pins kept; 8 environment-independent unit failures accepted as pre-existing debt; <testcase>-node counting convention; B02/B04 path re-pointing deferred to those tasks",
+    "origin/main moved a third time during/after the audit: c2b75dc9 'fix(models): let the probe decide which routes exist, not /v1/models' (#561) — upstream is independently addressing the route-detection class of defect recorded in B00-3",
+    "B01 target check at the approved base: `git ls-tree -r c2b75dc9 src/bootstrap` empty; no file in src/ or test/ mentions allowPaths/denyPaths/parentHandoffHash/expectedOutputs/taskAuthorityHash; existing test/unit/bootstrap-package.test.ts targets the unrelated src/context/bootstrapPackage.ts -> B01 is new work, not a duplicate",
+    "manifest note: B00 production path in manifests/tasks.json is docs/specs/harness-reliability-bootstrap/BASELINE.md (no -20261103 suffix) while README mandates the dated directory; this report sits in the dated directory and the discrepancy is recorded rather than reconciled"
+  ],
+  "nextTaskId": "B01",
+  "nextBaseSha": "c2b75dc93885d246d712d656f72de1764cf198e0",
+  "blockedReasons": [
+    "B00-1 approved base SHA is undefined and cannot be derived: audit grounding (01-ARCHITECTURE-AND-AUDIT.md) names src/incidents/{types,IncidentController,fingerprint}.ts, src/inference/retryTrace.ts and src/orchestration/standaloneEntry.ts, which are ABSENT at the observed HEAD 0b86fc12 (426 src/*.ts) but PRESENT at installed 06d0dbc3 (624) and origin/main 3d644848 (625); choosing 0b86fc12 would make B02-B06/D/E/R/T/H/V candidate paths miss their targets. Operator must pin nextBaseSha.",
+    "B00-2 repository is a shallow clone (8 shallow points) and origin/main moved twice DURING this audit (ecf6cb00 -> 3d644848) via a background fetch; no fetch/prune/full-history repair was run (read-only task). Base SHA must be pinned against a clean full fetch.",
+    "B00-3 model-route contradiction across config layers: global ~/.pi/agent/engineering.yaml pins all 7 roles to development/* at http://100.104.39.6:8390/v1 (curl exit 7, connection refused) while repo .pi/engineering.yaml pins planner/implementer to metabolomics/qwen3.8-flash_next-modality-text-quant-q4_k_xl and reviewer/verifier/spec_verifier/test_reviewer to metabolomics/qwen3.8-27b-modality-vision-quant-q8_k_xl (both served per probe). None of those pinned ids is declared in ~/.pi/agent/models.json (11 alias ids only), so they resolve only via provider discovery; unauthenticated /models returns 401 and auth.json providers=[] so the credential source is unknown. Per INV-003 a worker started against the global layer trips CONFIG_MODEL_UNAVAILABLE.",
+    "B00-4 the declared verification command `npm test` is non-hermetic: inside it the suite produced live model activity (Compacted ~240,005 -> ~45,016 tokens, 11 gateway 'retrying in 1s (attempt 1..7)' lines, OpenViking HTTP call to 127.0.0.1:60798, ORCHESTRATION DOGFOOD OK, 21935/18144 role-dispatch lines across two runs), i.e. automatic retries + real token spend, which the bootstrap forbids. A hermetic command set needs operator approval before B01.",
+    "B00-5 two candidate paths point at the wrong files: B02 declares src/platform/WorkGraph.ts (no path/allow/deny logic; only the word 'path' in a comment at :385) while path-escape enforcement lives in src/artifacts/ArtifactStore.ts (realpath/procFd identity guards) and scope enforcement in src/plan/taskDag.ts + src/plannerWorker/{contract,review}.ts; B04 declares src/gateway/RoleRouter.ts, which does not exist (RoleRouter is src/capability/router.ts).",
+    "B00-6 'run this task alone' is not satisfied host-wide: 17 pi session files written in the 60 minutes before 13:35 local, >=4 concurrent node --test processes from other sessions (2-31 min elapsed), and this session has the pi-engineering extension loaded, whose worktree guard blocked writes into the primary checkout (all B00 artifacts therefore live in the isolated worktree).",
+    "B00-7 budget adjudication: limits are 2 production / 2 test files / <=100 changed lines. B00 produced no source or test files; BASELINE.md is 103 lines inside the single allowed document path and the protocol-required handoff + 31 evidence logs exceed 100 added lines in total. Declared, not hidden; human gate must accept or re-scope.",
+    "B00-8 integration-glob per-file baseline is unknown (not measured) because the declared integration suites drive real model sessions; the full-suite aggregate 651 failures includes them.",
+    "B00-9 8 environment-independent unit failures are live baseline debt at the observed HEAD: ExecutionBroker (spec 03) x2, RuntimeRegistry x2, LeaseManager x2, GitRepo remote-ref x1, workspace authority corpus #7 x1. Operator must accept or scope-fix before B01.",
+    "B00-10 baseline totals depend on counting convention (suite attrs 1413 tests / 223 failures vs <testcase> nodes 3308 / 256) plus run variance of +/-1 failing testcase and +/-17 testcase total; the validator needs one agreed convention."
+  ],
+  "operatorApproval": {
+    "required": true,
+    "approved": true,
+    "approvedBy": "operator (bootstrap implementation operator), reply 'approve'",
+    "approvedAt": "2026-11-03T22:34:50Z"
+  },
+  "handoffHash": "sha256:bbc5b16d48d30961165c38fc232f065451d14fc5bdfcb301ca881d4e6f0d8603"
+}

@@ -1,0 +1,15 @@
+TASK AUTHORITY — verbatim operator request (bootstrap implementation operator)
+
+You are the bootstrap implementation operator for Pi Engineering and Herdr Engineering.
+
+We are repairing our own engineering harness, which currently suffers from task drift, uncontrolled exploration, unreliable recovery, and repeated errors.
+
+Specification: ~/Downloads/pi-harness-reliability-bootstrap-v1.2.zip
+Repositories: berlinguyinca/pi-engineering, berlinguyinca/herdr-engineering
+
+Step 1: locate and install the specification (find ZIP in Mac Downloads; discover repo paths; copy remotely if needed; extract into unique docs/specs/harness-reliability-bootstrap-20261103/ in the Pi Engineering repository; never overwrite existing specs or worktrees; read README, handoff protocol, manifest, B00).
+Step 2: bootstrap restrictions - the autonomous harness is NOT trusted for its own repairs. No autonomous mission planning/AutoSpec, no agent delegation or parallel workers, no automatic replanning/recursive self-repair, no automatic retries or model switching, no unrestricted repo changes, no broad refactoring. One Qwen Flash or Qwen 27B model. Each microtask: one objective; prefer one production + one test file; never exceed 2 production + 2 test files without a new approved task; <100 changed lines; work from a verified commit; preserve uncommitted changes; run explicit verification; produce a structured handoff; stop when scope/requirements unclear.
+Step 3: execute B00 only - audit baseline, working tree, harness config, installed extension revision, model routes, test commands. No production/config changes. Record actual outputs and failures; do not invent results. Create B00 report + structured handoff per spec.
+Step 4: prepare next handoff - report baseline SHA and repo state, extraction paths, existing relevant functionality, test commands and results, blockers/contradictions, exact B01 prerequisites, structured B00 handoff with operator approval pending. Do not automatically execute B01.
+Remaining 50 tasks run sequentially, one task spec + previous approved handoff at a time. Independent validation gate determines completion. Priorities: correctness, minimal changes, reproducibility, preserving existing functionality, eliminating task drift.
+Start B00 now. Stop when its verified report and handoff are ready.
