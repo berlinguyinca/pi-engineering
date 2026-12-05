@@ -7,7 +7,13 @@
   "engines": {
     "node": ">=22.18 <26"
   },
-  "keywords": ["pi-package", "engineering", "orchestration", "ledger", "agent"],
+  "keywords": [
+    "pi-package",
+    "engineering",
+    "orchestration",
+    "ledger",
+    "agent"
+  ],
   "exports": {
     ".": "./src/index.ts"
   },
@@ -53,11 +59,13 @@
     "@earendil-works/pi-tui": "0.87.1",
     "@types/node": "^22.10.0",
     "@types/pngjs": "^6.0.5",
-    "typebox": "*",
+    "typebox": "^1.4.8",
     "typescript": "^5.6.0"
   },
   "pi": {
-    "extensions": ["./src/runtime/host/entry.ts"]
+    "extensions": [
+      "./src/runtime/host/entry.ts"
+    ]
   },
   "piEngineering": {
     "runtimeApi": 1,

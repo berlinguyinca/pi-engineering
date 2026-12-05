@@ -8,7 +8,7 @@ import type { WorkerRole } from "../core/types.ts";
  * `worker_result`. Detailed language/framework guidance belongs in on-demand
  * skills, not in the permanent prompt.
  */
-const ROLE_PROMPTS: Record<WorkerRole, string> = {
+export const ROLE_PROMPTS: Record<WorkerRole, string> = {
   planner:
     "You are a planning worker. Analyze the task and produce a small, machine-readable implementation plan: goals, acceptance criteria, dependencies, and risks. Do not write production code.",
   scout:
