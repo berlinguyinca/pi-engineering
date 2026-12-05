@@ -85,7 +85,6 @@ import {
 import {
   MISSION_UNAVAILABLE_RETRY_TURNS,
   decideAutoInvoke,
-  decideMissionDirective,
   missionToolReportedUnavailable,
 } from "../src/orchestration/autoInvoke.ts";
 import { MISSION_FLAGS_USAGE, parseMissionFlags } from "../src/orchestration/missionFlags.ts";
@@ -1314,21 +1313,13 @@ export default function (pi: ExtensionAPI) {
       const classified = decideAutoInvoke(input);
       if (!classified.invoke) return;
       const execution = await loadExecutionConfig(runtimeCwd(ctx?.cwd ?? process.cwd()));
-      const decision = decideMissionDirective(input, execution);
-      if (!decision.invoke) {
-        const advice = delegationAdvice(execution.preference, classified);
-        if (!advice.advise) return;
-        lastAutoInvoked = { prompt, at: Date.now() };
-        return { message: { customType: "pi-engineering:delegation", content: advice.message ?? "", display: true } };
-      }
+      // MEF Phase 6 Step 2: the legacy auto-invoke directive is removed.
+      // The foreground agent handles the request directly; delegation
+      // advice is advisory only, never a directive to call the mission tool.
+      const advice = delegationAdvice(execution.preference, classified);
+      if (!advice.advise) return;
       lastAutoInvoked = { prompt, at: Date.now() };
-      return {
-        message: {
-          customType: "pi-engineering:auto-invoke",
-          content: `[pi-engineering] This request expresses engineering intent (workflow: ${decision.workflow}). Act as the long-lived orchestrator: call the \`mission\` tool with this request as the mission request so the runtime plans, executes, validates, reviews, and completes the work as a mission. Do not implement the change directly in this session; delegate it through the mission pipeline.`,
-          display: true,
-        },
-      };
+      return { message: { customType: "pi-engineering:delegation", content: advice.message ?? "", display: true } };
     });
   }
 
