@@ -69,6 +69,21 @@ Every local patch is marked `P#` in the source with a comment.
 - **P8 — `formatReadLineRange` shim.** The pinned pi release does not export
   `formatReadLineRange`; a local equivalent for the read-tool call preview
   replaces the import.
+- **P10 — child-unresolvable models.** The child runs with
+  `--no-extensions`, so providers this runtime registers in code (e.g.
+  `inferweave`) do not exist there; forwarding the parent's
+  `--model <provider>/<id>` made the child exit model-not-found and every
+  built-in agent fail whenever the parent selected such a model. The
+  `--model` flag is now gated by `deps.modelAvailableToChild`; the glue
+  passes a predicate over the inferweave registration name and the child
+  falls back to its own default model.
+- **P11 — abortable admission queueing.** `AdmissionController.acquire`
+  only observes the signal while cooling down; its slot queue
+  (`waitForSlot`) resolves solely on another holder's `release()`, so a
+  queued subagent could not be interrupted for minutes under load. The
+  acquire is now raced against the abort signal (interrupting while queued
+  returns at once), and a slot that arrives after abandonment is released —
+  never leaked.
 
 Type-level adaptations only (no behavior change): `noUncheckedIndexedAccess`
 non-null assertions on provably-in-range indexed reads, a content-part type
@@ -87,7 +102,8 @@ Several internals were exported for unit tests (`applyChainPrevious`,
   agent by design); the depth marker prevents mission-custody escalation.
 - **Resource bounds:** parallel tasks capped at 8, concurrency 4, per-task
   model-visible output capped at 50 KB (upstream), chain handoff capped at
-  50 KB (P5), admission slots bound total gateway concurrency (P3).
+  50 KB (P5), admission slots bound total gateway concurrency (P3), and an
+  abandoned queued acquire can never leak a slot (P11).
 - **Prompt files:** upstream writes the agent system prompt to a temp file
   via `withFileMutationQueue` and unlinks it in `finally` (upstream
   behavior, unchanged).
