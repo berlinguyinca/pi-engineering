@@ -66,6 +66,9 @@ Every local patch is marked `P#` in the source with a comment.
   with `proc.killed`, which Node sets to `true` as soon as the first `kill()`
   succeeds — so the escalation never fires and a child ignoring SIGTERM hangs
   the abort path. The vendored engine tracks real process exit instead.
+  *Upstream disposition (2026-12-05): fixed on main* — the example now tracks
+  `closed`/`exited` flags and checks `exitCode`/`signalCode`, equivalent to this
+  patch. Keep the local patch until the pin is refreshed.
 - **P8 — `formatReadLineRange` shim.** The pinned pi release does not export
   `formatReadLineRange`; a local equivalent for the read-tool call preview
   replaces the import.
@@ -76,14 +79,19 @@ Every local patch is marked `P#` in the source with a comment.
   built-in agent fail whenever the parent selected such a model. The
   `--model` flag is now gated by `deps.modelAvailableToChild`; the glue
   passes a predicate over the inferweave registration name and the child
-  falls back to its own default model.
+  falls back to its own default model. *Upstream disposition (2026-12-05): reported as
+  earendil-works/pi#12856* — unconditional `--model` forwarding is still present on
+  main, and the `-e builtin:<provider>` workaround from #12590 does not reach
+  providers registered in code.
 - **P11 — abortable admission queueing.** `AdmissionController.acquire`
   only observes the signal while cooling down; its slot queue
   (`waitForSlot`) resolves solely on another holder's `release()`, so a
   queued subagent could not be interrupted for minutes under load. The
   acquire is now raced against the abort signal (interrupting while queued
   returns at once), and a slot that arrives after abandonment is released —
-  never leaked.
+  never leaked. *Upstream disposition (2026-12-05): not applicable* — the slot
+  queue belongs to this repo's `AdmissionController` (P3); upstream has no
+  equivalent, so there is nothing to upstream.
 
 Type-level adaptations only (no behavior change): `noUncheckedIndexedAccess`
 non-null assertions on provably-in-range indexed reads, a content-part type
