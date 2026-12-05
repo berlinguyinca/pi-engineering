@@ -203,10 +203,11 @@ export interface ExecutionConfig {
    * Compatibility switch. When true, an engineering-intent prompt is told to
    * run through the `mission` tool (the pre-MEF behaviour). Default false.
    *
-   * @deprecated Compatibility only: planned for removal once the retirement
-   * criteria in docs/specs/pi-engineering-missionless-fabric-20261028-v1/
-   * PHASE-6-RETIREMENT.md hold. Nothing is removed yet. `/mission` and the
-   * `mission` tool keep working.
+   * @deprecated REMOVED IN MEF Phase 6 Step 2 (2026-12-01): the auto-invoke
+   * directive is gone; this flag is now inert. Kept in the type for backward
+   * compatibility with existing engineering.yaml files. Will be removed in a
+   * future cleanup once no operator config references it. See docs/specs/
+   * pi-engineering-missionless-fabric-20261028-v1/PHASE-6-RETIREMENT.md.
    */
   legacy_auto_invoke: boolean;
   /**

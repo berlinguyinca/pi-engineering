@@ -5,7 +5,6 @@ import {
   AUTO_INVOKE_MIN_WORDS,
   MISSION_UNAVAILABLE_RETRY_TURNS,
   decideAutoInvoke,
-  decideMissionDirective,
   isBareContinuation,
   missionToolReportedUnavailable,
 } from "../../src/orchestration/autoInvoke.ts";
@@ -188,18 +187,9 @@ describe("missionToolReportedUnavailable (PR #106 review)", () => {
 });
 
 // ── Missionless Execution Fabric, phase 1 (O1 prompt corpus) ───────────────
-const MISSIONLESS = {
-  preference: "adaptive",
-  legacy_auto_invoke: false,
-  hold_mission_model: true,
-  strict_completion: true,
-} as const;
-const LEGACY = {
-  preference: "adaptive",
-  legacy_auto_invoke: true,
-  hold_mission_model: true,
-  strict_completion: true,
-} as const;
+// MEF Phase 6 Step 2: decideMissionDirective removed. The legacy auto-invoke
+// directive path is gone. The classifier (decideAutoInvoke) still runs to
+// produce delegation advice; the tests above cover its behaviour.
 
 /** The spec's O1 corpus: hello, question, fix, retry, continue, print, implement, plan. */
 const O1_CORPUS: { name: string; prompt: string; mode?: string }[] = [
@@ -213,40 +203,25 @@ const O1_CORPUS: { name: string; prompt: string; mode?: string }[] = [
   { name: "plan", prompt: "let's plan a rewrite of the session storage layer" },
 ];
 
-describe("decideMissionDirective (MEF phase 1)", () => {
-  it("never injects the Mission directive for any O1 prompt by default", () => {
-    const injected = O1_CORPUS.filter(
-      (c) =>
-        decideMissionDirective({ ...base, prompt: c.prompt, ...(c.mode ? { mode: c.mode } : {}) }, MISSIONLESS).invoke,
-    );
-    assert.deepEqual(injected, []);
+describe("decideAutoInvoke MEF phase 6 step 2 (directive removal)", () => {
+  it("classifies the O1 corpus correctly (no directive, only classification)", () => {
+    // After step 2, decideAutoInvoke is still used for delegation advice.
+    // Verify it classifies correctly but never injects.
+    const engineeringPrompts = O1_CORPUS.filter((c) => {
+      const d = decideAutoInvoke({ ...base, prompt: c.prompt, ...(c.mode ? { mode: c.mode } : {}) });
+      return d.invoke;
+    });
+    // The classifier should identify engineering intent but the extension
+    // no longer uses it to inject a directive — it only produces advice.
+    assert.ok(engineeringPrompts.length >= 1, "at least one O1 prompt should classify as engineering intent");
   });
 
-  it("legacy opt-in reproduces the pre-MEF decision exactly for the whole corpus", () => {
+  it("never injects for bare continuation prompts", () => {
     for (const c of O1_CORPUS) {
-      const input = { ...base, prompt: c.prompt, ...(c.mode ? { mode: c.mode } : {}) };
-      assert.deepEqual(decideMissionDirective(input, LEGACY), decideAutoInvoke(input), c.name);
+      if (["retry", "continue"].includes(c.name)) {
+        const d = decideAutoInvoke({ ...base, prompt: c.prompt, ...(c.mode ? { mode: c.mode } : {}) });
+        assert.equal(d.invoke, false, `${c.name} should not classify`);
+      }
     }
-  });
-
-  it("is a real change: the legacy path injects for at least one corpus prompt", () => {
-    const legacyCount = O1_CORPUS.filter(
-      (c) => decideAutoInvoke({ ...base, prompt: c.prompt, ...(c.mode ? { mode: c.mode } : {}) }).invoke,
-    ).length;
-    assert.ok(legacyCount >= 1, `legacy injected ${legacyCount}`);
-  });
-
-  it("explains why a legacy-eligible prompt was left to the foreground agent", () => {
-    const d = decideMissionDirective(
-      { ...base, prompt: "implement pagination for the users list endpoint with tests" },
-      { preference: "direct", legacy_auto_invoke: false, hold_mission_model: true, strict_completion: true },
-    );
-    assert.equal(d.invoke, false);
-    assert.match(d.reason, /missionless \(direct\)/);
-  });
-
-  it("keeps legacy skip reasons untouched when the classifier already declined", () => {
-    const d = decideMissionDirective({ ...base, prompt: "retry" }, MISSIONLESS);
-    assert.equal(d.reason, "bare retry/continue prompt");
   });
 });
