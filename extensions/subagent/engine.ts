@@ -27,6 +27,10 @@
  *   P9 the abort path's SIGKILL escalation is fixed (upstream guarded it with
  *      `proc.killed`, which is already true after SIGTERM, so a SIGTERM-
  *      ignoring child would hang the abort path forever)
+ *   P10 --model is dropped for providers this runtime registers in code
+ *      (inferweave), which a --no-extensions child cannot resolve
+ *   P11 admission queueing is abortable (upstream acquire ignores the signal
+ *      in its slot queue); a late-arriving slot is released, never leaked
  */
 
 import { spawn } from "node:child_process";
@@ -90,6 +94,12 @@ export interface SubagentAdmissionSource {
 export interface SubagentEngineDeps {
   /** pi event bus; `subagents:tool_call` events go here (patch P4). */
   events?: { emit(channel: string, data: unknown): void };
+  /**
+   * P10: whether a `provider/model` string resolves inside a `--no-extensions`
+   * child. Providers registered in code by this runtime (inferweave) do not;
+   * when false the --model flag is dropped and the child uses its default.
+   */
+  modelAvailableToChild?: (model: string) => boolean;
   /** Shared gateway admission controller (patch P3). */
   admission?: SubagentAdmissionSource;
   /** Child invocation override for deterministic tests (patch P6). */
@@ -361,7 +371,13 @@ async function runSingleAgent(
   const args: string[] = ["--mode", "json", "-p", "--no-session", "--no-extensions"];
   const inheritsDispatchConfig = !agent.model;
   const model = agent.model ?? dispatchDefaults.model;
-  if (model) args.push("--model", model);
+  // P10: the child runs with --no-extensions, so providers registered in code
+  // by this runtime (e.g. inferweave) do not exist there. Passing such a
+  // --model would make the child exit model-not-found; drop it and let the
+  // child use its own default model instead.
+  if (model && (deps.modelAvailableToChild === undefined || deps.modelAvailableToChild(model))) {
+    args.push("--model", model);
+  }
   if (inheritsDispatchConfig && dispatchDefaults.thinkingLevel) {
     args.push("--thinking", dispatchDefaults.thinkingLevel);
   }
@@ -407,7 +423,30 @@ async function runSingleAgent(
     args.push(`Task: ${task}`);
     let wasAborted = false;
 
-    admissionSlot = deps.admission ? await deps.admission.acquire({ ...(signal ? { signal } : {}) }) : undefined;
+    if (deps.admission) {
+      // P11: AdmissionController.acquire only observes the signal while
+      // cooling down; its slot queue (waitForSlot) ignores it. Race the
+      // acquire against the abort signal so a queued subagent returns at
+      // once, and release the slot if it arrives afterwards (no leak).
+      const acquirePromise = deps.admission.acquire({ ...(signal ? { signal } : {}) });
+      if (signal) {
+        const abortWait = new Promise<undefined>((resolve) => {
+          const onAbort = () => resolve(undefined);
+          if (signal.aborted) onAbort();
+          else signal.addEventListener("abort", onAbort, { once: true });
+        });
+        admissionSlot = await Promise.race([acquirePromise, abortWait]);
+        if (!admissionSlot) {
+          acquirePromise.then(
+            (late) => late.release(),
+            () => {},
+          );
+          throw new Error("Subagent was aborted while queued for admission");
+        }
+      } else {
+        admissionSlot = await acquirePromise;
+      }
+    }
 
     const exitCode = await new Promise<number>((resolve) => {
       // P6: injectable invocation for deterministic tests; production keeps

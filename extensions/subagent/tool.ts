@@ -54,9 +54,16 @@ export function builtinSubagentAgents(): AgentConfig[] {
  * Build the subagent tool with production dependencies: shared gateway
  * admission (P3) and the pi event bus supplied by the caller (P4).
  */
-export function buildSubagentTool(deps: { events?: SubagentEngineDeps["events"] } = {}): ToolDefinition {
+export function buildSubagentTool(
+  deps: {
+    events?: SubagentEngineDeps["events"];
+    /** P10: false for models the --no-extensions child cannot resolve. */
+    modelAvailableToChild?: (model: string) => boolean;
+  } = {},
+): ToolDefinition {
   return createSubagentTool({
     events: deps.events,
+    modelAvailableToChild: deps.modelAvailableToChild,
     admission: sharedAdmissionController(),
     builtinAgents: builtinSubagentAgents(),
   });

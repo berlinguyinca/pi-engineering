@@ -75,11 +75,12 @@ test("subagent: getFinalOutput returns the last assistant text", () => {
 // --- deterministic tool-level tests ----------------------------------------
 
 /** Minimal ExtensionContext stand-in: plain data, no behavior mocked. */
-function testCtx(cwd: string) {
+function testCtx(cwd: string, model?: { provider: string; id: string }) {
   return {
     cwd,
     hasUI: false,
     isProjectTrusted: () => true,
+    ...(model ? { model } : {}),
   } as never;
 }
 
@@ -193,6 +194,97 @@ test("subagent: abort signal terminates the child and surfaces the abort", async
     );
     await assert.rejects(run, /aborted/i);
     clearTimeout(timer);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("subagent: --model is dropped for providers the child cannot resolve (P10)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subagent-test-"));
+  try {
+    const script = writeFakePiBinary(
+      dir,
+      'echo \'{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]}}\'',
+    );
+    let childArgs: string[] = [];
+    const tool = createSubagentTool({
+      // The runtime's own code-registered provider (inferweave) is absent in
+      // a --no-extensions child; everything else resolves.
+      modelAvailableToChild: (model) => !model.startsWith("inferweave/"),
+      invocation: (args) => {
+        childArgs = args;
+        return { command: script, args };
+      },
+      builtinAgents: builtinSubagentAgents(),
+    });
+    await tool.execute(
+      "call-p10a",
+      { agent: "worker", task: "t" } as any,
+      undefined,
+      undefined,
+      testCtx(dir, { provider: "inferweave", id: "qwen3" }),
+    );
+    assert.ok(!childArgs.includes("--model"), "unresolvable provider model dropped");
+    assert.ok(!childArgs.includes("inferweave/qwen3"));
+
+    await tool.execute(
+      "call-p10b",
+      { agent: "worker", task: "t" } as any,
+      undefined,
+      undefined,
+      testCtx(dir, { provider: "anthropic", id: "claude-x" }),
+    );
+    const i = childArgs.indexOf("--model");
+    assert.ok(i >= 0 && childArgs[i + 1] === "anthropic/claude-x", "resolvable model passed through");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("subagent: aborting while queued for admission returns at once and leaks no slot (P11)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "subagent-test-"));
+  try {
+    const script = writeFakePiBinary(dir, 'echo "child-ran"');
+    const real = new AdmissionController({ maxConcurrency: 1, jitterMs: 0 });
+    let held = 0;
+    const counting = {
+      acquire: async (opts?: { signal?: AbortSignal }) => {
+        const slot = await real.acquire(opts);
+        held++;
+        return {
+          release: () => {
+            held--;
+            slot.release();
+          },
+        };
+      },
+    };
+    // Saturate the single slot so the tool queues in waitForSlot.
+    const blocker = await real.acquire();
+    const tool = createSubagentTool({
+      admission: counting,
+      invocation: (args) => ({ command: script, args }),
+      builtinAgents: builtinSubagentAgents(),
+    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 150);
+    const started = Date.now();
+    const run = tool.execute(
+      "call-p11",
+      { agent: "worker", task: "t" } as any,
+      controller.signal,
+      undefined,
+      testCtx(dir),
+    );
+    await assert.rejects(run, /aborted/i);
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed < 5000, `abort while queued returned promptly (${elapsed}ms)`);
+    clearTimeout(timer);
+
+    // Free the blocker: the late acquire must resolve and self-release.
+    blocker.release();
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(held, 0, "no admission slot leaked by the abandoned acquire");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

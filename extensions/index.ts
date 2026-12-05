@@ -1164,7 +1164,13 @@ export default function (pi: ExtensionAPI) {
     ...buildCoreTools(resolveServices, {
       unavailableReason: (cwd) => runtimeOpenFailures.get(cwd) ?? null,
     }),
-    buildSubagentTool({ events: pi.events }),
+    buildSubagentTool({
+      events: pi.events,
+      // P10: the child runs with --no-extensions, so the inferweave provider
+      // (registered in code by this extension) does not exist there. Drop
+      // --model for it; the child falls back to its own default model.
+      modelAvailableToChild: (model) => !inferweave || !model.startsWith(`${inferweave.registration.name}/`),
+    }),
   ]);
   const skippedNotice = describeSkippedTools(registration.skipped);
   if (skippedNotice && typeof pi.on === "function") {
