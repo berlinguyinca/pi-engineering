@@ -13,14 +13,15 @@ In the detached whole-suite run both files were still running 21 minutes after t
 40 failures reported from other files in that time and no final tally.
 
 --------------------------------------------------------------------------------
-SUPERSEDED 2026-11-06. Everything below this line was written before #582, #602 and X08 reached this
-branch, and it names the wrong mechanism. It is kept because it is the record of how the hang was
+SUPERSEDED 2026-11-06. Everything below this line predates #582 arriving on this branch, and #602 and X08 landing
+upstream on main, and it names the wrong mechanism. It is kept because it is the record of how the hang was
 investigated, but reading it as current guidance sends the next agent to src/orchestration looking for
 an interrupt-propagation defect that does not exist. Read the closure at the end of this file first.
 --------------------------------------------------------------------------------
 
 Mechanism (read, not inferred from the failure text):
-  mission-interrupt-pause.test.ts:36-47 - the stub worker parks the first implementer attempt on
+  mission-interrupt-pause.test.ts, `capacityWorker` at lines 35-51 (the awaited construct is 44-47): the stub
+  worker parks the first implementer attempt on
     await new Promise(resolve => request.signal?.addEventListener('abort', () => resolve(), { once: true }));
     With no signal, or with an abort that never arrives, that promise is unresolvable: the file hangs
     without failing. WorkerRequest.signal is optional (src/workers/WorkerExecutor.ts:143) and
@@ -51,23 +52,32 @@ settle and pass and the suite terminates; the mechanism recorded above is wrong 
 resolution in the shadow git directory, not interrupt propagation. Steps 2 and 3 are NOT needed and
 should not be started.
 
-Step 2 was asked first, on purpose, and it has a measured answer: the operator interrupt DOES reach the
-parked worker, and nothing in src/orchestration needed changing. At 6818842c, with no change of ours,
-mission-interrupt-pause.test.ts runs 12/12, and the passing set includes 'the parked stub's signal
-aborted and it wrote the file after resume', 'a worker that observes the interrupt checkpoints and
-reports pausedBeforeStop=true', 'the operator pause is recorded the instant Esc lands; supervisor ticks
-during the pause never resume it', '/mission resume clears the operator pause of a mission paused to
-PAUSED_INFRASTRUCTURE' and 'an explicit cancel is the only thing that terminates a paused or running
-mission'. Pause keeps the attempt and the execution identity; cancel ends the mission. Step 3 (bound the
-stub's await so a regression fails instead of hanging) remains worth doing as hardening, not as a
+Step 2 was asked first, on purpose, and it has a measured answer: the operator interrupt DOES reach the parked
+worker, and nothing in src/orchestration needed changing. Every one of the twelve tests in
+mission-interrupt-pause.test.ts drives the same stub -- `capacityWorker` at lines 35-51 of that file parks the first
+implementer attempt on a promise that resolves only when `request.signal` fires its abort listener -- and all twelve
+pass at 6818842c with no change of ours. Two of them say it directly.
+
+  'Esc on the mission tool pauses the mission; resume keeps the operator pin and preserved work' asserts the status
+  is PAUSED_INFRASTRUCTURE and never CANCELED after `esc.abort()`, that "the interrupted implementer ran again" (two
+  implementer calls), that resume carries the operator pin, and that the mission ends COMPLETE.
+
+  'an explicit cancel is the only thing that terminates a paused or running mission' asserts the pause is recorded
+  synchronously and that the implementer call count stays at one -- "nothing resumed it" -- until cancel.
+
+So the parked worker is released by the abort and the preserved attempt runs again; there is no propagation defect.
+Step 3 (bound the stub's await so a regression fails instead of hanging) remains worth doing as hardening, not as a
 prerequisite for the suite to terminate.
 
 Measured on this branch
-  6818842c, no change of ours: mission-interrupt-pause 12 pass, mission-merge-queue-flow 6 pass,
-  together 18 tests / 18 pass / 0 fail in 48 s (duration_ms 47873).
+  6818842c, no change of ours: mission-interrupt-pause 12 pass, mission-merge-queue-flow 6 pass (one test with
+  five subtests: single-model review promotes through MERGE_QUEUED -> MERGING -> MERGED; refuses same_model_reduced
+  when a different-family reviewer was available; a failing required check blocks without bypass; a stale base moves
+  to REPAIRING twice then BLOCKED; a repair round promotes from REPAIRING; reopening the runtime while MERGING
+  finishes with exactly 1 merge commit), together 18 tests / 18 pass / 0 fail in 48 s (duration_ms 47873).
   4ffa82f3: the same two files 12 failing and 6 failing, every one 'test timed out after 120000ms'.
-  Without --test-timeout they do not fail at all and the runner prints no tally -- the symptom at the top
-  of this note, which is why it read as a promise parked on an abort that never arrived.
+  Without --test-timeout they do not fail at all and the runner prints no tally -- the symptom at the top of this
+  note, which is why it read as a promise parked on an abort that never arrived.
 
 What closed it, upstream
   61394da7 (#582) canonicalizes the state directory and the temp root where they are handed out, so a
