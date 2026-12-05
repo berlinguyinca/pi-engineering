@@ -273,3 +273,107 @@ moved; this addendum states what is true now, without rewriting the dated text a
   its recorded exit status is evidence instead of an artifact of `set -u`.
 * **What this does not change:** the Verdict above remains NOT RELEASABLE until the operator's own
   release decision; this addendum corrects the record, it does not make the call.
+
+## Addendum, 2026-11-10 (evening), measured at `main` = `6bbe8f32` -- the release decision, and what it turns on
+
+The addendum above is dated and scoped to `main` = `b29bf258`, where "all four gates" was true. It is no
+longer true, and this section states what changed, what is now certified, and what the operator is
+actually being asked to decide. Nothing above is rewritten.
+
+### What changed
+
+* **There are five gates now.** `AUDIT/manifest-binding-scan.mjs` (`6bbe8f32`, `X16/logs/17`) checks the
+  two hash edges the other four never read -- `record.taskAuthorityHash` against
+  `canonicalHash(the parsed manifest)` per FIX-4A, and `manifest.parentHandoffHash` against the record
+  it names, including whether the parent unit declares the matching forward commit edge. It runs in the
+  same CI `trail-scans` step, under plain node before `install`. Measured at this commit:
+  `records=160 manifests=77 hashes=121 declarations=10 | authority conforms=151 declared=9 |
+  manifests parse+agree=77 | parent edges resolved=70 declared=1 | RESULT ok`.
+* **Finding F4 is wider than the review recorded.** Both X15 records, not just `out-chain`, stamp the
+  raw-manifest authority, and `X16/out` inherits the same value by copy from
+  `X16/fixtures/emit-records.mts:76`.
+* **E01 is one defect with two symptoms** -- an authority no manifest version reproduces, and the one
+  unresolvable `parentHandoffHash` of 71.
+* **One finding was raised by the new gate and withdrawn.** It reported `EDGE-ABSENT` on X08; X07 has an
+  `out-chain` generation carrying the forward edge, exactly as `PLAN-COMPLETION.json`'s
+  `post_plan_extension.chain_note` has recorded since the X-series. The gate was wrong, not the trail.
+  The controls suite did not catch a false positive, because every case asserts that a break is
+  *detected*; the state file did. Recorded in `X16/logs/17` and in a caveat, because "controls prove
+  detection" is not the same as "controls prove you are not inventing the defect".
+
+### What is certified, and by what
+
+| claim | gate | where it runs |
+|---|---|---|
+| every record's `handoffHash` recomputes from committed bytes; every vouched-for file exists | `record-reproducibility` | every pipeline, pre-install |
+| every commit pointer resolves from a fetchable ref, or is declared | `lineage-scan` | every pipeline, pre-install |
+| the canonical chain connects; no canonical record is an offender | `integrity-scan` | every pipeline, pre-install |
+| every path and commit id in the state files resolves at HEAD | `citation-existence-check` | every pipeline, pre-install |
+| every record's authority reproduces from its manifest; every manifest's parent resolves and its commit edge agrees | `manifest-binding-scan` | every pipeline, pre-install (since `6bbe8f32`) |
+| the fifth gate's manifest normalization is the protocol's own | `test/unit/manifest-binding-parser-agreement.test.ts` | every pipeline, `test-unit` |
+| the gates detect tampering rather than merely passing | `X16/fixtures/x16-controls.sh`, `AUDIT/manifest-binding-controls.sh` | operator-run; 19 and 16 cases |
+
+All five pass in a true clone of `main` (verified at `6bbe8f32`, plain node, exit 0 each).
+
+### What is declared rather than fixed -- all 10, in `AUDIT/manifest-binding-declared.json`
+
+| kind | count | subjects |
+|---|---|---|
+| `authority_raw` | 2 | `X15/out`, `X15/out-chain` -- raw manifest where FIX-4A wants parsed |
+| `no_manifest` | 1 | `X16/out` -- no manifest exists; the value is X15's, copied |
+| `authority_unresolvable` | 2 | `E01/E01`, `E01/out` -- no manifest version reproduces the value, at any commit |
+| `authority_superseded` | 4 | `H07/H07`, `R08/R08`, `R08/out`, `V01/out` -- pre-correction originals; the `out-corrected` generation conforms |
+| `parent_unresolvable` | 1 | `E01/fixtures/manifest-e01.json` -- names no tracked record |
+
+Every entry is re-verified on every run: a drifted `observed` is `STALE`, a healed deviation is
+`DECL-GONE`, an `annotatedBy` that is unreachable or does not carry the file is `BAD-DECLARATION`.
+
+### The decision, stated as the choice it is
+
+**A. Release with the 10 declarations as the known-deviation list.** Cheapest. Honest, because the
+declarations are machine-re-verified rather than prose. But it ships a trail whose own protocol (FIX-4A)
+five records do not satisfy, and whose E01 seam cannot be verified from the repository at all.
+
+**B. Supersede, then release.** The trail already has the mechanism: a new generation, with the
+superseded copy kept (`out-corrected`, `*.SUPERSEDED-*.json`). It would take new generations for X15
+(parsed-manifest authority), X16 (its own authority, not X15's copy), and E01 (an authority reproducible
+from a manifest that is in the repository, plus a parent hash that names a record that is in the
+repository). This is the only option that makes the deviations *false* rather than *excused*, and it is
+also the only one that changes records the trail has already certified as PASS -- which is why it is an
+operator call and not a tooling one.
+
+**C. Keep the trail as an internal audit artifact and release the product separately.** The trail
+certifies its own evidence chain; that is not the same claim as "the product is releasable", and the two
+decisions need not move together.
+
+**Not chosen here, deliberately:** restamping the five records in place. `handoffHash` binds every field
+to the logs the record vouches for, so editing an authority hash silently unbinds the evidence -- the
+trail's own rule, "a PASS record is never rewritten".
+
+### What a release decision still has to weigh, measured rather than assumed
+
+* **A third of the trail is outside tracked scope.** `manifests/tasks.json` holds **51** tasks ending at
+  `V06`, with **zero** X-series entries; **25 of the 76 tracked unit directories** (the 9 `FIX-*` and the
+  16 `X*`) have no entry in it. Every one of the 51 tracked tasks does have a record. The extension is
+  declared in `PLAN-COMPLETION.json`'s `post_plan_extension`, but declared is not authorised.
+* **G6's human approval is a blanket automation instruction, not a release approval.** `X16/out`'s
+  `operatorApproval.approvedBy` reads "operator (blanket instruction 2026-11-04: continue automatically;
+  no per-task review)". If the release gate expects a human release approval, this record does not carry
+  one.
+* **Suite tally, for the record** (the earlier "until this prints a number" objection): **7980 tests,
+  0 fail, 5 skipped** on Node 24.22.2 measured 2026-11-10; CI green on the pinned 22.23.4. Node 26.3.0
+  is red (3 failures, undici and a scheduling assertion) and is now excluded by `engines` (`e6ce55c7`).
+* **The Verdict above remains NOT RELEASABLE** until the operator makes it. This addendum informs that
+  decision; it does not make it.
+
+### Re-check commands (five gates)
+
+```sh
+A=docs/specs/harness-reliability-bootstrap-20261103/AUDIT
+for s in integrity-scan lineage-scan record-reproducibility citation-existence-check manifest-binding-scan; do
+  node "$A/$s.mjs" || echo "RED: $s"
+done
+bash "$A/manifest-binding-controls.sh"                                   # 16 cases, detection
+bash docs/specs/harness-reliability-bootstrap-20261103/X16/fixtures/x16-controls.sh
+npx tsx --test test/unit/manifest-binding-parser-agreement.test.ts       # the parser pin
+```
