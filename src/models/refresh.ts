@@ -26,6 +26,7 @@ import {
   withProviderModels,
   writeModelsConfig,
 } from "./modelsConfig.ts";
+import { type ProviderPolicy, describeProviderPolicy, planProviderPolicy } from "./providerPolicy.ts";
 
 export interface RefreshProgress {
   providerId: string;
@@ -111,6 +112,8 @@ export interface RefreshConfiguredProvidersOptions
     | "now"
   > {
   providerIds: string[];
+  /** When set, providers outside the allowed gateway hosts are removed (see providerPolicy.ts). */
+  providerPolicy?: ProviderPolicy;
   authForProvider?: (providerId: string) => ProviderRefreshAuth | Promise<ProviderRefreshAuth>;
 }
 
@@ -650,12 +653,19 @@ export async function refreshConfiguredProviders(
   // Parse once before entering the per-provider recovery loop. A malformed
   // source file is not a provider failure and must never be replaced.
   const snapshot = readModelsConfigSnapshot(opts.modelsPath);
-  let nextConfig = snapshot.config;
+  const policyPlan = opts.providerPolicy
+    ? planProviderPolicy(snapshot.config, opts.providerPolicy)
+    : { violations: [], next: snapshot.config };
+  const removed = new Set(policyPlan.violations.map(({ providerId }) => providerId));
+  let nextConfig = opts.dryRun ? snapshot.config : policyPlan.next;
   const results: ConfiguredProviderRefreshResult["results"] = [];
   const failures: ConfiguredProviderRefreshResult["failures"] = [];
-  const lines: string[] = [];
+  const lines: string[] = opts.providerPolicy
+    ? describeProviderPolicy(policyPlan.violations, opts.providerPolicy, opts.dryRun === true)
+    : [];
 
   for (const providerId of opts.providerIds) {
+    if (removed.has(providerId)) continue;
     try {
       opts.signal?.throwIfAborted();
       const auth = (await opts.authForProvider?.(providerId)) ?? {};
@@ -690,7 +700,7 @@ export async function refreshConfiguredProviders(
     }
   }
 
-  const dirty = results.some(({ result }) => result.plan.dirty);
+  const dirty = removed.size > 0 || results.some(({ result }) => result.plan.dirty);
   if (!dirty || opts.dryRun) return { results, failures, written: false, lines };
 
   opts.signal?.throwIfAborted();
