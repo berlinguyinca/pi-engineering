@@ -35,7 +35,7 @@ if (!process.env.PI_AGENT_DIR) process.env.PI_AGENT_DIR = profileDir;
 
 // Model refresh enforces the gateway-only provider policy (only llm.metabolomics.us by default). The suite's
 // gateways are loopback servers and .example hosts, so the policy is off here; policy tests set their own value.
-process.env.PI_ENG_ALLOWED_PROVIDER_HOSTS ??= "*";
+process.env.PI_ENG_ALLOWED_PROVIDER_HOSTS = "*";
 
 // Resolve the agent directory the way the product does (loadHindsightSettings reads PI_CODING_AGENT_DIR) and refuse
 // to run when it, or the models profile, is outside the temp directory: durable memory is on by default, so a real
