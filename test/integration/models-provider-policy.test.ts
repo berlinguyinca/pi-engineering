@@ -354,3 +354,83 @@ test("/model-refresh --dry-run still reports a would-remove policy line when the
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("the startup drift check screens the canonical set with the gateway policy", async () => {
+  const { default: extension } = await import("../../extensions/index.ts");
+  const dir = mkdtempSync(join(tmpdir(), "pi-policy-startup-"));
+  const previousAgentDir = process.env.PI_AGENT_DIR;
+  const previousHosts = process.env[ALLOWED_PROVIDER_HOSTS_ENV];
+  try {
+    process.env.PI_AGENT_DIR = dir;
+    delete process.env[ALLOWED_PROVIDER_HOSTS_ENV];
+    writeFileSync(
+      join(dir, "models.json"),
+      JSON.stringify({
+        providers: { gateway: { baseUrl: "https://llm.metabolomics.us/v1", apiKey: SECRET, models: [] } },
+      }),
+    );
+    writeFileSync(
+      join(dir, "model-sync.json"),
+      JSON.stringify({ source: join(dir, "canonical.json"), checkOnStart: true }),
+    );
+    const handlers: Array<(event: unknown, ctx: unknown) => void> = [];
+    extension({
+      registerCommand: () => {},
+      registerTool: () => {},
+      on: (name: string, handler: (event: unknown, ctx: unknown) => void) => {
+        if (name === "session_start") handlers.push(handler);
+      },
+    } as never);
+    assert.ok(handlers.length > 0, "the extension must watch session_start");
+    const startSession = async (): Promise<string[]> => {
+      const notices: string[] = [];
+      for (const handler of handlers) {
+        handler(
+          {},
+          {
+            hasUI: true,
+            modelRegistry: { getProviderAuthStatus: () => ({ configured: true }) },
+            ui: new Proxy({ notify: (text: string) => notices.push(text) } as Record<string, unknown>, {
+              get: (target, key) => target[key as string] ?? (() => {}),
+            }),
+          },
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return notices;
+    };
+
+    // The only drift is a provider the policy refuses: nothing to tell the operator.
+    writeFileSync(
+      join(dir, "canonical.json"),
+      JSON.stringify({
+        providers: {
+          gateway: { baseUrl: "https://llm.metabolomics.us/v1" },
+          rogue: { baseUrl: "http://localhost:8000/v1" },
+        },
+      }),
+    );
+    assert.deepEqual(await startSession(), []);
+
+    // Control: drift on an allowed provider is still reported.
+    writeFileSync(
+      join(dir, "canonical.json"),
+      JSON.stringify({
+        providers: {
+          gateway: { baseUrl: "https://llm.metabolomics.us/v1" },
+          second: { baseUrl: "https://llm.metabolomics.us/v2" },
+        },
+      }),
+    );
+    const notices = await startSession();
+    assert.equal(notices.length, 1);
+    assert.match(notices[0] ?? "", /Providers differ from the canonical set/);
+    assert.ok(!(notices[0] ?? "").includes("rogue"));
+  } finally {
+    if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
+    else process.env.PI_AGENT_DIR = previousAgentDir;
+    if (previousHosts === undefined) delete process.env[ALLOWED_PROVIDER_HOSTS_ENV];
+    else process.env[ALLOWED_PROVIDER_HOSTS_ENV] = previousHosts;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
