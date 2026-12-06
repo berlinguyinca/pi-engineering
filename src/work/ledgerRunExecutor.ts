@@ -130,8 +130,6 @@ export interface LedgerRunExecutorOptions {
    * one, mutating runs fail closed: they never fall back to the caller's checkout.
    */
   allocateWorktree?: (request: RunRequest) => Promise<{ path: string; branch: string } | null>;
-  /** Emits an `agent.heartbeat` every this many ms while a run is live. Off when unset. */
-  heartbeatIntervalMs?: number;
 }
 
 interface ActiveRun {
@@ -139,7 +137,6 @@ interface ActiveRun {
   runner: RunBackendRunner;
   controller: AbortController;
   timer: ReturnType<typeof setTimeout> | undefined;
-  heartbeat: ReturnType<typeof setInterval> | undefined;
   timedOut: boolean;
   settled: boolean;
 }
@@ -200,7 +197,6 @@ export class LedgerRunExecutor implements RunExecutor {
   private readonly worker: WorkerExecutor | undefined;
   private readonly backends: Partial<Record<RunBackend, RunBackendRunner>>;
   private readonly allocateWorktree: LedgerRunExecutorOptions["allocateWorktree"];
-  private readonly heartbeatIntervalMs: number | undefined;
   private readonly active = new Map<string, ActiveRun>();
 
   constructor(options: LedgerRunExecutorOptions) {
@@ -208,7 +204,6 @@ export class LedgerRunExecutor implements RunExecutor {
     this.worker = options.worker;
     this.backends = { ...(options.backends ?? {}) };
     this.allocateWorktree = options.allocateWorktree;
-    this.heartbeatIntervalMs = options.heartbeatIntervalMs;
   }
 
   private resolveBackend(kind: RunBackend): RunBackendRunner | undefined {
@@ -286,7 +281,6 @@ export class LedgerRunExecutor implements RunExecutor {
       runner,
       controller,
       timer: undefined,
-      heartbeat: undefined,
       timedOut: false,
       settled: false,
     };
@@ -302,22 +296,6 @@ export class LedgerRunExecutor implements RunExecutor {
         controller.abort();
       }, request.timeoutMs);
       entry.timer.unref?.();
-    }
-    if (this.heartbeatIntervalMs && this.heartbeatIntervalMs > 0) {
-      const every = this.heartbeatIntervalMs;
-      entry.heartbeat = setInterval(() => {
-        const key = `${request.runId}:hb:${Math.floor(Date.now() / every)}`;
-        void this.ledger
-          .emitEvent(
-            "agent.heartbeat",
-            workItemId,
-            actor,
-            { last_progress_at: new Date().toISOString() },
-            { ...meta, idempotency_key: key },
-          )
-          .catch(() => {});
-      }, every);
-      entry.heartbeat.unref?.();
     }
 
     void this.execute(entry, request, runner, worktree, workItemId, actor, meta);
@@ -425,7 +403,6 @@ export class LedgerRunExecutor implements RunExecutor {
   private cleanup(entry: ActiveRun): void {
     entry.settled = true;
     if (entry.timer) clearTimeout(entry.timer);
-    if (entry.heartbeat) clearInterval(entry.heartbeat);
   }
 
   private async settleFailed(

@@ -635,26 +635,17 @@ describe("coverage: uncovered branches (issue #750)", () => {
     });
   });
 
-  it("emits heartbeats at the configured interval", async () => {
+  it("does not emit heartbeats (progress tracking is the worker's responsibility)", async () => {
     await withLedger(async (ledger) => {
       const wi = await ledger.createWorkItem("goal", "low", ["."], actor);
-      let resolve!: () => void;
-      const gate = new Promise<void>((r) => {
-        resolve = r;
-      });
       const worker = new FakeWorkerExecutor({
-        implementer: async () => {
-          await gate;
-          return { status: "completed" };
-        },
+        implementer: async () => ({ status: "completed" }),
       });
-      const executor = new LedgerRunExecutor({ ledger, worker, heartbeatIntervalMs: 10 });
+      const executor = new LedgerRunExecutor({ ledger, worker });
       const handle = await executor.dispatch(request({ taskId: wi.id }));
-      await new Promise((r) => setTimeout(r, 25));
-      resolve();
       await handle.done;
       const heartbeats = ledger.events(wi.id).filter((e) => e.type === "agent.heartbeat");
-      assert.ok(heartbeats.length >= 1, "at least one heartbeat emitted");
+      assert.equal(heartbeats.length, 0, "no heartbeats emitted by the executor");
     });
   });
 
