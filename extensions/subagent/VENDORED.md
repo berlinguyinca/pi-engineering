@@ -131,13 +131,20 @@ Several internals were exported for unit tests (`applyChainPrevious`,
 
 A refresh to npm `latest` (`1.8.0`; upstream example now lives at
 `packages/coding-agent/examples/extensions/subagent/`) was scoped and found
-blocked by two dependencies that are operator decisions, not code changes:
+blocked by two dependencies that are operator decisions, not code changes.
+Blocker 1 was resolved on 2026-12-06; blocker 2 remains:
 
-1. **Host runtime.** The installed pi that both the parent session and every
-   child process run is `1.3.0+diagnostics.795f90e25068` — the current pin.
-   The 1.8.0-era example targets a five-minor-newer runtime API surface;
-   adopting it against a 1.3.0 host risks silent breakage that typecheck
-   cannot see. Upgrade the host pi first.
+1. **Host runtime — resolved 2026-12-06.** The host pi was upgraded in place
+   (`pi update`: 1.3.0 → 1.8.0, managed-install release layout). The updater
+   removed the previous `1.3.0+diagnostics.795f90e25068` release directory,
+   so the custom instrumented build is no longer on disk and the releases
+   layout offers no downgrade to it. The pin survives that: the pinned files
+   are byte-identical to stock npm 1.3.0 (sha256 re-verified 2026-12-06
+   against `releases/1.3.0`), so the pin above stays verifiable against the
+   retained 1.3.0 release or the npm tarball. Post-upgrade smokes were green:
+   a bare `pi -p` round-trip and a repo session whose pi-engineering runtime
+   loads against the new host (`runtime ready`, rc=0). The 1.8.0-era example
+   can now be evaluated against a matching runtime.
 2. **Repo-wide devDep migration.** `devDependencies` pin
    `@earendil-works/pi-*` at `0.87.1`; 44 files under `src/` import
    `pi-coding-agent` and use 40 core symbols (`createAgentSession`,
@@ -153,8 +160,11 @@ The 1.8.0 example imports `formatReadLineRange` (still absent from the
 0.87.1 devDep — P8 stays), `truncateHead`, `DEFAULT_MAX_BYTES`/`DEFAULT_MAX_LINES`,
 `JsonAgentSessionEvent` (present in 0.87.1).
 
-Pin integrity re-verified 2026-12-05: both sha256 values above match the
-installed release byte-for-byte.
+Pin integrity re-verified 2026-12-05 against the then-installed
+`1.3.0+diagnostics.795f90e25068` release, and again 2026-12-06 against the
+retained stock `releases/1.3.0` directory after the host upgrade removed the
+diagnostics release: both sha256 values match byte-for-byte, so the
+diagnostics build never touched these two files.
 
 Patch status after the survey: P1–P8 still required (P8 for the 0.87.1
 devDep floor); P9 superseded upstream but kept until the pin moves; P10
