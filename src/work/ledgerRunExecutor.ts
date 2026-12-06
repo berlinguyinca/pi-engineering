@@ -295,7 +295,6 @@ export class LedgerRunExecutor implements RunExecutor {
         entry.timedOut = true;
         controller.abort();
       }, request.timeoutMs);
-      entry.timer.unref?.();
     }
 
     void this.execute(entry, request, runner, worktree, workItemId, actor, meta);
