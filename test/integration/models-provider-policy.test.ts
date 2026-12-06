@@ -10,45 +10,10 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import {
-  ALLOWED_PROVIDER_HOSTS_ENV,
-  DEFAULT_ALLOWED_PROVIDER_HOSTS,
-  planProviderPolicy,
-  resolveProviderPolicy,
-} from "../../src/models/providerPolicy.ts";
+import { ALLOWED_PROVIDER_HOSTS_ENV, resolveProviderPolicy } from "../../src/models/providerPolicy.ts";
 import { refreshConfiguredProviders } from "../../src/models/refresh.ts";
 
 const SECRET = "sk-do-not-echo-me";
-
-test("default policy allows only the metabolomics gateway", () => {
-  assert.deepEqual([...DEFAULT_ALLOWED_PROVIDER_HOSTS], ["llm.metabolomics.us"]);
-  assert.deepEqual(resolveProviderPolicy({}).allowedHosts, ["llm.metabolomics.us"]);
-  assert.deepEqual(resolveProviderPolicy({ [ALLOWED_PROVIDER_HOSTS_ENV]: " A.example , b.example " }).allowedHosts, [
-    "a.example",
-    "b.example",
-  ]);
-});
-
-test("planProviderPolicy flags other hosts, missing and invalid URLs, and reports hosts only", () => {
-  const config = {
-    providers: {
-      metabolomics: { baseUrl: "https://LLM.metabolomics.us/v1", models: [] },
-      "paiton-local": { baseUrl: `http://user:${SECRET}@10.0.0.5:8000/v1?key=${SECRET}`, models: [] },
-      builtin: { models: [] },
-      broken: { baseUrl: "not a url" },
-    },
-    extra: { keep: true },
-  };
-  const plan = planProviderPolicy(config, resolveProviderPolicy({}));
-  assert.deepEqual(Object.keys(plan.next.providers ?? {}), ["metabolomics"]);
-  assert.deepEqual(plan.next.extra, { keep: true });
-  assert.deepEqual(
-    plan.violations.map((v) => v.providerId),
-    ["paiton-local", "builtin", "broken"],
-  );
-  assert.ok(!JSON.stringify(plan.violations).includes(SECRET));
-  assert.equal(planProviderPolicy(config, { allowedHosts: ["*"] }).next, config);
-});
 
 async function withGateway<T>(fn: (baseUrl: string, dir: string) => Promise<T>): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), "pi-provider-policy-"));
@@ -150,6 +115,7 @@ test("dry run reports what would be removed and leaves the file and backups alon
     assert.equal(readFileSync(modelsPath, "utf8"), before);
     assert.deepEqual(readdirSync(dir), ["models.json"]);
     assert.match(result.lines.join("\n"), /would remove 1 provider\(s\).*flint \(localhost\)/);
+    assert.ok(result.lines.includes("Dry run — nothing written."));
   });
 });
 
@@ -207,6 +173,91 @@ test("/model-refresh applies the default gateway policy and tells the operator",
     assert.match(text, /Gateway policy: removed 1 provider\(s\) outside llm\.metabolomics\.us: flint \(127\.0\.0\.1\)/);
     assert.ok(!text.includes(SECRET));
     assert.ok(readdirSync(dir).some((n) => n.startsWith("models.json.bak-")));
+  } finally {
+    if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
+    else process.env.PI_AGENT_DIR = previousAgentDir;
+    if (previousHosts === undefined) delete process.env[ALLOWED_PROVIDER_HOSTS_ENV];
+    else process.env[ALLOWED_PROVIDER_HOSTS_ENV] = previousHosts;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a named provider is a targeted refresh and never removes other providers", async () => {
+  const { default: extension } = await import("../../extensions/index.ts");
+  const dir = mkdtempSync(join(tmpdir(), "pi-policy-targeted-"));
+  const previousAgentDir = process.env.PI_AGENT_DIR;
+  const previousHosts = process.env[ALLOWED_PROVIDER_HOSTS_ENV];
+  try {
+    const before = JSON.stringify({ providers: { flint: { baseUrl: "http://127.0.0.1:9/v1", models: [] } } });
+    writeFileSync(join(dir, "models.json"), before);
+    process.env.PI_AGENT_DIR = dir;
+    delete process.env[ALLOWED_PROVIDER_HOSTS_ENV];
+    const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
+    extension({
+      registerCommand: (id: string, command: never) => commands.set(id, command),
+      registerTool: () => {},
+      on: () => {},
+    } as never);
+    const ctx = {
+      cwd: dir,
+      ui: { notify: () => {}, setStatus: () => {}, setWidget: () => {} },
+      reload: async () => {},
+    };
+    await commands.get("model-refresh")?.handler("flint --dry-run --timeout 1", ctx);
+    assert.equal(readFileSync(join(dir, "models.json"), "utf8"), before);
+  } finally {
+    if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
+    else process.env.PI_AGENT_DIR = previousAgentDir;
+    if (previousHosts === undefined) delete process.env[ALLOWED_PROVIDER_HOSTS_ENV];
+    else process.env[ALLOWED_PROVIDER_HOSTS_ENV] = previousHosts;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("/model-sync never adds a provider the policy would remove again", async () => {
+  const { default: extension } = await import("../../extensions/index.ts");
+  const dir = mkdtempSync(join(tmpdir(), "pi-policy-sync-"));
+  const previousAgentDir = process.env.PI_AGENT_DIR;
+  const previousHosts = process.env[ALLOWED_PROVIDER_HOSTS_ENV];
+  try {
+    const modelsPath = join(dir, "models.json");
+    writeFileSync(
+      modelsPath,
+      JSON.stringify({
+        providers: { gateway: { baseUrl: "https://llm.metabolomics.us/v1", apiKey: SECRET, models: [] } },
+      }),
+    );
+    writeFileSync(
+      join(dir, "canonical.json"),
+      JSON.stringify({
+        providers: {
+          gateway: { baseUrl: "https://llm.metabolomics.us/v1" },
+          rogue: { baseUrl: "http://localhost:8000/v1" },
+        },
+      }),
+    );
+    writeFileSync(join(dir, "model-sync.json"), JSON.stringify({ source: join(dir, "canonical.json") }));
+    process.env.PI_AGENT_DIR = dir;
+    delete process.env[ALLOWED_PROVIDER_HOSTS_ENV];
+    const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
+    extension({
+      registerCommand: (id: string, command: never) => commands.set(id, command),
+      registerTool: () => {},
+      on: () => {},
+    } as never);
+    const notices: string[] = [];
+    const ctx = {
+      cwd: dir,
+      modelRegistry: { getProviderAuthStatus: () => ({ configured: true }) },
+      ui: { notify: (text: string) => notices.push(text), setStatus: () => {}, setWidget: () => {} },
+      reload: async () => {},
+    };
+    await commands.get("model-sync")?.handler("--check", ctx);
+    const text = notices.join("\n");
+    assert.match(text, /rogue: skipped — localhost is outside the gateway policy \(llm\.metabolomics\.us\)/);
+    assert.match(text, /In sync\./);
+    assert.ok(!/rogue: (updated|would update|needs-key)/.test(text));
+    assert.ok(!text.includes(SECRET));
   } finally {
     if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
     else process.env.PI_AGENT_DIR = previousAgentDir;

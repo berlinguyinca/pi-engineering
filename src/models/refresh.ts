@@ -701,7 +701,12 @@ export async function refreshConfiguredProviders(
   }
 
   const dirty = removed.size > 0 || results.some(({ result }) => result.plan.dirty);
-  if (!dirty || opts.dryRun) return { results, failures, written: false, lines };
+  if (!dirty || opts.dryRun) {
+    if (opts.dryRun && removed.size > 0 && !lines.some((line) => line.startsWith("Dry run"))) {
+      lines.push("Dry run — nothing written.");
+    }
+    return { results, failures, written: false, lines };
+  }
 
   opts.signal?.throwIfAborted();
   const write = writeModelsConfig(

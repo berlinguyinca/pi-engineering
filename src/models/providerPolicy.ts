@@ -14,6 +14,7 @@
  */
 
 import type { ModelsConfig } from "./modelsConfig.ts";
+import type { CanonicalProviders } from "./providerSync.ts";
 
 /** Hosts a provider may point at unless the operator says otherwise. */
 export const DEFAULT_ALLOWED_PROVIDER_HOSTS: readonly string[] = ["llm.metabolomics.us"];
@@ -43,15 +44,23 @@ export function resolveProviderPolicy(env: NodeJS.ProcessEnv = process.env): Pro
   const raw = env[ALLOWED_PROVIDER_HOSTS_ENV];
   const hosts = (raw ?? "")
     .split(",")
-    .map((h) => h.trim().toLowerCase())
+    .map((h) => normalizeHost(h.trim()))
     .filter(Boolean);
   return { allowedHosts: hosts.length > 0 ? hosts : DEFAULT_ALLOWED_PROVIDER_HOSTS };
+}
+
+/** Lower-case, no IPv6 brackets, no trailing dot: `[::1]` and `host.` match `::1` and `host`. */
+function normalizeHost(host: string): string {
+  return host
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.$/, "");
 }
 
 function hostOf(baseUrl: unknown): string | undefined {
   if (typeof baseUrl !== "string" || baseUrl.length === 0) return undefined;
   try {
-    return new URL(baseUrl).hostname.toLowerCase();
+    return normalizeHost(new URL(baseUrl).hostname);
   } catch {
     return undefined;
   }
@@ -60,11 +69,12 @@ function hostOf(baseUrl: unknown): string | undefined {
 /** Find providers outside the policy and the config with them removed. */
 export function planProviderPolicy(config: ModelsConfig, policy: ProviderPolicy): ProviderPolicyPlan {
   if (policy.allowedHosts.includes("*")) return { violations: [], next: config };
+  const allowed = policy.allowedHosts.map((h) => normalizeHost(h.trim()));
   const violations: ProviderViolation[] = [];
   const kept: NonNullable<ModelsConfig["providers"]> = {};
   for (const [providerId, provider] of Object.entries(config.providers ?? {})) {
     const host = hostOf(provider?.baseUrl);
-    if (host !== undefined && policy.allowedHosts.includes(host)) {
+    if (host !== undefined && allowed.includes(host)) {
       kept[providerId] = provider;
     } else {
       violations.push({ providerId, host: host ?? "(no valid baseUrl)" });
@@ -72,6 +82,25 @@ export function planProviderPolicy(config: ModelsConfig, policy: ProviderPolicy)
   }
   if (violations.length === 0) return { violations, next: config };
   return { violations, next: { ...config, providers: kept } };
+}
+
+/**
+ * Split a canonical (`/model-sync`) definition into the providers the policy
+ * permits and the ones it refuses, so sync never adds a provider that the next
+ * refresh would remove again.
+ */
+export function screenCanonicalProviders(
+  canonical: CanonicalProviders,
+  policy: ProviderPolicy,
+): { canonical: CanonicalProviders; refused: ProviderViolation[] } {
+  const { violations } = planProviderPolicy({ providers: canonical.providers }, policy);
+  const refused = new Set(violations.map(({ providerId }) => providerId));
+  return {
+    canonical: {
+      providers: Object.fromEntries(Object.entries(canonical.providers).filter(([id]) => !refused.has(id))),
+    },
+    refused: violations,
+  };
 }
 
 /** Operator-facing lines describing what the policy found. */

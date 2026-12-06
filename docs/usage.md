@@ -542,7 +542,9 @@ per probe. Discovery has a separate
 allowlist (default: `llm.metabolomics.us`). A provider whose `baseUrl` host is
 not allowed, or that has no valid `baseUrl`, is removed after the usual backup,
 and the report names it (provider id and host only, never the URL or key).
-`--dry-run` reports what would be removed. A host that legitimately needs
+`--dry-run` reports what would be removed. Only a full refresh removes providers:
+`/model-refresh <provider>` touches just the one it names. `/model-sync` skips
+canonical providers outside the allowlist, so it never re-adds what refresh removes. A host that legitimately needs
 another endpoint sets `PI_ENG_ALLOWED_PROVIDER_HOSTS` to a comma-separated list
 of hostnames; `*` disables the policy.
 
