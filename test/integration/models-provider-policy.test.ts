@@ -315,3 +315,42 @@ test("/model-refresh reports a policy removal even when the remaining allowed pr
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("/model-refresh --dry-run still reports a would-remove policy line when the allowed provider fails", async () => {
+  const { default: extension } = await import("../../extensions/index.ts");
+  const dir = mkdtempSync(join(tmpdir(), "pi-policy-dry-failing-"));
+  const previousAgentDir = process.env.PI_AGENT_DIR;
+  const previousHosts = process.env[ALLOWED_PROVIDER_HOSTS_ENV];
+  try {
+    const before = JSON.stringify({
+      providers: {
+        good: { baseUrl: "http://127.0.0.1:9/v1", models: [] },
+        bad: { baseUrl: "http://localhost:9/v1", models: [] },
+      },
+    });
+    writeFileSync(join(dir, "models.json"), before);
+    process.env.PI_AGENT_DIR = dir;
+    process.env[ALLOWED_PROVIDER_HOSTS_ENV] = "127.0.0.1";
+    const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
+    extension({
+      registerCommand: (id: string, command: never) => commands.set(id, command),
+      registerTool: () => {},
+      on: () => {},
+    } as never);
+    const notices: string[] = [];
+    const ctx = {
+      cwd: dir,
+      ui: { notify: (text: string) => notices.push(text), setStatus: () => {}, setWidget: () => {} },
+      reload: async () => {},
+    };
+    await commands.get("model-refresh")?.handler("--dry-run --timeout 1", ctx);
+    assert.equal(readFileSync(join(dir, "models.json"), "utf8"), before);
+    assert.match(notices.join("\n"), /bad \(localhost\)/);
+  } finally {
+    if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
+    else process.env.PI_AGENT_DIR = previousAgentDir;
+    if (previousHosts === undefined) delete process.env[ALLOWED_PROVIDER_HOSTS_ENV];
+    else process.env[ALLOWED_PROVIDER_HOSTS_ENV] = previousHosts;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

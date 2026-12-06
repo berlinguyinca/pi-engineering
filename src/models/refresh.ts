@@ -464,7 +464,7 @@ export interface ConfiguredProviderRefreshResult {
   /** One restore point for the complete successful batch. */
   backupPath?: string;
   written: boolean;
-  /** Providers the gateway policy removed from models.json (none on a dry run). */
+  /** Providers the gateway policy removes from models.json (on a dry run: would remove). */
   removedProviders: string[];
   lines: string[];
 }
@@ -707,7 +707,7 @@ export async function refreshConfiguredProviders(
     if (opts.dryRun && removed.size > 0 && !lines.some((line) => line.startsWith("Dry run"))) {
       lines.push("Dry run — nothing written.");
     }
-    return { results, failures, written: false, removedProviders: [], lines };
+    return { results, failures, written: false, removedProviders: [...removed], lines };
   }
 
   opts.signal?.throwIfAborted();
