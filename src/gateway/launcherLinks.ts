@@ -20,14 +20,22 @@ export function findPackageRoot(cli: string): string {
   }
 }
 
-/** The package directory `name` resolves to from the Pi package, as Node would find it. */
-export function locatePackage(packageRoot: string, name: string): string {
+/**
+ * The package directory `name` resolves to from the Pi package, as Node would find it.
+ * `fallbackRoot` is searched second: recovery code copied from the repository can import
+ * packages the Pi tree does not carry (pngjs for the lossless image path, for one), and
+ * the installer runs inside the repository that owns them.
+ */
+export function locatePackage(packageRoot: string, name: string, fallbackRoot?: string): string {
   if (name === PI_PACKAGE) return packageRoot;
-  for (let dir = packageRoot; ; dir = dirname(dir)) {
-    const candidate = join(dir, "node_modules", name);
-    if (existsSync(join(candidate, "package.json"))) return candidate;
-    if (dirname(dir) === dir) throw new Error(`Cannot locate ${name} for the launcher (needed by its recovery rules)`);
+  for (const base of fallbackRoot === undefined ? [packageRoot] : [packageRoot, fallbackRoot]) {
+    for (let dir = base; ; dir = dirname(dir)) {
+      const candidate = join(dir, "node_modules", name);
+      if (existsSync(join(candidate, "package.json"))) return candidate;
+      if (dirname(dir) === dir) break;
+    }
   }
+  throw new Error(`Cannot locate ${name} for the launcher (needed by its recovery rules)`);
 }
 
 /** Point `install/node_modules/<name>` at `target`. A stale link is replaced atomically; returns whether it changed. */

@@ -85,6 +85,32 @@ test("transport drop: fails closed when a status or body envelope is present", (
   for (const n of negatives) assert.equal(transportDropWait(n), null, JSON.stringify(n));
 });
 
+test("empty failure: a request timeout with the abort cause appended is still an empty failure", () => {
+  // pi 1.8.0 / undici 8 aborts a timed-out request by appending the abort cause to the
+  // SDK's "Request timed out." message; the pump sees the joined text, so the anchored
+  // empty-failure match has to accept the appended cause as well.
+  const positives = [
+    "Request timed out.",
+    "Request timed out.: This operation was aborted (20)",
+    "Request timed out. terminated",
+  ];
+  for (const text of positives) {
+    const signal = transportDropWait({ text });
+    assert.ok(signal, text);
+    assert.equal(signal.retryable, true);
+    assert.equal(signal.source, "empty-failure", text);
+    assert.equal(signal.reason, "request_timeout", text);
+  }
+  // Prose that merely starts mid-sentence, or a timeout report followed by a second
+  // line, is not the machine-generated shape.
+  for (const text of [
+    "our request timed out.: this operation was aborted (20) so the turn ended",
+    "Request timed out.\nsee logs",
+  ]) {
+    assert.equal(transportDropWait({ text }), null, text);
+  }
+});
+
 test("transport drop: the generic gateway parser is unchanged (worker gateway layer does not claim it)", () => {
   for (const text of DROPS) assert.equal(parseGatewayWait({ text }), null, text);
 });

@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import type { ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { WorkerResult } from "../core/types.ts";
 import { TOOL_TRANSITION_RULE } from "../guard/RecoveryController.ts";
 import { classifyError } from "../guard/transient.ts";
@@ -214,8 +214,10 @@ export class OmpWorkerExecutor implements WorkerExecutor {
         });
       };
 
-      // Host tools only read `cwd` from the context; the session-bound members of ExtensionContext have no omp twin.
-      const toolCtx = { cwd: req.cwd } as ExtensionContext;
+      // Host tools only read `cwd` from the context; the session-bound members of
+      // ExtensionToolContext (tools, executeTool, added in 1.8.0) have no omp twin
+      // and host tools never touch them.
+      const toolCtx = { cwd: req.cwd } as ExtensionToolContext;
       const onHostToolCall = async (id: string, toolName: string, toolArgs: unknown): Promise<void> => {
         const isTerminating = toolName === terminating.name;
         const tool = isTerminating ? terminating : hostTools.get(toolName);

@@ -119,6 +119,12 @@ export class LifecycleHarness {
     if (typeof (pi as { on?: unknown }).on !== "function") return;
     pi.on("before_agent_start", async (event, ctx) => {
       this.ctx = ctx;
+      // Since 1.8.0 this event also fires for runs started by custom messages;
+      // the lifecycle only tracks user prompts (harness remediation follow-ups
+      // are sent with sendUserMessage, so they still arrive here). The presence
+      // of `prompt` is the union's discriminator and stays true for pre-1.8.0
+      // shaped events that carry only the prompt.
+      if (!("prompt" in event)) return undefined;
       if (event.prompt.trim().startsWith("/")) return undefined;
       if (this.harnessInjected) {
         // A harness-authored remediation turn: never open a new run for it.
