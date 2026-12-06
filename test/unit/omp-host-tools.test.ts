@@ -283,7 +283,10 @@ describe("OmpWorkerExecutor host tool calls (real child speaking the rpc protoco
     setTimeout(() => ac.abort(), 150);
     const out = await pending;
     assert.match(out.error ?? "", /aborted by owner/);
-    await new Promise((r) => setTimeout(r, 600));
+    // The tool's execute runs in the host after the RPC round-trip; under load
+    // that can outlast a fixed sleep, so poll until it reports or we give up.
+    const deadline = Date.now() + 5_000;
+    while (sawAbort === undefined && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
     assert.equal(sawAbort, true, "the tool saw the run's abort signal");
   });
 
