@@ -499,3 +499,196 @@ describe("LedgerEvidencePolicy (issue #750)", () => {
     assert.equal(verdict.passed, true);
   });
 });
+
+describe("coverage: uncovered branches (issue #750)", () => {
+  it("workerBackend accepts a string payload as the task", async () => {
+    const worker = new FakeWorkerExecutor({
+      implementer: () => ({ status: "completed" }),
+    });
+    const backend = workerBackend(worker);
+    const result = await backend.run({
+      request: request({ payload: "simple task" }),
+      worktree: { path: "/tmp/wt", branch: "b" },
+      signal: new AbortController().signal,
+    });
+    assert.equal(result.status, "completed");
+  });
+
+  it("workerBackend fails when no cwd is available", async () => {
+    const worker = new FakeWorkerExecutor({
+      implementer: () => ({ status: "completed" }),
+    });
+    const backend = workerBackend(worker);
+    const result = await backend.run({
+      request: request({ payload: { task: "t" } }),
+      worktree: null,
+      signal: new AbortController().signal,
+    });
+    assert.equal(result.status, "failed");
+    assert.equal(result.error, "no-cwd");
+  });
+
+  it("handles worktree allocation errors", async () => {
+    await withLedger(async (ledger) => {
+      const wi = await ledger.createWorkItem("goal", "low", ["."], actor);
+      const executor = new LedgerRunExecutor({
+        ledger,
+        backends: {
+          agent: {
+            async run() {
+              return { status: "completed" };
+            },
+          },
+        },
+        allocateWorktree: async () => {
+          throw new Error("disk full");
+        },
+      });
+      const handle = await executor.dispatch(request({ taskId: wi.id, isolation: "worktree" }));
+      const outcome = await handle.done;
+      assert.equal(outcome.status, "FAILED");
+      assert.match(outcome.error ?? "", /disk full/);
+    });
+  });
+
+  it("handles worktree allocation returning null", async () => {
+    await withLedger(async (ledger) => {
+      const wi = await ledger.createWorkItem("goal", "low", ["."], actor);
+      const executor = new LedgerRunExecutor({
+        ledger,
+        backends: {
+          agent: {
+            async run() {
+              return { status: "completed" };
+            },
+          },
+        },
+        allocateWorktree: async () => null,
+      });
+      const handle = await executor.dispatch(request({ taskId: wi.id, isolation: "worktree" }));
+      const outcome = await handle.done;
+      assert.equal(outcome.status, "FAILED");
+      assert.match(outcome.error ?? "", /returned no worktree/);
+    });
+  });
+
+  it("respects an already-aborted signal", async () => {
+    await withLedger(async (ledger) => {
+      const wi = await ledger.createWorkItem("goal", "low", ["."], actor);
+      const controller = new AbortController();
+      controller.abort();
+      const worker = new FakeWorkerExecutor({
+        implementer: async (req: WorkerRequest) => {
+          if (req.signal?.aborted) throw new Error("aborted");
+          return { status: "completed" };
+        },
+      });
+      const executor = new LedgerRunExecutor({ ledger, worker });
+      const handle = await executor.dispatch(request({ taskId: wi.id, signal: controller.signal }));
+      const outcome = await handle.done;
+      assert.equal(outcome.status, "CANCELED");
+    });
+  });
+
+  it("cancels a run when its signal aborts mid-flight", async () => {
+    await withLedger(async (ledger) => {
+      const wi = await ledger.createWorkItem("goal", "low", ["."], actor);
+      const controller = new AbortController();
+      const worker = new FakeWorkerExecutor({
+        implementer: async (req: WorkerRequest) => {
+          await new Promise<void>((resolve) => {
+            const t = setInterval(() => {
+              if (req.signal?.aborted) {
+                clearInterval(t);
+                resolve();
+              }
+            }, 5);
+          });
+          return { status: "failed", error: "canceled" };
+        },
+      });
+      const executor = new LedgerRunExecutor({ ledger, worker });
+      const handle = await executor.dispatch(request({ taskId: wi.id, signal: controller.signal }));
+      setTimeout(() => controller.abort(), 10);
+      const outcome = await handle.done;
+      assert.equal(outcome.status, "CANCELED");
+    });
+  });
+
+  it("records a plain backend error as FAILED", async () => {
+    await withLedger(async (ledger) => {
+      const wi = await ledger.createWorkItem("goal", "low", ["."], actor);
+      const executor = new LedgerRunExecutor({
+        ledger,
+        backends: {
+          agent: {
+            async run() {
+              throw new Error("backend exploded");
+            },
+          },
+        },
+      });
+      const handle = await executor.dispatch(request({ taskId: wi.id }));
+      const outcome = await handle.done;
+      assert.equal(outcome.status, "FAILED");
+      assert.match(outcome.error ?? "", /backend exploded/);
+    });
+  });
+
+  it("emits heartbeats at the configured interval", async () => {
+    await withLedger(async (ledger) => {
+      const wi = await ledger.createWorkItem("goal", "low", ["."], actor);
+      let resolve!: () => void;
+      const gate = new Promise<void>((r) => {
+        resolve = r;
+      });
+      const worker = new FakeWorkerExecutor({
+        implementer: async () => {
+          await gate;
+          return { status: "completed" };
+        },
+      });
+      const executor = new LedgerRunExecutor({ ledger, worker, heartbeatIntervalMs: 10 });
+      const handle = await executor.dispatch(request({ taskId: wi.id }));
+      await new Promise((r) => setTimeout(r, 25));
+      resolve();
+      await handle.done;
+      const heartbeats = ledger.events(wi.id).filter((e) => e.type === "agent.heartbeat");
+      assert.ok(heartbeats.length >= 1, "at least one heartbeat emitted");
+    });
+  });
+
+  it("handles a backend returning canceled status", async () => {
+    await withLedger(async (ledger) => {
+      const wi = await ledger.createWorkItem("goal", "low", ["."], actor);
+      const executor = new LedgerRunExecutor({
+        ledger,
+        backends: {
+          agent: {
+            async run() {
+              return { status: "canceled", error: "user cancel" };
+            },
+          },
+        },
+      });
+      const handle = await executor.dispatch(request({ taskId: wi.id }));
+      const outcome = await handle.done;
+      assert.equal(outcome.status, "CANCELED");
+      assert.equal(outcome.error, "user cancel");
+    });
+  });
+
+  it("tracks running runs in the queue", async () => {
+    await withLedger(async (ledger) => {
+      const wi = await ledger.createWorkItem("goal", "low", ["."], actor);
+      const task = await ledger.createTask(wi.id, "t", "implementation", "low", actor, ["src/"]);
+      const queue = new LedgerRunQueue({ ledger });
+      queue.enqueue(request({ taskId: task.id, runId: "RUN-r1" }), []);
+      queue.dequeue();
+      queue.markStarted("RUN-r1");
+      assert.deepEqual(queue.runningRunIds(), ["RUN-r1"]);
+      queue.markCompleted("RUN-r1");
+      assert.deepEqual(queue.runningRunIds(), []);
+    });
+  });
+});
