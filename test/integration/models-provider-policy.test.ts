@@ -270,3 +270,48 @@ test("/model-sync never adds a provider the policy would remove again", async ()
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("/model-refresh reports a policy removal even when the remaining allowed provider fails", async () => {
+  const { default: extension } = await import("../../extensions/index.ts");
+  const dir = mkdtempSync(join(tmpdir(), "pi-policy-failing-"));
+  const previousAgentDir = process.env.PI_AGENT_DIR;
+  const previousHosts = process.env[ALLOWED_PROVIDER_HOSTS_ENV];
+  try {
+    // "good" is allowed but unreachable (refresh fails); "bad" is outside the policy and is removed.
+    writeFileSync(
+      join(dir, "models.json"),
+      JSON.stringify({
+        providers: {
+          good: { baseUrl: "http://127.0.0.1:9/v1", models: [] },
+          bad: { baseUrl: "http://localhost:9/v1", models: [] },
+        },
+      }),
+    );
+    process.env.PI_AGENT_DIR = dir;
+    process.env[ALLOWED_PROVIDER_HOSTS_ENV] = "127.0.0.1";
+    const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> }>();
+    extension({
+      registerCommand: (id: string, command: never) => commands.set(id, command),
+      registerTool: () => {},
+      on: () => {},
+    } as never);
+    const notices: string[] = [];
+    const ctx = {
+      cwd: dir,
+      ui: { notify: (text: string) => notices.push(text), setStatus: () => {}, setWidget: () => {} },
+      reload: async () => {},
+    };
+    await commands.get("model-refresh")?.handler("--timeout 1", ctx);
+    assert.deepEqual(Object.keys(JSON.parse(readFileSync(join(dir, "models.json"), "utf8")).providers), ["good"]);
+    const text = notices.join("\n");
+    assert.match(text, /Removed providers: bad\./);
+    assert.match(text, /choose a gateway model with \/model/);
+    assert.ok(readdirSync(dir).some((n) => n.startsWith("models.json.bak-")));
+  } finally {
+    if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
+    else process.env.PI_AGENT_DIR = previousAgentDir;
+    if (previousHosts === undefined) delete process.env[ALLOWED_PROVIDER_HOSTS_ENV];
+    else process.env[ALLOWED_PROVIDER_HOSTS_ENV] = previousHosts;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -1693,7 +1693,7 @@ ${RECOVERY_PROMPT}`;
       },
       ...(ctx.signal ? { signal: ctx.signal } : {}),
     });
-    if (result.results.length === 0 && result.failures.length > 0) {
+    if (!result.written && result.results.length === 0 && result.failures.length > 0) {
       throw new Error(result.failures.map(({ providerId, error }) => `${providerId}: ${error.message}`).join("; "));
     }
     // Pins to concrete ids would dangle once those ids leave the catalogue, so
@@ -1718,9 +1718,15 @@ ${RECOVERY_PROMPT}`;
       ),
       dryRun: opts.dryRun,
     });
+    const removedNote =
+      result.removedProviders.length > 0
+        ? [
+            `Removed providers: ${result.removedProviders.join(", ")}. Pins and default model settings that name them were not migrated; choose a gateway model with /model.`,
+          ]
+        : [];
     return {
       written: result.written || pins.written,
-      lines: [...result.lines, ...pins.lines],
+      lines: [...result.lines, ...pins.lines, ...removedNote],
       failed: result.failures.length > 0,
     };
   }
