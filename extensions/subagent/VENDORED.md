@@ -66,6 +66,9 @@ Every local patch is marked `P#` in the source with a comment.
   with `proc.killed`, which Node sets to `true` as soon as the first `kill()`
   succeeds — so the escalation never fires and a child ignoring SIGTERM hangs
   the abort path. The vendored engine tracks real process exit instead.
+  *Upstream disposition (2026-12-05): fixed on main* — the example now tracks
+  `closed`/`exited` flags and checks `exitCode`/`signalCode`, equivalent to this
+  patch. Keep the local patch until the pin is refreshed.
 - **P8 — `formatReadLineRange` shim.** The pinned pi release does not export
   `formatReadLineRange`; a local equivalent for the read-tool call preview
   replaces the import.
@@ -76,14 +79,19 @@ Every local patch is marked `P#` in the source with a comment.
   built-in agent fail whenever the parent selected such a model. The
   `--model` flag is now gated by `deps.modelAvailableToChild`; the glue
   passes a predicate over the inferweave registration name and the child
-  falls back to its own default model.
+  falls back to its own default model. *Upstream disposition (2026-12-05): reported as
+  earendil-works/pi#12856* — unconditional `--model` forwarding is still present on
+  main, and the `-e builtin:<provider>` workaround from #12590 does not reach
+  providers registered in code.
 - **P11 — abortable admission queueing.** `AdmissionController.acquire`
   only observes the signal while cooling down; its slot queue
   (`waitForSlot`) resolves solely on another holder's `release()`, so a
   queued subagent could not be interrupted for minutes under load. The
   acquire is now raced against the abort signal (interrupting while queued
   returns at once), and a slot that arrives after abandonment is released —
-  never leaked.
+  never leaked. *Upstream disposition (2026-12-05): not applicable* — the slot
+  queue belongs to this repo's `AdmissionController` (P3); upstream has no
+  equivalent, so there is nothing to upstream.
 
 Type-level adaptations only (no behavior change): `noUncheckedIndexedAccess`
 non-null assertions on provably-in-range indexed reads, a content-part type
@@ -118,3 +126,37 @@ Several internals were exported for unit tests (`applyChainPrevious`,
    pin and update this file.
 3. `npm run typecheck && npx biome check extensions/subagent &&
    node --test test/unit/subagent-extension.test.ts`.
+
+## Refresh blockers (measured 2026-12-05)
+
+A refresh to npm `latest` (`1.8.0`; upstream example now lives at
+`packages/coding-agent/examples/extensions/subagent/`) was scoped and found
+blocked by two dependencies that are operator decisions, not code changes:
+
+1. **Host runtime.** The installed pi that both the parent session and every
+   child process run is `1.3.0+diagnostics.795f90e25068` — the current pin.
+   The 1.8.0-era example targets a five-minor-newer runtime API surface;
+   adopting it against a 1.3.0 host risks silent breakage that typecheck
+   cannot see. Upgrade the host pi first.
+2. **Repo-wide devDep migration.** `devDependencies` pin
+   `@earendil-works/pi-*` at `0.87.1`; 44 files under `src/` import
+   `pi-coding-agent` and use 40 core symbols (`createAgentSession`,
+   `ExtensionAPI`, `ModelRuntime`, `SessionManager`, `compact`,
+   `buildSessionProjection`, …). A bump to 1.8.0 is a repo migration, not a
+   vendoring step.
+
+Measured delta (pin → upstream main, 2026-12-05): `index.ts` 568 changed
+lines (new failure summary/evidence helpers, `truncateModelOutput`,
+`resolveAgent`, trusted project-agents dir, abort handling reworked to
+`closed`/`exited` tracking — equivalent to P9); `agents.ts` byte-identical.
+The 1.8.0 example imports `formatReadLineRange` (still absent from the
+0.87.1 devDep — P8 stays), `truncateHead`, `DEFAULT_MAX_BYTES`/`DEFAULT_MAX_LINES`,
+`JsonAgentSessionEvent` (present in 0.87.1).
+
+Pin integrity re-verified 2026-12-05: both sha256 values above match the
+installed release byte-for-byte.
+
+Patch status after the survey: P1–P8 still required (P8 for the 0.87.1
+devDep floor); P9 superseded upstream but kept until the pin moves; P10
+still required (unfixed upstream — earendil-works/pi#12856); P11 still
+required (repo-specific).
