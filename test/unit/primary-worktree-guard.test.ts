@@ -810,6 +810,47 @@ test("#935 guard: a squash commit naming no pull request is a manual squash, and
   }
 });
 
+/**
+ * The two ways the old equality read lost a path (#742 review): git's default quotePath
+ * renders a non-ASCII path as a C-quoted string that matches nothing when fed back as a
+ * pathspec, and git parses some filenames as pathspec magic and refuses the whole
+ * command. In both shapes the failed or skipped read came back empty, and empty meant
+ * "content equal" — so the branch looked landed and the delete was allowed. The proof now
+ * reads paths NUL-separated and compares whole-tree diffs by set intersection, so neither
+ * shape can produce a false equality.
+ */
+async function repoWithUnlandedPath(name: string): Promise<{ primary: string; linked: string; cleanup: () => void }> {
+  const repo = await repoWithSquashedSessionBranch();
+  writeFileSync(join(repo.linked, name), "never merged\n");
+  await exec("git", ["-C", repo.linked, "add", "-A"]);
+  await exec("git", ["-C", repo.linked, "commit", "-qm", "after the squash"]);
+  return repo;
+}
+
+test("#935 guard: a non-ASCII branch path is compared, never C-quoted away", async () => {
+  const { primary, linked, cleanup } = await repoWithUnlandedPath("café.md");
+  try {
+    await exec("git", ["-C", primary, "worktree", "remove", "--force", linked]);
+    const guard = new PrimaryWorktreeGuard(linked);
+    const blocked = await guard.onToolCall("bash", { command: `git -C ${primary} branch -D feat/x` });
+    assert.equal(blocked?.block, true, "the file is only on the branch; equality must see it");
+  } finally {
+    cleanup();
+  }
+});
+
+test("#935 guard: a branch path that is pathspec magic never turns a refused diff into proof", async () => {
+  const { primary, linked, cleanup } = await repoWithUnlandedPath(":(bogus).md");
+  try {
+    await exec("git", ["-C", primary, "worktree", "remove", "--force", linked]);
+    const guard = new PrimaryWorktreeGuard(linked);
+    const blocked = await guard.onToolCall("bash", { command: `git -C ${primary} branch -D feat/x` });
+    assert.equal(blocked?.block, true, "git refuses the magic pathspec; the proof must not read that as equality");
+  } finally {
+    cleanup();
+  }
+});
+
 test("#935 guard: work the base does not have is refused, and the reason says what was tried", async () => {
   const { primary, linked, cleanup } = await repoWithSquashedSessionBranch();
   try {

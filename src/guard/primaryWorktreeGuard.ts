@@ -928,6 +928,20 @@ async function gitOutput(cwd: string, args: string[]): Promise<string> {
   return r.code === 0 ? r.stdout.trim() : "";
 }
 
+/**
+ * The paths a `git diff --name-only` reports, read NUL-separated so a path holding a
+ * quote, a non-ASCII byte, or a newline survives exactly as git wrote it. The default
+ * C-quoted rendering does not: fed back as a pathspec it matches nothing, so a proof
+ * that re-reads its own output as input silently skips those paths (#742 review).
+ * `null` on any failure — refusal, non-zero exit, timeout — so a caller can tell
+ * "nothing differs" from "could not look", and never mistake a failed read for proof.
+ */
+async function gitDiffNameOnly(cwd: string, args: string[]): Promise<string[] | null> {
+  const r = await safeGit(args, { cwd, timeoutMs: 10_000, env: { GIT_OPTIONAL_LOCKS: "0" } });
+  if (r.code !== 0) return null;
+  return r.stdout.split("\0").filter((path) => path !== "");
+}
+
 /** What a successful no-loss proof rested on, in the order the proofs are tried. */
 type LandedBy = "ancestry" | "patch-id" | "squash-commit";
 
@@ -977,13 +991,12 @@ async function squashLanded(
 ): Promise<{ landed: boolean; by?: LandedBy; detail: string }> {
   const mergeBase = await gitOutput(root, ["merge-base", base, sha]);
   if (!mergeBase) return { landed: false, detail: "it shares no merge-base with the base" };
-  const paths = (await gitOutput(root, ["diff", "--name-only", mergeBase, sha]))
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean);
-  if (paths.length === 0) return { landed: false, detail: "it contributes no content of its own to compare" };
-  if (paths.length > PROOF_PATH_CAP)
-    return { landed: false, detail: `it touched ${paths.length} paths, too many to diff on a delete check` };
+  const branchPaths = await gitDiffNameOnly(root, ["diff", "--name-only", "-z", mergeBase, sha]);
+  if (branchPaths === null) return { landed: false, detail: "the branch's own content diff could not be read" };
+  if (branchPaths.length === 0) return { landed: false, detail: "it contributes no content of its own to compare" };
+  if (branchPaths.length > PROOF_PATH_CAP)
+    return { landed: false, detail: `it touched ${branchPaths.length} paths, too many to diff on a delete check` };
+  const touched = new Set(branchPaths);
 
   const candidates = (await gitOutput(root, ["log", "--format=%H\t%s", `${mergeBase}..${base}`]))
     .split("\n")
@@ -1000,7 +1013,12 @@ async function squashLanded(
     const commit = line.slice(0, tab);
     const numbers = pullNumbers(line.slice(tab + 1));
     if (numbers.length === 0) continue;
-    if ((await gitOutput(root, ["diff", "--name-only", sha, commit, "--", ...paths])) !== "") continue;
+    // Whole-tree name diff, intersected with the branch's own paths instead of passing
+    // them as pathspecs: a filename can hold anything, and git parses some of those
+    // strings as pathspec magic and refuses the whole command (#742 review). An
+    // unreadable diff is not equality — it skips the candidate, never accepts it.
+    const differing = await gitDiffNameOnly(root, ["diff", "--name-only", "-z", sha, commit]);
+    if (differing === null || differing.some((path) => touched.has(path))) continue;
     // A PR ref naming a different commit means the PR moved on; this merge commit is
     // not the landing of what is being deleted.
     const heads = await Promise.all(
