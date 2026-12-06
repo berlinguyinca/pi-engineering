@@ -82,7 +82,11 @@ test("unparseable or out-of-range ps output yields no start time", () => {
 test("ps pads a single-digit day with two spaces", () => {
   assert.equal(parseDarwinLstart("Thu Nov  5 09:01:02 2026", 2026), epoch(2026, 10, 5, 9, 1, 2));
   assert.equal(parseDarwinLstart("Thu Nov  5 09:01:02", 2026), epoch(2026, 10, 5, 9, 1, 2));
-  assert.equal(parseDarwinLstart("Thu Feb 29 09:01:02 2024", 2026), epoch(2024, 1, 29, 9, 1, 2), "a real leap day parses");
+  assert.equal(
+    parseDarwinLstart("Thu Feb 29 09:01:02 2024", 2026),
+    epoch(2024, 1, 29, 9, 1, 2),
+    "a real leap day parses",
+  );
 });
 
 test("a leap-day birth recorded pre-fix in a non-leap probe year is year_ambiguous", () => {
@@ -97,7 +101,11 @@ test("a leap-day birth recorded pre-fix in a non-leap probe year is year_ambiguo
   assert.equal(startTimesMatch(legacy, canonical, "darwin"), true);
   assert.equal(startTimesMatch(legacy, canonical, "linux"), false);
   // Still reuse: a different instant that no pre-fix rendering could produce.
-  assert.equal(compareDarwinStartTimes(String(epoch(2024, 2, 1, 9, 1, 2)), canonical), "different", "1 March, same year");
+  assert.equal(
+    compareDarwinStartTimes(String(epoch(2024, 2, 1, 9, 1, 2)), canonical),
+    "different",
+    "1 March, same year",
+  );
   assert.equal(compareDarwinStartTimes(String(epoch(2025, 1, 28, 9, 1, 2)), canonical), "different", "28 February");
   assert.equal(compareDarwinStartTimes(String(epoch(2025, 1, 29, 9, 1, 3)), canonical), "different", "one second off");
 });
