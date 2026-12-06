@@ -1910,7 +1910,10 @@ ${RECOVERY_PROMPT}`;
       void (async () => {
         try {
           const source = parseSyncSource(readSyncSourceSetting());
-          const canonical = parseCanonicalProviders(await fetchCanonicalText(source));
+          const { canonical } = screenCanonicalProviders(
+            parseCanonicalProviders(await fetchCanonicalText(source)),
+            resolveProviderPolicy(),
+          );
           const plan = planProviderSync(
             readModelsConfig(defaultModelsPath()),
             canonical,

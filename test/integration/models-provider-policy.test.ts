@@ -204,7 +204,10 @@ test("a named provider is a targeted refresh and never removes other providers",
       reload: async () => {},
     };
     // Not a dry run: with the policy wrongly applied the non-gateway provider would be removed and written.
-    await commands.get("model-refresh")?.handler("flint --timeout 1", ctx).catch(() => {});
+    await commands
+      .get("model-refresh")
+      ?.handler("flint --timeout 1", ctx)
+      .catch(() => {});
     assert.equal(readFileSync(join(dir, "models.json"), "utf8"), before);
   } finally {
     if (previousAgentDir === undefined) delete process.env.PI_AGENT_DIR;
