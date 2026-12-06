@@ -490,7 +490,7 @@ test("persistent mission surfaces always pair a static percentage or zero worker
   assert.doesNotMatch(visible, /^Agent failed · workers 0 active$/);
 });
 
-test("an orchestrator that failed to initialize says why, in the mission tool and in /mission", async () => {
+test("an orchestrator that failed to initialize says why, in /mission", async () => {
   const root = await mkdtemp(join(tmpdir(), "pi-eng-extension-init-failure-"));
   try {
     await execFileAsync("git", ["init", "-q"], { cwd: root });
@@ -505,23 +505,7 @@ test("an orchestrator that failed to initialize says why, in the mission tool an
     await mkdir(artifactsRoot, { recursive: true });
     await chmod(artifactsRoot, 0o775);
 
-    const { commands, tools, handlers } = loadHarness();
-    const missionTool = tools.get("mission");
-    assert.ok(missionTool);
-    const result = await missionTool.execute("call-1", { request: "Add a health endpoint" }, undefined, undefined, {
-      cwd: root,
-    });
-    assert.equal(
-      result.content[0]?.text,
-      "Orchestrator not initialized for this directory: ARTIFACT INTEGRITY: artifact root is writable by another user",
-    );
-    assert.deepEqual(result.details.diagnostics, [
-      {
-        code: "orchestrator_init_failed",
-        cwd: root,
-        message: "ARTIFACT INTEGRITY: artifact root is writable by another user",
-      },
-    ]);
+    const { commands, handlers } = loadHarness();
 
     const { ctx, notices } = commandContext(root);
     await commands.get("mission")!.handler("Add a health endpoint", ctx);
@@ -535,15 +519,19 @@ test("an orchestrator that failed to initialize says why, in the mission tool an
       level: "error",
     });
 
-    // Once the cause is fixed the runtime opens and the tool reaches the orchestrator.
+    // Once the cause is fixed the runtime opens and /mission reaches the orchestrator.
     await chmod(artifactsRoot, 0o700);
     const originalOrchestrate = Orchestrator.prototype.orchestrate;
     Orchestrator.prototype.orchestrate = (async () => {
       throw new Error("reached the orchestrator");
     }) as typeof Orchestrator.prototype.orchestrate;
     try {
+      const { ctx: ctx2 } = commandContext(root);
+      // A non-refusal orchestration failure escapes the command (the pi host
+      // reports it); what matters here is that the runtime opened and the call
+      // reached the orchestrator.
       await assert.rejects(
-        missionTool.execute("call-2", { request: "Add a health endpoint" }, undefined, undefined, { cwd: root }),
+        () => Promise.resolve(commands.get("mission")!.handler("Add a health endpoint", ctx2)),
         /reached the orchestrator/,
       );
     } finally {

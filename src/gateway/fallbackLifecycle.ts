@@ -65,7 +65,7 @@ export interface PendingFallback {
 
 /**
  * Tools whose re-execution cannot repeat a side effect. Anything else (bash,
- * edit, write, a mission tool, an unknown name) is treated as side-effecting:
+ * edit, write, an unknown name) is treated as side-effecting:
  * replaying a request after one of those started could run it twice.
  */
 export const REPLAY_SAFE_TOOLS: ReadonlySet<string> = new Set(["read", "grep", "find", "ls"]);

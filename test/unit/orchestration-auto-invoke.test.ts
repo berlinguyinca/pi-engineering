@@ -225,3 +225,20 @@ describe("decideAutoInvoke MEF phase 6 step 2 (directive removal)", () => {
     }
   });
 });
+
+describe("MEF Phase 6 Step 3: the mission tool is retired", () => {
+  it("buildCoreTools registers no mission tool, whatever services the host wires", async () => {
+    const { buildCoreTools } = await import("../../src/tools/coreTools.ts");
+    const tools = buildCoreTools(async () => ({
+      ledger: {} as never,
+      artifacts: {} as never,
+      broker: null,
+      currentWorkItemId: () => null,
+      actor: () => ({ type: "user" }),
+    }));
+    assert.ok(
+      !tools.some((tool) => tool.name === "mission"),
+      "the mission tool must not be registered; /mission is the door",
+    );
+  });
+});

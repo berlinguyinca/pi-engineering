@@ -9,7 +9,7 @@
  * times in one session — with no retry hint and nothing saying "delegation
  * blocked". Every throw site now raises `MissionRefusedError` carrying the
  * reason, the remaining drain window, how much is still draining, and how to
- * resume; the mission tool surfaces it as a blocked delegation.
+ * resume; callers surface it as a blocked delegation.
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -22,7 +22,6 @@ import {
 import { MissionStore } from "../../src/orchestration/missionStore.ts";
 import { Orchestrator } from "../../src/orchestration/orchestrator.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
-import { buildCoreTools } from "../../src/tools/coreTools.ts";
 
 const NO_CAP: MissionLimitsConfig = { worker_inactivity_ms: 3_600_000 };
 
@@ -125,30 +124,13 @@ test("the sibling return-shaped entry point keeps its structured reason", async 
   });
 });
 
-type Execute = (
-  id: string,
-  params: Record<string, unknown>,
-  signal: AbortSignal | undefined,
-  onUpdate: unknown,
-  ctx: { cwd: string },
-) => Promise<{ content: Array<{ text: string }>; details: Record<string, unknown> }>;
-
-function missionTool(orchestrator: Orchestrator): Execute {
-  const tools = buildCoreTools(async () => ({
-    ledger: {} as never,
-    artifacts: {} as never,
-    broker: null,
-    currentWorkItemId: () => null,
-    actor: () => ({ type: "user" }),
-    orchestrator,
-  }));
-  return tools.find((tool) => tool.name === "mission")!.execute as unknown as Execute;
-}
-
-test("the mission tool reports a refused delegation instead of failing the call", async () => {
-  const store = MissionStore.open(JsonlEventStore.inMemory());
-  const execute = missionTool({
-    store,
+test("a refused delegation stays structured for any caller, not a bare failure", async () => {
+  // The refusal contract the removed mission tool used to render (issue #511):
+  // whatever the caller — the /mission command, the orchestrator's own
+  // callers — must be able to read reason, retry window, drain depth and hint
+  // off the typed error instead of an unlabelled failure.
+  const orchestrator = {
+    store: MissionStore.open(JsonlEventStore.inMemory()),
     orchestrate: async () => {
       throw new MissionRefusedError("runtime_maintenance", {
         retryAfterMs: 2_500,
@@ -156,14 +138,14 @@ test("the mission tool reports a refused delegation instead of failing the call"
         draining: 3,
       });
     },
-  } as unknown as Orchestrator);
-  const result = await execute("m", { request: "Add a health endpoint" }, undefined, undefined, { cwd: "/repo" });
-  const text = result.content[0]!.text;
+  } as unknown as Orchestrator;
+  const error = await orchestrator.orchestrate("Add a health endpoint").catch((e: unknown) => e);
+  assert.ok(error instanceof MissionRefusedError, `expected MissionRefusedError, got ${String(error)}`);
+  assert.equal(error.reason, "runtime_maintenance");
+  assert.equal(error.retryAfterMs, 2_500);
+  assert.equal(error.draining, 3);
+  assert.match(error.resumeHint, /resume/);
+  const text = missionRefusalText(error);
   assert.match(text, /^delegation blocked; continuing read-only — /);
   assert.match(text, /3 live run\(s\) draining/);
-  assert.equal(result.details.delegationBlocked, true);
-  assert.equal(result.details.reason, "runtime_maintenance");
-  assert.equal(result.details.retryAfterMs, 2_500);
-  assert.equal(result.details.draining, 3);
-  assert.match(String(result.details.resumeHint), /resume/);
 });

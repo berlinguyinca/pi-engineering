@@ -347,8 +347,8 @@ export interface OrchestrateOptions {
   signal?: AbortSignal;
   /**
    * What an abort of `signal` means. "cancel" (the default) terminates the
-   * mission. "pause" — an operator interrupt such as Esc on the mission tool —
-   * stops in-flight work and parks the mission durably, resumable with
+   * mission. "pause" — an operator interrupt such as Esc — stops in-flight
+   * work and parks the mission durably, resumable with
    * `/mission resume <id>`; only `Orchestrator.cancel` then terminates it.
    */
   interrupt?: InterruptMode;
@@ -5083,7 +5083,7 @@ export class Orchestrator {
    * Park an interrupted mission durably: in-flight work has stopped and its
    * tasks stay resumable; nothing is cleaned up. The durable stop keeps the
    * supervisor from resuming it on its own — the operator resumes it with
-   * `/mission resume <id>` (or the mission tool's resume action).
+   * `/mission resume <id>`.
    */
   private async pauseInterruptedMission(missionId: string, maintenance = false): Promise<Mission> {
     const reason = maintenance ? MAINTENANCE_STOP_REASON : OPERATOR_PAUSE_STOP_REASON;

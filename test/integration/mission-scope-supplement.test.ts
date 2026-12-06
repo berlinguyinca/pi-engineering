@@ -11,15 +11,14 @@
  *    and the scope block wrote none — so even `/mission resume` had nothing to
  *    resume from. The block now records one, naming the condition that clears it.
  * 2. Nothing accepted the remedy the resolver's own error asks for ("state scope
- *    explicitly"). `/mission scope <id> writable: /path` (and the tool's `scope`
- *    action) now does — but only after the statement is PROVEN to resolve, so a
- *    mission never resumes into the dead end it just left.
+ *    explicitly"). `/mission scope <id> writable: /path` now does — but only
+ *    after the statement is PROVEN to resolve, so a mission never resumes into
+ *    the dead end it just left.
  *
  * The hand-back to supervision after the amendment is the existing
- * `/mission resume` path, already covered by
- * test/integration/extension-mission-tool-resume.test.ts; running a full mission
- * to completion here would need the whole scripted role roster of
- * test/integration/vertical-slice.test.ts and proves nothing about this door.
+ * `/mission resume` path; running a full mission to completion here would need
+ * the whole scripted role roster of test/integration/vertical-slice.test.ts and
+ * proves nothing about this door.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -28,7 +27,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { promisify } from "node:util";
-import extension from "../../extensions/index.ts";
 import { MissionStore } from "../../src/orchestration/missionStore.ts";
 import { WorkspaceManifestResolver } from "../../src/orchestration/workspaceManifest.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
@@ -36,49 +34,6 @@ import { EngineeringRuntime } from "../../src/runtime/EngineeringRuntime.ts";
 import { FakeWorkerExecutor } from "../../src/workers/FakeWorkerExecutor.ts";
 
 const execFileAsync = promisify(execFile);
-type Tool = {
-  name: string;
-  execute: (
-    id: string,
-    params: Record<string, unknown>,
-    signal: AbortSignal | undefined,
-    onUpdate: undefined,
-    ctx: unknown,
-  ) => Promise<{ content: Array<{ type: string; text: string }>; details: Record<string, unknown> }>;
-};
-
-function missionTool(): Tool {
-  const tools = new Map<string, Tool>();
-  const pi = {
-    on: () => {},
-    registerCommand: () => {},
-    registerTool: (tool: Tool) => tools.set(tool.name, tool),
-    registerShortcut: () => {},
-    registerFlag: () => {},
-    getFlag: () => undefined,
-    registerMessageRenderer: () => {},
-    registerMarkdownTransformer: () => {},
-    registerEntryRenderer: () => {},
-    setModel: async () => false,
-    events: { on: () => {}, emit: () => {} },
-  };
-  (extension as unknown as (api: unknown) => void)(pi);
-  const tool = tools.get("mission");
-  assert.ok(tool, "the mission tool is registered");
-  return tool;
-}
-
-const context = (cwd: string) => ({
-  cwd,
-  mode: "tui",
-  hasUI: false,
-  signal: undefined,
-  model: undefined,
-  modelRegistry: undefined,
-  getContextUsage: () => undefined,
-  isIdle: () => true,
-  ui: { notify: () => {}, custom: () => ({ close: () => {} }), setFooter: () => {}, onTerminalInput: () => () => {} },
-});
 
 async function makeCheckout(dir: string): Promise<void> {
   await mkdir(dir, { recursive: true });
@@ -109,15 +64,15 @@ before(async () => {
   app = join(parent, "app");
   await makeCheckout(app);
   runtime = await EngineeringRuntime.open({ cwd: parent, worker: new FakeWorkerExecutor({}) });
-  const started = await missionTool().execute(
-    "call-start",
-    { action: "run", request: "Fix the login bug so the form submits again." },
-    undefined,
-    undefined,
-    context(parent),
-  );
+  // The same door the /mission command opens: orchestrate a request against a
+  // workspace parent that is not a checkout, and the resolver blocks the mission.
+  await runtime.orchestrator!.orchestrate("Fix the login bug so the form submits again.", {
+    repository: parent,
+    baseRef: "",
+    mutationRequested: true,
+  });
   const blocked = (runtime.missionStore?.listMissions() ?? []).find((mission) => mission.status === "BLOCKED");
-  assert.ok(blocked, `expected a mission blocked on scope (tool said: ${started.content[0]?.text ?? ""})`);
+  assert.ok(blocked, "expected a mission blocked on scope");
   blockedId = blocked.mission_id;
   requestBefore = blocked.user_request;
 });

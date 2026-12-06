@@ -1490,7 +1490,7 @@ export class MissionStore {
         throw new Error(
           `BLOCKED -> REPAIRING requires a durable repair recovery decision ID for mission ${missionId} ` +
             `(episode ${m.blocked_episode_id ?? "unrecorded"}); resume it with /mission resume ${missionId} ` +
-            `(or the mission tool's resume action), or end it with /mission cancel ${missionId}`,
+            `or end it with /mission cancel ${missionId}`,
         );
       }
       // A probe normally only waits, but re-running a gate that died on a

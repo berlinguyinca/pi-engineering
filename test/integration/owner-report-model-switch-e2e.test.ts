@@ -5,7 +5,7 @@
  *   Warning: gateway busy — waiting 5s · queue deadline exceeded · glm5.3-flash…
  *   "After changing the model, we are still using the old model in the mission"
  *
- * The extension's own `mission` tool runs a mission on the REAL runtime with a
+ * The extension's `/mission` command runs a mission on the REAL runtime with a
  * REAL PiWorkerExecutor. Inference goes over HTTP to a local gateway that keeps
  * answering the engineering.yaml-pinned implementer model with 429
  * queue_timeout ("queue deadline exceeded"). The operator switches model
@@ -34,15 +34,9 @@ const DEEPSEEK = "deepseek_v4-flash-modality-text-quant-mxfp4";
 const QWEN = "qwen3.8-27b";
 
 type Handler = (event: unknown, ctx: unknown) => Promise<unknown> | unknown;
-type Tool = {
-  name: string;
-  execute: (
-    id: string,
-    params: Record<string, unknown>,
-    signal: AbortSignal | undefined,
-    onUpdate: undefined,
-    ctx: unknown,
-  ) => Promise<{ content: Array<{ type: string; text: string }>; details: Record<string, unknown> }>;
+type Command = {
+  description: string;
+  handler: (args: string, ctx: unknown) => Promise<void>;
 };
 
 interface ChatBody {
@@ -171,7 +165,7 @@ test("owner report: a /model switch moves the out-of-capacity mission and it com
   const priorAgentDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = agentDir;
 
-  const tools = new Map<string, Tool>();
+  const commands = new Map<string, Command>();
   const handlers = new Map<string, Handler[]>();
   const notices: string[] = [];
   const glmModel = { provider: "gw", id: GLM, api: "openai-completions", contextWindow: 262_144, input: ["text"] };
@@ -205,8 +199,7 @@ test("owner report: a /model switch moves the out-of-capacity mission and it com
     const extension = (await import("../../extensions/index.ts")).default;
     (extension as unknown as (api: unknown) => void)({
       on: (name: string, handler: Handler) => handlers.set(name, [...(handlers.get(name) ?? []), handler]),
-      registerCommand: () => {},
-      registerTool: (tool: Tool) => tools.set(tool.name, tool),
+      registerCommand: (name: string, options: Command) => commands.set(name, options),
       registerShortcut: () => {},
       registerFlag: () => {},
       getFlag: () => undefined,
@@ -223,16 +216,8 @@ test("owner report: a /model switch moves the out-of-capacity mission and it com
       void fire("model_select", { type: "model_select", model: deepseekModel, previousModel: glmModel, source: "set" });
     };
 
-    const result = await tools
-      .get("mission")!
-      .execute(
-        "call-1",
-        { request: "Fix add so it returns the sum of its arguments", mutate: true },
-        undefined,
-        undefined,
-        ctx,
-      );
-    const report = result.content.map((part) => part.text).join("\n");
+    // The /mission command runs the mission and reports through ui.notify.
+    await commands.get("mission")!.handler("Fix add so it returns the sum of its arguments", ctx);
 
     assert.ok(requests.includes(GLM), "the mission first waited on the role-pinned, out-of-capacity model");
     const firstDeepseek = requests.indexOf(DEEPSEEK);
@@ -245,8 +230,10 @@ test("owner report: a /model switch moves the out-of-capacity mission and it com
       notices.some((n) => /operator pin/.test(n)),
       notices.join("\n"),
     );
-    assert.match(report, /Completed: all gates passed/, report);
-    assert.equal(result.details.status, "COMPLETE");
+    assert.ok(
+      notices.some((n) => /Completion: PASSED|Completed: all gates passed/.test(n)),
+      notices.join("\n"),
+    );
     assert.match(await readFile(join(fixture.root, "src", "add.js"), "utf8"), /return a \+ b/);
     await exec("node", ["--test"], { cwd: fixture.root });
   } finally {

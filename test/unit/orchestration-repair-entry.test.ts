@@ -22,7 +22,6 @@ import {
 } from "../../src/orchestration/repairEntry.ts";
 import type { FailureClassification, Mission, RecoveryDecision } from "../../src/orchestration/types.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
-import { buildCoreTools } from "../../src/tools/coreTools.ts";
 
 function blockedMission(): { store: MissionStore; mission: Mission } {
   const store = MissionStore.open(JsonlEventStore.inMemory());
@@ -201,49 +200,5 @@ describe("the durable gate's own refusal", () => {
         error.message.includes(`/mission resume ${mission.mission_id}`),
       "an operator reading the raw store error still finds the door",
     );
-  });
-});
-
-type Execute = (
-  id: string,
-  params: Record<string, unknown>,
-  signal: AbortSignal | undefined,
-  onUpdate: unknown,
-  ctx: { cwd: string },
-) => Promise<{ content: Array<{ text: string }>; details: Record<string, unknown> }>;
-
-describe("the mission tool's answer", () => {
-  it("returns the door as structured detail, not a bare resume failure", async () => {
-    const { store, mission } = blockedMission();
-    const orchestrator = new Orchestrator({
-      store,
-      backends: {},
-      planner: async () => [],
-      limitsProvider: async () => ({ worker_inactivity_ms: 3_600_000 }),
-    });
-    const tools = buildCoreTools(async () => ({
-      ledger: {} as never,
-      artifacts: {} as never,
-      broker: null,
-      currentWorkItemId: () => null,
-      actor: () => ({ type: "user" }),
-      orchestrator,
-      // The real resume wiring: EngineeringRuntime's operator/model resume ends
-      // at the same repair entry, so the tool sees the same typed refusal.
-      resumeMission: async (missionId: string) => enterRepairing(store, missionId),
-    }));
-    const execute = tools.find((tool) => tool.name === "mission")!.execute as unknown as Execute;
-
-    const result = await execute("tool-1", { action: "resume", missionId: mission.mission_id }, undefined, undefined, {
-      cwd: ".",
-    });
-
-    const answer = result.content[0]?.text ?? "";
-
-    assert.equal(result.details.recoveryBlocked, true);
-    assert.equal(result.details.resumeCommand, `/mission resume ${mission.mission_id}`);
-    assert.equal(result.details.missionId, mission.mission_id);
-    assert.match(answer, new RegExp(`/mission resume ${mission.mission_id}`));
-    assert.match(answer, new RegExp(`/mission cancel ${mission.mission_id}`));
   });
 });

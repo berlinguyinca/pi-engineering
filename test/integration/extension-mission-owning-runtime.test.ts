@@ -157,12 +157,6 @@ describe("mission commands resolve the runtime that owns the mission", () => {
       assert.doesNotMatch(notices.at(-1)?.text ?? "", /unknown mission/i);
       assert.match(notices.at(-1)?.text ?? "", new RegExp(`${mission.mission_id} .*\\[CANCELED\\]`));
       assert.equal(writer.missionStore!.getMission(mission.mission_id)?.status, "CANCELED");
-
-      // The mission tool resolves the same way.
-      const tool = await tools
-        .get("mission")!
-        .execute("2", { action: "status", missionId: mission.mission_id }, undefined, undefined, ctx);
-      assert.match(tool.content[0]!.text, new RegExp(`${mission.mission_id} \\[CANCELED\\]`));
     } finally {
       for (const handler of handlers.get("session_shutdown") ?? []) await handler({}, ctx);
       await writer.close();
@@ -188,18 +182,11 @@ describe("mission commands resolve the runtime that owns the mission", () => {
         "a refusal records nothing",
       );
 
+      // The runtime method resolves the owner the same way.
       await assert.rejects(
-        tools
-          .get("mission")!
-          .execute(
-            "2",
-            { action: "scope", missionId: mission.mission_id, scopeText: `writable: ${alpha}` },
-            undefined,
-            undefined,
-            ctx,
-          ),
+        () => writer.supplementMissionScope(mission.mission_id, `writable: ${alpha}`),
         /is not blocked/,
-        "the tool resolves the owner the same way",
+        "the runtime method resolves the owner the same way",
       );
     } finally {
       for (const handler of handlers.get("session_shutdown") ?? []) await handler({}, ctx);
@@ -229,12 +216,6 @@ describe("mission commands resolve the runtime that owns the mission", () => {
       assert.equal(notices.at(-1)?.level, "error");
       assert.notEqual(writer.missionStore!.getMission(mission.mission_id)?.status, "CANCELED");
       assert.notEqual(twin.missionStore!.getMission(mission.mission_id)?.status, "CANCELED");
-      await assert.rejects(
-        tools
-          .get("mission")!
-          .execute("3", { action: "cancel", missionId: mission.mission_id }, undefined, undefined, ctx),
-        /refusing to guess/,
-      );
     } finally {
       for (const handler of handlers.get("session_shutdown") ?? []) await handler({}, ctx);
       await twin.close();

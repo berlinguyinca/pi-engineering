@@ -4,7 +4,7 @@
  * A session's in-memory store can lose track of a mission it once ran (a
  * hot-reload, a runtime restart, or another session's live custody) while the
  * durable event streams in the orchestration namespace still replay it
- * perfectly. Before this module the mission tool answered such lookups with
+ * perfectly. Before this module the mission surfaces answered such lookups with
  * `Unknown mission` — operator-visible amnesia that orphaned resumable work
  * (observed 2026-10-25: a mission created in the SAME session reported
  * Unknown while its events replayed to BLOCKED).

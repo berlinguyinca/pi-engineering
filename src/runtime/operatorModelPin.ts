@@ -253,7 +253,7 @@ export function isMissionOfSession(
 
 /**
  * Release one mission from its operator pin (`/mission resume <id> --model
- * auto`, the mission tool's `clear_pin`): it returns to role pins and the
+ * auto`): it returns to role pins and the
  * router, and stays there until the operator switches models again.
  */
 export function releaseMissionModelPin(opts: {
