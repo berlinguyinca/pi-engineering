@@ -72,6 +72,7 @@ import { loadExecutionConfig } from "../src/lifecycle/policy.ts";
 import { ModelHealthProvider } from "../src/models/health.ts";
 import { defaultModelsPath, providerBaseUrl, readModelsConfig, writeModelsConfig } from "../src/models/modelsConfig.ts";
 import { migrateConfiguredPins } from "../src/models/pinMigration.ts";
+import { resolveProviderPolicy, screenCanonicalProviders } from "../src/models/providerPolicy.ts";
 import { describeProviderSync, parseCanonicalProviders, planProviderSync } from "../src/models/providerSync.ts";
 import { DEFAULT_PROBE_TIMEOUT_MS, refreshConfiguredProviders } from "../src/models/refresh.ts";
 import { registerModelTabs } from "../src/models/registerModelTabs.ts";
@@ -1646,6 +1647,8 @@ ${RECOVERY_PROMPT}`;
     const result = await refreshConfiguredProviders({
       modelsPath: defaultModelsPath(),
       providerIds,
+      // A named provider is a targeted refresh: only a full refresh may remove other providers.
+      ...(opts.providerIds ? {} : { providerPolicy: resolveProviderPolicy() }),
       authForProvider: async (providerId) => {
         if (!ctx.modelRegistry) return {};
         const status = ctx.modelRegistry.getProviderAuthStatus(providerId);
@@ -1690,7 +1693,7 @@ ${RECOVERY_PROMPT}`;
       },
       ...(ctx.signal ? { signal: ctx.signal } : {}),
     });
-    if (result.results.length === 0) {
+    if (result.removedProviders.length === 0 && result.results.length === 0 && result.failures.length > 0) {
       throw new Error(result.failures.map(({ providerId, error }) => `${providerId}: ${error.message}`).join("; "));
     }
     // Pins to concrete ids would dangle once those ids leave the catalogue, so
@@ -1715,9 +1718,15 @@ ${RECOVERY_PROMPT}`;
       ),
       dryRun: opts.dryRun,
     });
+    const removedNote =
+      result.written && result.removedProviders.length > 0
+        ? [
+            `Removed providers: ${result.removedProviders.join(", ")}. Pins and default model settings that name them were not migrated; choose a gateway model with /model.`,
+          ]
+        : [];
     return {
       written: result.written || pins.written,
-      lines: [...result.lines, ...pins.lines],
+      lines: [...result.lines, ...pins.lines, ...removedNote],
       failed: result.failures.length > 0,
     };
   }
@@ -1833,14 +1842,24 @@ ${RECOVERY_PROMPT}`;
       let written = false;
       try {
         const source = parseSyncSource(readSyncSourceSetting());
-        const canonical = parseCanonicalProviders(await fetchCanonicalText(source, ctx.signal));
+        const policy = resolveProviderPolicy();
+        const screened = screenCanonicalProviders(
+          parseCanonicalProviders(await fetchCanonicalText(source, ctx.signal)),
+          policy,
+        );
         const current = readModelsConfig(defaultModelsPath());
         const plan = planProviderSync(
           current,
-          canonical,
+          screened.canonical,
           (id) => ctx.modelRegistry?.getProviderAuthStatus(id).configured === true,
         );
-        const lines = describeProviderSync(plan, dryRun);
+        const lines = [
+          ...screened.refused.map(
+            ({ providerId, host }) =>
+              `${providerId}: skipped — ${host} is outside the gateway policy (${policy.allowedHosts.join(", ")})`,
+          ),
+          ...describeProviderSync(plan, dryRun),
+        ];
         if (plan.dirty && !dryRun) {
           const w = writeModelsConfig(defaultModelsPath(), plan.config, new Date(), "model-sync");
           written = true;
@@ -1897,7 +1916,10 @@ ${RECOVERY_PROMPT}`;
       void (async () => {
         try {
           const source = parseSyncSource(readSyncSourceSetting());
-          const canonical = parseCanonicalProviders(await fetchCanonicalText(source));
+          const { canonical } = screenCanonicalProviders(
+            parseCanonicalProviders(await fetchCanonicalText(source)),
+            resolveProviderPolicy(),
+          );
           const plan = planProviderSync(
             readModelsConfig(defaultModelsPath()),
             canonical,

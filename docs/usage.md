@@ -537,6 +537,17 @@ The timeout accepts 1–3600 seconds
 per probe. Discovery has a separate
 15-second deadline.
 
+**Gateway-only providers.** Every Pi instance points at one gateway, so
+`/model-refresh` also keeps the provider list of `models.json` to hosts on an
+allowlist (default: `llm.metabolomics.us`). A provider whose `baseUrl` host is
+not allowed, or that has no valid `baseUrl`, is removed after the usual backup,
+and the report names it (provider id and host only, never the URL or key).
+`--dry-run` reports what would be removed. Only a full refresh removes providers:
+`/model-refresh <provider>` touches just the one it names. `/model-sync` skips
+canonical providers outside the allowlist, so it never re-adds what refresh removes. A host that legitimately needs
+another endpoint sets `PI_ENG_ALLOWED_PROVIDER_HOSTS` to a comma-separated list
+of hostnames; `*` disables the policy.
+
 While refresh runs, the footer and a progress panel show the provider, a bar and
 completed-model percentage, plus the current model, attempt, elapsed seconds
 and deadline. For example: `metabolomics [##--------] 20% (1/5 probed)` and
