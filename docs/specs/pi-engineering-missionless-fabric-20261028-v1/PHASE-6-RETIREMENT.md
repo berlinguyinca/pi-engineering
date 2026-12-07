@@ -1,6 +1,6 @@
 # Phase 6 — shadow comparison, canary and Mission retirement
 
-Status: **step 3 shipped 2026-12-07 (PR #763, child #751). Retirement is NOT complete: children #752-#755 unmerged; criterion 3 pending #755; criteria 1 and 2 records outstanding (#767). Phase 5.5 audit of the merged children: 2026-12-07.**
+Status: **all six epic children merged (2026-12-07/08). Retirement is NOT complete: criteria 1-2 records outstanding (#767); criterion 3 has a harness (#770) but no measured live run yet. Phase 5.5 audit: 2026-12-07, addendum same day.**
 
 ## What shipped (merged to main)
 - Phase 1: implicit Missions off by default. `execution.legacy_auto_invoke: true` in `engineering.yaml` restores the old behaviour per operator, per repository, or globally. This is the canary/rollback switch; no env flag.
@@ -22,12 +22,12 @@ Status: **step 3 shipped 2026-12-07 (PR #763, child #751). Retirement is NOT com
 1. Mark `legacy_auto_invoke` deprecated in docs. **Done 2026-10-30** (usage.md, policy.ts JSDoc `@deprecated`); nothing removed.
 2. Remove the auto-invoke directive text and `decideMissionDirective`'s legacy branch. **Done 2026-12-01** (branch `feat/mission-retirement-step2`, commit `359bee39`): `decideMissionDirective` removed from `autoInvoke.ts`, legacy directive injection removed from `extensions/index.ts`, `legacy_auto_invoke` marked inert in `policy.ts`. Net -162 lines. 28 unit + 7 integration tests pass.
 3. Stop registering the `mission` tool only after step 1 criteria hold; `/mission` stays as an explicit command. **Shipped 2026-12-07 (PR #763, child #751): tool registration removed, `/mission` command retained (`extensions/index.ts`), MissionStore write authority untouched. Criteria at merge: 4 satisfied (operator-authored epic #749 + child #751); 1 and 2 records outstanding — see #767.**
-4. MissionStore is **not** retired by this plan: it remains the write authority for existing Missions and for explicit `/mission` runs.
+4. MissionStore is **not** retired by this plan: it remains the write authority for existing Missions and for explicit `/mission` runs. **2026-12-08 (child #752, PR #769):** `src/orchestration/missionStoreGate.ts` ships an opt-in write gate (gated methods throw `MissionStoreReadOnlyError`); it is **not wired into the runtime**, so write authority is preserved. Wiring the gate is a spec-level change and needs operator approval.
 
 ## Retirement criteria status (recorded 2026-12-07, Phase 5.5 audit)
 1. Canary-window operator review of `legacy_auto_invoke`: **no record** — remediation #767.
 2. `/work` zero conflicts and no unowned stuck non-terminal legacy Mission: **no record** — remediation #767.
-3. Live-model comparison: **not measured**, pending child #755 (benchmark).
+3. Live-model comparison: **not measured**. The harness shipped (child #755, PR #770, `scripts/retirement-benchmark.ts`); the criterion is met only by an actual measured run against a live model session, which has not happened yet.
 4. Explicit operator approval in writing per removal step: **satisfied for step 3** via epic #749 and child #751; steps 1-2 approvals were the 2026-10-30 / 2026-12-01 records above.
 
 ## Explicitly not done

@@ -18,7 +18,7 @@ Updated: 2026-12-07 (Phase 5.5 audit). Update this file at every phase boundary.
 | 3 run events + completion policy | merged (#476), enforced (#536) | `agent.*` events, heartbeats, `execution.strict_completion` gate, Ledger revision/generation guards |
 | 4 delegation preference | merged | `team` advisory |
 | 5 UX | merged (`/work`); `/summary`, status row, `/task`, `/team` in flight | Herdr graph read-back in flight |
-| 6 canary + retirement | **step 3 SHIPPED** (#763, 2026-12-07); retirement NOT complete | step 1 (deprecation docs) done 2026-10-30; step 2 (remove auto-invoke directive) done 2026-12-01; step 3 (remove tool registration) merged #763; children #752-#755 unmerged; criteria 1-2 records #767; criterion 3 pending #755 |
+| 6 canary + retirement | **steps 1-3 SHIPPED; step 4 gate shipped unwired (#769); all children merged; retirement NOT complete** | step 3 #763 2026-12-07; step 4 #769 (gate opt-in, unwired — MissionStore stays write authority); TD slices 2-4 + repair tool #766; benchmark harness #770; remaining: criteria 1-2 records (#767) + measured criterion-3 run |
 
 Also merged: Mission pins to the session starting model (#524) with an implicit-pin give-up (#528) and `hold_mission_model` (#525); Ledger lock + fencing (#529, #533); neutral ForkRuntimeSources (#530); task lineage + plan artifact ref (#532); assistant task read (herdr-engineering #519); dashboard model-use (#506, #514).
 
@@ -35,6 +35,17 @@ Audit of every merged child PR of epic #749 against `PHASE-6-RETIREMENT.md`:
 | #755 Large/risky task benchmark (retirement comparison, criterion 3) | — unmerged | **Pending.** Criterion 3 stays "not measured" until this merges. |
 
 Epic acceptance re-check on main at `12162de1`: `grep -rn 'name: "mission"' src/tools/coreTools.ts` empty ✓; LegacyMissionAdapter-era readability preserved via `src/work/legacyMissionAdapter.ts` (`projectLegacyMissions`, `missionWorkState`) ✓; lint/typecheck/tests green on main (Woodpecker pipeline 416) ✓. `PHASE-6-RETIREMENT.md` carries the final per-step status and the criteria block.
+
+## Phase 5.5 audit addendum (2026-12-08, issue #756)
+The remaining four children merged after the initial audit; re-audited against `PHASE-6-RETIREMENT.md`:
+
+| Child | PR | Verdict |
+|-------|----|---------|
+| #752 Phase 6 step 4: MissionStore read-only gate + Ledger DAG reconstruction | #769 (`de544d0d`) | **Conformant.** `src/orchestration/missionStoreGate.ts` is an opt-in write gate, **not wired into the runtime** — MissionStore remains the write authority exactly as the spec's removal order step 4 requires; DAG reconstruction covered by `test/unit/ledger-dag-reconstruction.test.ts`. Observation: wiring the gate is a spec-level change needing operator approval. |
+| #753 + #754 Task Discipline slices 2-4 + artifact-lock repair tool | #766 (`2f61d53f`) | **Conformant at surface.** `src/taskDiscipline/{contract,events}.ts`, `src/artifacts/lockDomain.ts` + `src/cli/artifacts.ts` repair path, `docs/operations/task-discipline.md` updated; 379 lines of real tests. |
+| #755 retirement benchmark harness | #770 (`ccf69141`) | **Harness only.** `scripts/retirement-benchmark.ts` + unit test; retirement criterion 3 stays **not measured** until a live-model run produces results. |
+
+Epic #749 children all merged/closed. Retirement still cannot be declared complete: #767 (criteria 1-2 records) open, criterion 3 unmeasured. Audit verdict comment updated on #749.
 
 ## Phase 6 Step 2 detail (2026-12-01)
 - Removed `decideMissionDirective` from `src/orchestration/autoInvoke.ts`
