@@ -1146,6 +1146,14 @@ export default function (pi: ExtensionAPI) {
       activeControl?.toolUpdated(event.toolName, progress, event.toolCallId);
     });
     pi.on("tool_execution_end", (event) => activeControl?.toolEnded(event.toolName, event.toolCallId));
+    // Upstream's subagent entry (pi 1.8.0) maps details.isError onto the
+    // runtime error state through this hook; the vendored factory has no pi,
+    // so register the hook here (P7 note in extensions/subagent/VENDORED.md).
+    pi.on("tool_result", (event) => {
+      if (event.toolName !== "subagent") return;
+      const details = event.details as { isError?: boolean } | undefined;
+      if (details?.isError) return { isError: true };
+    });
     pi.on("session_shutdown", async () => {
       const previous = activeControl;
       activeControl = null;

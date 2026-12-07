@@ -192,8 +192,14 @@ test("subagent: abort signal terminates the child and surfaces the abort", async
       undefined,
       testCtx(dir),
     );
-    await assert.rejects(run, /aborted/i);
+    // pi 1.8.0 engine contract: an aborted child resolves with a failed
+    // result (status "aborted") instead of rejecting the tool call.
+    const result = await run;
     clearTimeout(timer);
+    const details = result.details as { isError?: boolean; results?: { status?: string; errorMessage?: string }[] };
+    assert.equal(details.isError, true, "aborted result flags isError");
+    assert.equal(details.results?.[0]?.status, "aborted");
+    assert.match(details.results?.[0]?.errorMessage ?? "", /aborted/i);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
