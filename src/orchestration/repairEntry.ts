@@ -55,11 +55,11 @@ export function plannedRepairDecision(store: MissionStore, missionId: string): R
 /** Why the mission cannot enter repair, written so the caller has a next command. */
 export function repairEntryBlocker(mission: Mission): string {
   const episode = mission.blocked_episode_id ?? "no recorded blocked episode";
-  return `mission ${mission.mission_id} is BLOCKED (episode ${episode}) with no planned repair recovery decision for that episode, so it cannot enter REPAIRING. Resume it with /mission resume ${mission.mission_id} (or the mission tool's resume action), which plans recovery and repairs the episode; end it with /mission cancel ${mission.mission_id}.`;
+  return `mission ${mission.mission_id} is BLOCKED (episode ${episode}) with no planned repair recovery decision for that episode, so it cannot enter REPAIRING. Resume it with /mission resume ${mission.mission_id}, which plans recovery and repairs the episode; end it with /mission cancel ${mission.mission_id}.`;
 }
 
 /**
- * A repair entry the caller cannot satisfy. Typed so the mission tool can answer
+ * A repair entry the caller cannot satisfy. Typed so a caller can answer
  * with the door instead of an unlabelled tool failure — the same reason
  * `MissionRefusedError` exists (#511): a caller that catches errors generically
  * absorbs "no recovery decision" as "nothing to do", and the mission stays

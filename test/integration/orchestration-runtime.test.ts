@@ -455,7 +455,7 @@ describe("orchestration via real EngineeringRuntime (acceptance scenarios)", () 
     await assert.rejects(readFile(join(second.root, "src", "first.ts"), "utf8"), /ENOENT/);
   });
 
-  it("mission tool derives the external target base instead of forwarding the launch repo SHA", async () => {
+  it("orchestrate derives the external target base instead of forwarding the launch repo SHA", async () => {
     const launch = await greenFixture();
     const target = await greenFixture();
     fixtures.push(launch, target);
@@ -470,24 +470,14 @@ describe("orchestration via real EngineeringRuntime (acceptance scenarios)", () 
     const targetBase = await targetGit.headCommit();
     const launchBase = await rt.git!.headCommit();
     assert.notEqual(targetBase, launchBase);
-    const missionTool = rt.coreTools.find((tool) => tool.name === "mission")!;
-    const execute = missionTool.execute as unknown as (
-      id: string,
-      params: { request: string; mutate: boolean },
-      signal: AbortSignal | undefined,
-      onUpdate: unknown,
-      ctx: { cwd: string },
-    ) => Promise<{ details: { missionId: string } }>;
 
-    const response = await execute(
-      "external-base",
-      { request: `Add external support in ${target.root}`, mutate: true },
-      undefined,
-      undefined,
-      { cwd: launch.root },
-    );
+    const result = await rt.orchestrator!.orchestrate(`Add external support in ${target.root}`, {
+      repository: launch.root,
+      baseRef: "",
+      mutationRequested: true,
+    });
 
-    const mission = rt.missionStore!.getMission(response.details.missionId)!;
+    const mission = result.mission;
     assert.equal(mission.repository, target.root);
     assert.equal(mission.base_ref, targetBase);
   });

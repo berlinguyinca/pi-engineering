@@ -1,13 +1,12 @@
 /**
  * Interrupting a mission is not cancelling it.
  *
- * The operator pressing Esc on a running mission tool call aborts the call's
+ * The operator pressing Esc on a running mission aborts the call's
  * signal. With `interrupt: "pause"` the orchestrator turns that abort into a
  * durable pause: in-flight work stops at once, interrupted tasks stay
- * resumable, and the mission waits for `/mission resume <id>` (or the mission
- * tool's resume action). Only an explicit cancel (`Orchestrator.cancel`, the
- * `/mission cancel <id>` command, the tool's cancel action) terminates a
- * healthy mission.
+ * resumable, and the mission waits for `/mission resume <id>`. Only an
+ * explicit cancel (`Orchestrator.cancel`, the `/mission cancel <id>` command)
+ * terminates a healthy mission.
  *
  * The decision travels as the abort reason, so every layer that already
  * honours the signal (scheduler, broker, workers) needs only to ask which kind

@@ -812,12 +812,6 @@ async function resolveServices(cwd: string, missionId?: string): Promise<CoreSer
       return w ? w.id : null;
     },
     actor: () => ({ type: "user" }),
-    resumeMission: (id, s) => rt.resumeBlockedMission(id, s, "model"),
-    cancelMission: (id) => rt.cancelMission(id),
-    pauseMission: (id) => rt.pauseMission(id),
-    // #629: state the scope a blocked-on-scope mission never had, then resume it.
-    supplementMissionScope: (id, scopeText) => rt.supplementMissionScope(id, scopeText),
-    clearMissionModelPin: (id) => rt.clearMissionModelPin(id),
     // A rebound parent launch targets the bound worktree by default.
     ...(effective !== cwd ? { repositoryRoot: rt.git?.root ?? effective } : {}),
   };
@@ -971,7 +965,7 @@ export default function (pi: ExtensionAPI) {
     },
   });
   // One control socket per live PI session. The socket answers directly while
-  // a mission tool is awaiting a worker; another PI process never opens this
+  // a mission is awaiting a worker; another PI process never opens this
   // session's transcript or writes its event store to ask for status.
   let activeControl: SessionControlServer | null = null;
   let maintenanceCompacting = false;
@@ -1246,15 +1240,14 @@ export default function (pi: ExtensionAPI) {
   });
 
   // ─── Automatic engineering/review workflow invocation (spec 06) ─────────
-  // Normal-language intent must auto-invoke the orchestration pipeline without
-  // a slash command. We classify the user's prompt with the deterministic
-  // IntentRouter and, when it expresses engineering/review intent, inject a
-  // message directing the model to use the `mission` semantic tool — the
-  // parent session stays the long-lived orchestrator, and the mission tool
-  // does the heavy lifting. This is a directive, not enforcement: the runtime
-  // completion gate is what actually enforces validation/review/completion.
+  // Normal-language engineering intent is recognized by the deterministic
+  // IntentRouter. MEF Phase 6 retired the `mission` tool, so the result is
+  // never a directive to a tool: it is advisory (surfaced to the parent
+  // session, which stays the long-lived orchestrator). Enforcement is the
+  // runtime completion gate, not injected instructions.
   // The decision (bare retry/continue, questions, short chat, --print mode, a
-  // mission tool that already reported unavailable, low confidence) lives in
+  // session that already reported the mission surface unavailable, low
+  // confidence) lives in
   // decideAutoInvoke so it is testable without a pi session.
   let lastAutoInvoked: { prompt: string; at: number } | null = null;
   let missionToolUnavailable = false;
@@ -2981,8 +2974,8 @@ ${RECOVERY_PROMPT}`;
         ctx.ui.notify(notInitializedText("Orchestrator", undefined), "error");
         return;
       }
-      // The user reached an initialized orchestrator: the mission tool can
-      // serve this session again, so auto-invoke may use it.
+      // The user reached an initialized orchestrator: the mission surface can
+      // serve this session again, so auto-invoke advice may use it.
       missionToolUnavailable = false;
       if (resume) {
         const missionId = resume[1];

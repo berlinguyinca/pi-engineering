@@ -132,16 +132,15 @@ export function missionReportLines(store: MissionStore, missionId: string): stri
     .at(-1);
   if (asked?.evidence) lines.push(`Planner question: ${clip(asked.evidence, 300)}`);
 
-  const resume = `mission tool {action:"resume", missionId:"${missionId}"} (or /mission resume ${missionId})`;
+  // MEF Phase 6 Step 3: the mission tool is gone; the slash command is the door.
+  const resume = `/mission resume ${missionId}`;
   if (stop) {
     lines.push(`Next step: ${clip(stop.resumeCondition, 200)}; then resume with ${resume}.`);
   } else if (mission.status === "BLOCKED" || mission.status === "WAITING_FOR_USER") {
-    lines.push(
-      `Next step: address the reasons above, then resume with ${resume}; check progress with {action:"status"}.`,
-    );
+    lines.push(`Next step: address the reasons above, then resume with ${resume}.`);
   } else if (mission.status !== "FAILED" && mission.status !== "CANCELED") {
     lines.push(
-      `Next step: the mission is still ${mission.status} (no deadline: it runs while it makes progress); check it with {action:"status", missionId:"${missionId}"}, or cancel the running mission to stop it.`,
+      `Next step: the mission is still ${mission.status} (no deadline: it runs while it makes progress); check it with /mission inspect ${missionId}, or cancel the running mission to stop it.`,
     );
   }
   return lines;

@@ -23,7 +23,6 @@ import { OPERATOR_PAUSE_STOP_REASON } from "../../src/orchestration/interrupt.ts
 import type { RuntimeMissionActivityEvent } from "../../src/runtime/EngineeringRuntime.ts";
 import { RuntimeSession } from "../../src/runtime/isolation/RuntimeSession.ts";
 import { onOperatorModelSelect, resetSessionModelChoice } from "../../src/runtime/operatorModelPin.ts";
-import { buildCoreTools } from "../../src/tools/coreTools.ts";
 import { missionReportLines } from "../../src/tools/missionReport.ts";
 import type { WorkerExecutor, WorkerRequest } from "../../src/workers/WorkerExecutor.ts";
 import { makeFixtureRepo } from "../fixtures/make-fixture.ts";
@@ -92,7 +91,7 @@ async function openRuntime(
   });
 }
 
-test("Esc on the mission tool pauses the mission; resume keeps the operator pin and preserved work", async () => {
+test("Esc on a running mission pauses it; resume keeps the operator pin and preserved work", async () => {
   const fixture = await makeFixtureRepo();
   const seen: WorkerRequest[] = [];
   let started!: () => void;
@@ -106,37 +105,23 @@ test("Esc on the mission tool pauses the mission; resume keeps the operator pin 
     resetSessionModelChoice(sessionId, GLM);
     onOperatorModelSelect(sessionId, { model: DEEPSEEK, source: "set" });
     const rt = runtime;
-    const mission = buildCoreTools(() => ({
-      ledger: rt.ledger,
-      artifacts: rt.artifacts,
-      broker: rt.broker,
-      orchestrator: rt.orchestrator,
-      baseRef: () => rt.git!.headCommit(),
-      currentWorkItemId: () => null,
-      actor: () => ({ type: "user" }),
-      resumeMission: (id, signal) => rt.resumeBlockedMission(id, signal),
-      cancelMission: (id) => rt.cancelMission(id),
-    })).find((tool) => tool.name === "mission")!;
-    const ctx = { cwd: fixture.root } as never;
 
     const esc = new AbortController();
-    const running = mission.execute(
-      "call-1",
-      { request: "Make add return the sum", mutate: true },
-      esc.signal,
-      undefined,
-      ctx,
-    );
+    const running = rt.orchestrator!.orchestrate("Make add return the sum", {
+      repository: fixture.root,
+      baseRef: await rt.git!.headCommit(),
+      mutationRequested: true,
+      interrupt: "pause",
+      signal: esc.signal,
+    });
     await workerStarted;
     esc.abort();
-    const paused = await running;
-    const text = paused.content.map((part) => ("text" in part ? part.text : "")).join("\n");
-    const missionId = String((paused.details as { missionId?: string }).missionId);
+    const paused = (await running).mission;
+    const missionId = paused.mission_id;
 
     const stored = rt.missionStore!.getMission(missionId)!;
     assert.notEqual(stored.status, "CANCELED", "an interrupt never cancels the mission");
     assert.equal(stored.status, "PAUSED_INFRASTRUCTURE");
-    assert.match(text, new RegExp(`PAUSED by interrupt.*/mission resume ${missionId}`, "s"));
     const stop = rt.missionStore!.listMissionStops(missionId).at(-1);
     assert.equal(stop?.reason, OPERATOR_PAUSE_STOP_REASON);
     assert.ok(
@@ -145,10 +130,10 @@ test("Esc on the mission tool pauses the mission; resume keeps the operator pin 
     );
     assert.equal(stored.operator_model_pin?.id, DEEPSEEK.id);
 
-    // Resume through the tool's own action: the interrupted work runs again on the pin.
-    const resumed = await mission.execute("call-2", { action: "resume", missionId }, undefined, undefined, ctx);
+    // The /mission resume door: the interrupted work runs again on the pin.
+    await rt.resumeBlockedMission(missionId);
     const after = rt.missionStore!.getMission(missionId)!;
-    assert.notEqual(after.status, "CANCELED", resumed.content.map((p) => ("text" in p ? p.text : "")).join("\n"));
+    assert.notEqual(after.status, "CANCELED");
     assert.notEqual(after.status, "PAUSED_INFRASTRUCTURE");
     const implementers = seen.filter((request) => request.role === "implementer");
     assert.equal(implementers.length, 2, "the interrupted implementer ran again");
@@ -189,19 +174,14 @@ test("an explicit cancel is the only thing that terminates a paused or running m
   }
 });
 
-function missionToolFor(rt: EngineeringRuntime) {
-  return buildCoreTools(() => ({
-    ledger: rt.ledger,
-    artifacts: rt.artifacts,
-    broker: rt.broker,
-    orchestrator: rt.orchestrator,
-    baseRef: () => rt.git!.headCommit(),
-    currentWorkItemId: () => null,
-    actor: () => ({ type: "user" }),
-    resumeMission: (id, signal) => rt.resumeBlockedMission(id, signal),
-    cancelMission: (id) => rt.cancelMission(id),
-    clearMissionModelPin: (id) => rt.clearMissionModelPin(id),
-  })).find((tool) => tool.name === "mission")!;
+function orchestrateWithPause(rt: EngineeringRuntime, signal: AbortSignal) {
+  return rt.orchestrator!.orchestrate("Make add return the sum", {
+    repository: rt.cwd,
+    baseRef: "",
+    mutationRequested: true,
+    interrupt: "pause",
+    signal,
+  });
 }
 
 test("the operator pause is recorded the instant Esc lands; supervisor ticks during the pause never resume it", async () => {
@@ -217,13 +197,9 @@ test("the operator pause is recorded the instant Esc lands; supervisor ticks dur
     const rt = runtime;
     const esc = new AbortController();
     let settled = false;
-    const running = missionToolFor(rt)
-      .execute("call-1", { request: "Make add return the sum", mutate: true }, esc.signal, undefined, {
-        cwd: fixture.root,
-      } as never)
-      .finally(() => {
-        settled = true;
-      });
+    const running = orchestrateWithPause(rt, esc.signal).finally(() => {
+      settled = true;
+    });
     await workerStarted;
     const missionId = rt.missionStore!.listMissions().at(-1)!.mission_id;
     esc.abort();
@@ -258,21 +234,13 @@ test("Esc on a mission that cannot pause (NEEDS_ATTENTION) leaves it where it is
     runtime = await openRuntime(fixture.root, capacityWorker([], started));
     const rt = runtime;
     const esc = new AbortController();
-    const running = missionToolFor(rt).execute(
-      "call-1",
-      { request: "Make add return the sum", mutate: true },
-      esc.signal,
-      undefined,
-      { cwd: fixture.root } as never,
-    );
+    const running = orchestrateWithPause(rt, esc.signal);
     await workerStarted;
     const missionId = rt.missionStore!.listMissions().at(-1)!.mission_id;
     rt.missionStore!.transitionMission(missionId, "NEEDS_ATTENTION");
     esc.abort();
-    const result = await running;
-    const text = result.content.map((part) => ("text" in part ? part.text : "")).join("\n");
+    await running;
     assert.equal(rt.missionStore!.getMission(missionId)?.status, "NEEDS_ATTENTION");
-    assert.match(text, /interrupt noted/i);
   } finally {
     await runtime?.close();
     await fixture.cleanup();
@@ -293,27 +261,18 @@ test("clear_pin releases a paused mission from a persisted operator pin before i
     const sessionId = RuntimeSession.current().sessionId;
     resetSessionModelChoice(sessionId, GLM);
     onOperatorModelSelect(sessionId, { model: DEEPSEEK, source: "set" }, new Date(Date.now() - 1_000));
-    const tool = missionToolFor(rt);
-    const ctx = { cwd: fixture.root } as never;
     const esc = new AbortController();
-    const running = tool.execute(
-      "call-1",
-      { request: "Make add return the sum", mutate: true },
-      esc.signal,
-      undefined,
-      ctx,
-    );
+    const running = orchestrateWithPause(rt, esc.signal);
     await workerStarted;
     esc.abort();
-    const paused = await running;
-    const missionId = String((paused.details as { missionId?: string }).missionId);
+    const paused = (await running).mission;
+    const missionId = paused.mission_id;
     assert.equal(rt.missionStore!.getMission(missionId)?.operator_model_pin?.id, DEEPSEEK.id);
 
-    const cleared = await tool.execute("call-2", { action: "clear_pin", missionId }, undefined, undefined, ctx);
-    assert.match(cleared.content.map((part) => ("text" in part ? part.text : "")).join("\n"), /operator pin released/i);
+    await rt.clearMissionModelPin(missionId);
     assert.equal(rt.missionStore!.getMission(missionId)?.operator_model_pin, null);
 
-    await tool.execute("call-3", { action: "resume", missionId }, undefined, undefined, ctx);
+    await rt.resumeBlockedMission(missionId);
     const implementers = seen.filter((request) => request.role === "implementer");
     assert.equal(implementers.length, 2);
     assert.deepEqual(implementers[1]!.modelOverride, GLM, "back on the role pin, not the released operator pin");
@@ -340,32 +299,19 @@ test("an operator pause is visible on every status surface, survives a restart, 
     resetSessionModelChoice(sessionId, GLM);
     onOperatorModelSelect(sessionId, { model: DEEPSEEK, source: "set" });
     const rt = runtime;
-    const tool = missionToolFor(rt);
-    const ctx = { cwd: fixture.root } as never;
     const esc = new AbortController();
-    const running = tool.execute(
-      "call-1",
-      { request: "Make add return the sum", mutate: true },
-      esc.signal,
-      undefined,
-      ctx,
-    );
+    const running = orchestrateWithPause(rt, esc.signal);
     await workerStarted;
     const missionId = rt.missionStore!.listMissions().at(-1)!.mission_id;
     // Blocked under a running worker: Esc leaves it BLOCKED-like (no pause transition).
     rt.missionStore!.transitionMission(missionId, "NEEDS_ATTENTION");
     esc.abort();
     await running;
-    const text = (result: { content: Array<{ type: string; text?: string }> }) =>
-      result.content.map((part) => part.text ?? "").join("\n");
 
-    // Mission report (the BLOCKED/paused report) and the tool's status action.
+    // The mission report (the BLOCKED/paused report).
     const report = missionReportLines(rt.missionStore!, missionId).join("\n");
     assert.match(report, PAUSED_LINE);
     assert.match(report, new RegExp(`model: gw/${DEEPSEEK.id} \\(operator pin\\)`));
-    const status = text(await tool.execute("call-2", { action: "status", missionId }, undefined, undefined, ctx));
-    assert.match(status, PAUSED_LINE);
-    assert.match(status, /operator pin/);
 
     // The Engineering panel / footer mission status.
     const last = activity.filter((event) => event.missionId === missionId).at(-1);
@@ -403,21 +349,12 @@ test("/mission resume clears the operator pause of a mission paused to PAUSED_IN
   try {
     runtime = await openRuntime(fixture.root, capacityWorker([], started));
     const rt = runtime;
-    const tool = missionToolFor(rt);
     const esc = new AbortController();
-    const running = tool.execute(
-      "call-1",
-      { request: "Make add return the sum", mutate: true },
-      esc.signal,
-      undefined,
-      {
-        cwd: fixture.root,
-      } as never,
-    );
+    const running = orchestrateWithPause(rt, esc.signal);
     await workerStarted;
     esc.abort();
-    const paused = await running;
-    const missionId = String((paused.details as { missionId?: string }).missionId);
+    const paused = (await running).mission;
+    const missionId = paused.mission_id;
     assert.ok(rt.missionStore!.getMission(missionId)?.operator_paused_at);
     assert.match(missionReportLines(rt.missionStore!, missionId).join("\n"), PAUSED_LINE);
     await rt.resumeBlockedMission(missionId);
