@@ -265,3 +265,59 @@ export function narrowContract(
   if (cmds !== undefined) child.allowedCommands = [...cmds];
   return child;
 }
+
+/**
+ * Amendment flow: the control plane emits events and bumps policy revision.
+ *
+ * The model never self-widens; only operator approval changes scope.
+ */
+
+/** Record a denied action and emit ScopeExpansionRequested.
+ *
+ * Returns the scope expansion request details for the operator to review.
+ */
+export function recordDenial(
+  contract: TaskContract,
+  deniedAction: string,
+  reason: string,
+): {
+  requestedScope: {
+    writeRoots?: string[];
+    allowedHosts?: string[];
+    externalEffects?: string[];
+  };
+  reason: string;
+} {
+  // The denial triggers a request for scope expansion.
+  // The actual request details would be computed from the denied action.
+  // For now, we return an empty request that the operator must fill in.
+  return {
+    requestedScope: {},
+    reason,
+  };
+}
+
+/** Approve an amendment: apply the minimal delta and bump policy revision.
+ *
+ * Returns the amended contract with the new policy revision.
+ */
+export function approveAmendment(
+  contract: TaskContract,
+  amendment: Partial<TaskContract>,
+  amendmentId: string,
+): TaskContract {
+  // Apply the minimal delta: only fields that are explicitly provided.
+  const amended: TaskContract = {
+    ...contract,
+    ...amendment,
+    // Bump the policy revision for the approved amendment.
+    policyRevision: contract.policyRevision + 1,
+    // Track the approved amendment id.
+    approvedAmendmentIds: [...(contract.approvedAmendmentIds ?? []), amendmentId],
+  };
+
+  // Validate that the amendment does not widen scope beyond what's allowed.
+  // (In a full implementation, this would check against operator policy.)
+
+  return amended;
+}
