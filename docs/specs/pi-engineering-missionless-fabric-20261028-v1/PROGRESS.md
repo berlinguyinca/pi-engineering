@@ -1,6 +1,6 @@
 # MEF PROGRESS — resume point
 
-Updated: 2026-12-01. Update this file at every phase boundary.
+Updated: 2026-12-07 (Phase 5.5 audit). Update this file at every phase boundary.
 
 ## Setup facts
 - Host: bender. Spec ZIP came from the Mac (`ssh macbook-pro`, `~/Downloads/pi-engineering-missionless-fabric-v1-fixed.zip`), copied via scp, sha256 `cd66d4fc304272d809e4db7aeb4586806b249f11dc50ede6199508989cfb6ec8` verified identical on both ends. Archive listing had no absolute or `..` paths.
@@ -18,9 +18,23 @@ Updated: 2026-12-01. Update this file at every phase boundary.
 | 3 run events + completion policy | merged (#476), enforced (#536) | `agent.*` events, heartbeats, `execution.strict_completion` gate, Ledger revision/generation guards |
 | 4 delegation preference | merged | `team` advisory |
 | 5 UX | merged (`/work`); `/summary`, status row, `/task`, `/team` in flight | Herdr graph read-back in flight |
-| 6 canary + retirement | **step 2 SHIPPED** (branch `feat/mission-retirement-step2`) | step 1 (deprecation docs) done 2026-10-30; step 2 (remove auto-invoke directive) done 2026-12-01; step 3 (remove tool registration) needs criteria 1, 2, 4 |
+| 6 canary + retirement | **step 3 SHIPPED** (#763, 2026-12-07); retirement NOT complete | step 1 (deprecation docs) done 2026-10-30; step 2 (remove auto-invoke directive) done 2026-12-01; step 3 (remove tool registration) merged #763; children #752-#755 unmerged; criteria 1-2 records #767; criterion 3 pending #755 |
 
 Also merged: Mission pins to the session starting model (#524) with an implicit-pin give-up (#528) and `hold_mission_model` (#525); Ledger lock + fencing (#529, #533); neutral ForkRuntimeSources (#530); task lineage + plan artifact ref (#532); assistant task read (herdr-engineering #519); dashboard model-use (#506, #514).
+
+## Phase 5.5 audit (2026-12-07, issue #756)
+Audit of every merged child PR of epic #749 against `PHASE-6-RETIREMENT.md`:
+
+| Child | PR | Verdict |
+|-------|----|---------|
+| #750 Phase 3 concrete: Ledger `RunExecutor`/`RunQueue`/`EvidencePolicy` | #761 (`fd3539e0`) | **Conformant.** Adds `src/work/ledgerRunExecutor.ts` (+569) implementing the type-only contract of `src/work/runExecutor.ts`, 539 lines of real tests (`work-run-executor.test.ts`); MissionStore untouched; no destructive migration. |
+| #751 Phase 6 step 3: remove `mission` tool registration | #763 (`12162de1`) | **Conformant on code; records gap.** `name: "mission"` gone from `src/tools/coreTools.ts`; `/mission` command still registered (`extensions/index.ts`); MissionStore write authority untouched (wording-only diff); mission state still readable (`projectLegacyMissions`); auto-invoke stays advisory. Criteria 1 and 2 have no recorded evidence → remediation **#767**. |
+| #752 Phase 6 step 4: MissionStore read-only; DAG/recovery to Ledger | — unmerged | **Pending.** Re-audit at merge. |
+| #753 Task Discipline control plane slices 2-4 | — unmerged | **Pending.** Re-audit at merge. |
+| #754 Operator repair tool for artifact-lock fail-closed identity error | — unmerged | **Pending.** Re-audit at merge. |
+| #755 Large/risky task benchmark (retirement comparison, criterion 3) | — unmerged | **Pending.** Criterion 3 stays "not measured" until this merges. |
+
+Epic acceptance re-check on main at `12162de1`: `grep -rn 'name: "mission"' src/tools/coreTools.ts` empty ✓; LegacyMissionAdapter-era readability preserved via `src/work/legacyMissionAdapter.ts` (`projectLegacyMissions`, `missionWorkState`) ✓; lint/typecheck/tests green on main (Woodpecker pipeline 416) ✓. `PHASE-6-RETIREMENT.md` carries the final per-step status and the criteria block.
 
 ## Phase 6 Step 2 detail (2026-12-01)
 - Removed `decideMissionDirective` from `src/orchestration/autoInvoke.ts`
