@@ -3,13 +3,15 @@
 ## Upstream
 
 - **Package:** `@earendil-works/pi-coding-agent`
-- **Version (pinned):** `1.3.0+diagnostics.795f90e25068`
+- **Version (pinned):** `1.8.0` (refreshed 2026-12-07 from
+  `1.3.0+diagnostics.795f90e25068`)
 - **Path:** `examples/extensions/subagent/` (`index.ts`, `agents.ts`)
 - **License:** MIT (caveat emptor: examples carry the package license; see
   `extensions/split-view/VENDORED.md` for this repo's vendoring policy)
 - **Upstream SHA256 (at pin):**
-  - `index.ts` → `sha256:1d11858d163e2a3a258af51c1923fc55ad825813acd6224462fd25ad61f5401b`
+  - `index.ts` → `sha256:530aeb84f0d5de60716c50b267bbe53a3b28824fab9534964f339b19b74ecfa0`
   - `agents.ts` → `sha256:cc85ecd33b89aa575bea3d2a9a9da7654a6305da4de02e5041aa5342a1de29b4`
+    (unchanged from the 1.3.0 pin — byte-identical across both releases)
 
 ## Vendoring approach
 
@@ -61,17 +63,20 @@ Every local patch is marked `P#` in the source with a comment.
   `pi.registerTool(...)` is replaced by
   `export function createSubagentTool(deps): ToolDefinition` using
   `defineTool`. Built-in agents (`deps.builtinAgents`) merge at the LOWEST
-  priority; user/project definitions from discovery always win.
-- **P9 — abort escalation fix.** Upstream guards the post-SIGTERM SIGKILL
-  with `proc.killed`, which Node sets to `true` as soon as the first `kill()`
-  succeeds — so the escalation never fires and a child ignoring SIGTERM hangs
-  the abort path. The vendored engine tracks real process exit instead.
-  *Upstream disposition (2026-12-05): fixed on main* — the example now tracks
-  `closed`/`exited` flags and checks `exitCode`/`signalCode`, equivalent to this
-  patch. Keep the local patch until the pin is refreshed.
-- **P8 — `formatReadLineRange` shim.** The pinned pi release does not export
-  `formatReadLineRange`; a local equivalent for the read-tool call preview
-  replaces the import.
+  priority; user/project definitions from discovery always win (the merge is
+  applied both at the execute level and inside `resolveAgent`, which
+  re-discovers per task). Upstream 1.8.0 registers a `pi.on("tool_result")`
+  hook in its entry that maps `details.isError` onto the runtime error state;
+  the factory has no `pi`, so the hook lives in `extensions/index.ts` next to
+  the other tool-event handlers.
+- **P9 — abort escalation fix (REMOVED at the 1.8.0 refresh).** Upstream 1.3.0
+  guarded the post-SIGTERM SIGKILL with `proc.killed`, which Node sets to
+  `true` as soon as the first `kill()` succeeds. Upstream 1.8.0 reworked abort
+  handling to `closed`/`exited` flags plus `exitCode`/`signalCode` checks —
+  equivalent to this patch — so the local patch is gone with the refresh.
+- **P8 — `formatReadLineRange` shim (REMOVED at the 1.8.0 refresh).** pi 1.8.0
+  exports `formatReadLineRange` from the package root; the local equivalent is
+  deleted and the import restored.
 - **P10 — child-unresolvable models.** The child runs with
   `--no-extensions`, so providers this runtime registers in code (e.g.
   `inferweave`) do not exist there; forwarding the parent's
@@ -127,6 +132,23 @@ Several internals were exported for unit tests (`applyChainPrevious`,
 3. `npm run typecheck && npx biome check extensions/subagent &&
    node --test test/unit/subagent-extension.test.ts`.
 
+## Refresh record (2026-12-07)
+
+The refresh ran on branch `chore/vendored-refresh-1.8.0`: a three-way merge
+(`git merge-file --diff3`) of the vendored engine against the 1.3.0 and 1.8.0
+upstream sources (both sides normalized to the repo's biome style first, so
+conflicts carried only real deltas). Adopted from upstream: per-result
+`status`/`terminationSignal` with `createUnstartedResult`, `resolveAgent` per
+task/step, trusted project-agents dir confirmation, `truncateModelOutput` on
+model-visible output, pending/running parallel placeholders, and the
+`tool_result` error hook (in `extensions/index.ts`, see P7). Dropped: P8, P9.
+Kept: P1–P7, P10, P11. One engine-side robustness guard added beyond upstream:
+assistant `usage` fields are read defensively (`usage.cost?.total ?? 0`) so a
+malformed child stdout line cannot kill the stream parser. The abort contract
+changed with upstream: an aborted child now resolves with a `status: "aborted"`
+failed result instead of rejecting the tool call; the unit test was updated to
+assert the new shape.
+
 ## Refresh blockers (measured 2026-12-05)
 
 A refresh to npm `latest` (`1.8.0`; upstream example now lives at
@@ -158,9 +180,8 @@ Blocker 1 was resolved on 2026-12-06; blocker 2 remains:
    restored by a box-filter PNG re-encoder, `src/vision/losslessResize.ts`,
    with the launcher package-link fallback for packages the pi tree does not
    carry), and timeout error texts now carry the appended abort cause (the
-   empty-failure matcher accepts that shape). Unpinning the vendored copy
-   itself still needs a real refresh run: new pin sha256, re-applied P#
-   patches, and the checks above.
+   empty-failure matcher accepts that shape). The vendored-copy refresh that
+   this blocker was waiting on ran 2026-12-07 — see "Refresh record" above.
 
 Measured delta (pin → upstream main, 2026-12-05): `index.ts` 568 changed
 lines (new failure summary/evidence helpers, `truncateModelOutput`,
@@ -176,7 +197,7 @@ retained stock `releases/1.3.0` directory after the host upgrade removed the
 diagnostics release: both sha256 values match byte-for-byte, so the
 diagnostics build never touched these two files.
 
-Patch status after the survey: P1–P8 still required (P8 for the 0.87.1
-devDep floor); P9 superseded upstream but kept until the pin moves; P10
-still required (unfixed upstream — earendil-works/pi#12856); P11 still
-required (repo-specific).
+Patch status after the 1.8.0 refresh: P1–P7 and P10–P11 still required
+(P10 unfixed upstream — earendil-works/pi#12856; P11 repo-specific);
+P8 and P9 removed by the refresh (upstream exports `formatReadLineRange`
+and reworked abort handling equivalently).
