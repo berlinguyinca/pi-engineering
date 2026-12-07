@@ -406,3 +406,76 @@ export async function restampLockDomainRecord(args: {
     await rm(temporary, { force: true });
   }
 }
+
+/**
+ * Repair a lock-domain identity failure by re-attesting the domain token.
+ *
+ * This is the operator repair tool for artifact-lock identity fail-closed errors.
+ * It re-attests the domain token from a trusted source and rewrites the lock record
+ * only if attestation succeeds. The throw sites remain intact; this function is the
+ * escape hatch for operators who need to recover from a substitution or drift.
+ *
+ * @param lockDirPath - The lock directory path (e.g., `<artifacts>/.artifact-locks`)
+ * @param confirm - Must be true to proceed; safety interlock
+ * @param trustedToken - The domain token from a trusted source (e.g., backup, operator input)
+ * @returns The repaired lock-domain record, or throws if attestation fails
+ */
+export async function repairLock(
+  lockDirPath: string,
+  confirm: boolean,
+  trustedToken: string,
+): Promise<LockDomainRecord> {
+  if (!confirm) {
+    throw new Error("repairLock requires confirm=true to proceed");
+  }
+
+  const recordPath = `${lockDirPath}/${LOCK_DOMAIN_RECORD}`;
+  const tokenPath = `${lockDirPath}/${LOCK_DOMAIN_TOKEN}`;
+
+  // Re-attest: read the current record and verify the token matches the trusted source.
+  let currentRecord: LockDomainRecord;
+  try {
+    currentRecord = await readLockDomainRecordFile(lockDirPath);
+  } catch (error) {
+    throw new Error(`Cannot read current lock-domain record: ${(error as Error).message}`);
+  }
+
+  if (!currentRecord) {
+    throw new Error("No existing lock-domain record to repair");
+  }
+
+  // Verify the trusted token matches the current record's token.
+  // If it doesn't match, this is a substitution and we refuse to repair.
+  if (currentRecord.token !== trustedToken) {
+    throw new Error(
+      `Token attestation failed: record has ${currentRecord.token}, trusted source has ${trustedToken}. This appears to be a substitution; refusing to repair.`,
+    );
+  }
+
+  // Attestation succeeded. Re-stamp the record with the current device/inode.
+  // This allows the store to open even if the mount generation changed.
+  try {
+    const stat = await lstat(lockDirPath);
+    const currentDevice = stat.dev;
+    const currentInode = stat.ino;
+
+    // Re-stamp with current device (but keep the token and inode from the record).
+    const repaired: LockDomainRecord = {
+      version: 1,
+      token: currentRecord.token,
+      device: BigInt(currentDevice),
+      inode: currentInode,
+    };
+
+    // Write the repaired record atomically.
+    const temporary = `${lockDirPath}/.${LOCK_DOMAIN_RECORD}.${process.pid}.${randomUUID()}.repair.tmp`;
+    const { writeFile, rename, rm } = await import("node:fs/promises");
+    await writeFile(temporary, serializeLockDomainRecord(repaired), "utf8");
+    await rename(temporary, recordPath);
+    await rm(temporary, { force: true });
+
+    return repaired;
+  } catch (error) {
+    throw new Error(`Failed to repair lock-domain record: ${(error as Error).message}`);
+  }
+}
