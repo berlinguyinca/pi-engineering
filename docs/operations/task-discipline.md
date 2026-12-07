@@ -235,10 +235,6 @@ which is the default; a gated parent never produces an ungated worker.
   for agents spawned outside `PiWorkerExecutor`. Mission workers now get a
   narrowed contract (`src/taskDiscipline/worker.ts`); the remaining gap is
   adapters that start a Pi session by other routes.
-- Structured scope-expansion: the agent asks in chat and the operator edits the
-  contract. A request record + amendment flow (`amendContract()` exists and is
-  tested, nothing calls it) is still open, as is emitting contract/approval
-  events to the control plane (`POST /api/v1/tasks/:id/contracts`).
 - Handoff and model-switch revalidation: handoff should carry
   `contractId + revision + contractHash` and the receiving session should refuse
   a mismatch rather than copy prose constraints.
@@ -247,6 +243,8 @@ which is the default; a gated parent never produces an ungated worker.
   cadence, and the read-only Hindsight memory provider (memory is context, never
   authorization).
 - The Herdr plane: contract/approval routes on `workspace_contracts`, task
-  discipline event types on `fabric_events`, egress/sandbox binding to a contract
-  revision, and the dashboard's discipline panels.
+  discipline event types on `fabric_events`, and the dashboard's discipline panels.
 - Benchmarks of false-block rate and wasted actions across models.
+- **macOS egress/sandbox binding**: the Linux sandbox/egress allowlist is wired
+  into the restricted profile; macOS does not have an equivalent primitive yet.
+  Report unavailability and fail closed until a macOS sandbox exists.
