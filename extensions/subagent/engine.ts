@@ -618,7 +618,10 @@ export function createSubagentTool(deps: SubagentEngineDeps = {}): ToolDefinitio
     parameters: SubagentParams,
 
     async execute(_toolCallId, params, signal, onUpdate, ctx) {
-      const agentScope: AgentScope = params.agentScope ?? "user";
+      // typebox's Static<> cannot see through its Type.Object for a pi-schema-branded
+      // StringEnum property (it infers {}); the runtime validator reads the JSON schema,
+      // so the delivered value is always one of the enum literals.
+      const agentScope: AgentScope = (params.agentScope as AgentScope | undefined) ?? "user";
       const dispatchDefaults: DispatchDefaults = {
         model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined,
         thinkingLevel: ctx.thinkingLevel,
@@ -865,7 +868,8 @@ export function createSubagentTool(deps: SubagentEngineDeps = {}): ToolDefinitio
     },
 
     renderCall(args, theme, _context) {
-      const scope: AgentScope = args.agentScope ?? "user";
+      // See execute(): pi-schema StringEnum property infers {} through typebox Static<>.
+      const scope: AgentScope = (args.agentScope as AgentScope | undefined) ?? "user";
       if (args.chain && args.chain.length > 0) {
         let text =
           theme.fg("toolTitle", theme.bold("subagent ")) +

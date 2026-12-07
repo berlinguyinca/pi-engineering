@@ -1298,7 +1298,8 @@ export default function (pi: ExtensionAPI) {
       } else if (!event.isError) missionToolUnavailable = false;
     });
     pi.on("before_agent_start", async (event, ctx) => {
-      const prompt = (event.prompt ?? "").trim();
+      // `prompt` is the union's discriminator: custom-message runs carry none.
+      const prompt = ("prompt" in event ? event.prompt : "").trim();
       if (missionToolUnavailable && ++turnsSinceMissionUnavailable > MISSION_UNAVAILABLE_RETRY_TURNS) {
         missionToolUnavailable = false;
       }

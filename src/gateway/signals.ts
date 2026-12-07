@@ -245,7 +245,8 @@ export function isTransportDrop(text: string | undefined): boolean {
  * while nothing reached the transcript (the pump enforces that), and retried on
  * the SHORT budget: unlike a gateway restart, nothing proves they will clear.
  */
-const EMPTY_FAILURE = /^\s*(?:error:\s*)?(?:stream ended without finish_reason|request timed out)\.?\s*$/i;
+const EMPTY_FAILURE =
+  /^\s*(?:error:\s*)?(?:stream ended without finish_reason|request timed out(?:[ \t]*[:.][^\n]*)?)\.?\s*$/i;
 
 export function isEmptyFailure(text: string | undefined): boolean {
   return !!text && EMPTY_FAILURE.test(text);

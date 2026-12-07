@@ -145,12 +145,22 @@ Blocker 1 was resolved on 2026-12-06; blocker 2 remains:
    a bare `pi -p` round-trip and a repo session whose pi-engineering runtime
    loads against the new host (`runtime ready`, rc=0). The 1.8.0-era example
    can now be evaluated against a matching runtime.
-2. **Repo-wide devDep migration.** `devDependencies` pin
-   `@earendil-works/pi-*` at `0.87.1`; 44 files under `src/` import
-   `pi-coding-agent` and use 40 core symbols (`createAgentSession`,
-   `ExtensionAPI`, `ModelRuntime`, `SessionManager`, `compact`,
-   `buildSessionProjection`, …). A bump to 1.8.0 is a repo migration, not a
-   vendoring step.
+2. **Repo-wide devDep migration — done 2026-12-06 on branch
+   `chore/pi-1.8.0-devdep-migration`.** The four `@earendil-works/pi-*`
+   devDep pins moved 0.87.1 → 1.8.0 (full suite 8556 tests, 0 failures).
+   The migration needed: `BeforeAgentStartEvent` union narrowing (the
+   `prompt` field lives on the user variant only) at three call sites;
+   `tool.execute` context typed `ExtensionToolContext`; the `typebox` pin
+   aligned to 1.3.27 (the version nested under pi 1.8.0) because repo schemas
+   are still built with plain typebox while pi-schema carries a separate
+   brand; and two runtime-shape fixes the migration surfaced: `resizeImage`
+   now prefers JPEG when it is smaller than PNG (lossless downscale contract
+   restored by a box-filter PNG re-encoder, `src/vision/losslessResize.ts`,
+   with the launcher package-link fallback for packages the pi tree does not
+   carry), and timeout error texts now carry the appended abort cause (the
+   empty-failure matcher accepts that shape). Unpinning the vendored copy
+   itself still needs a real refresh run: new pin sha256, re-applied P#
+   patches, and the checks above.
 
 Measured delta (pin → upstream main, 2026-12-05): `index.ts` 568 changed
 lines (new failure summary/evidence helpers, `truncateModelOutput`,

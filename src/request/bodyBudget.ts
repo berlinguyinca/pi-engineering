@@ -38,6 +38,7 @@
 
 import { createHash } from "node:crypto";
 import { isAssistantOutputEvent } from "../inference/admissionContract.ts";
+import { resizePngLosslessly } from "../vision/losslessResize.ts";
 import {
   DEFAULT_JPEG_QUALITY,
   DEFAULT_MAX_LONG_EDGE,
@@ -411,6 +412,15 @@ async function reencode(
     return null;
   }
   if (!out) return null;
+  // 1.8.0's resizer prefers JPEG whenever the JPEG candidate encodes smaller;
+  // the lossless contract keeps the source format, so re-encode a swapped
+  // output as PNG at the same target dimensions. If that is impossible, leave
+  // the image untouched rather than silently downscale it lossily.
+  if (mode === "lossless" && image.mimeType === "image/png" && out.mimeType !== "image/png") {
+    const lossless = resizePngLosslessly(Buffer.from(image.data, "base64"), out.width ?? 0, out.height ?? 0);
+    if (!lossless) return null;
+    out = lossless;
+  }
   const dims = out.width && out.height ? { width: out.width, height: out.height } : imageDimensions(out as ImageBlock);
   const before = imageDimensions(image);
   // Lossless exists to cut pixels (what a vision model pays for), so fewer

@@ -97,7 +97,7 @@ for (const file of files) {
   renameSync(staged, join(install, file));
 }
 writeFileSync(join(install, "package.json"), JSON.stringify({ private: true, type: "module" }));
-for (const name of packages) linkPackage(install, name, locatePackage(packageRoot, name));
+for (const name of packages) linkPackage(install, name, locatePackage(packageRoot, name, root));
 if (managed) {
   installManagedHook();
   process.exit(0);

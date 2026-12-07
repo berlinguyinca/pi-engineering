@@ -747,7 +747,8 @@ export function registerInteractiveMemory(pi: ExtensionAPI, options: Interactive
     }
     const id = generation;
     const epoch = automaticLookupEpoch;
-    const terms = queryTokens(event.prompt);
+    // `prompt` is the union's discriminator: custom-message runs carry none.
+    const terms = queryTokens("prompt" in event ? event.prompt : "");
     if (!terms.length) {
       setStatus(ctx, "idle");
       return;
