@@ -1,16 +1,16 @@
-import test from 'node:test';
-import assert from 'node:assert';
-import { MissionStore } from '../../src/orchestration/missionStore.ts';
+import assert from "node:assert";
+import test from "node:test";
+import { MissionStore } from "../../src/orchestration/missionStore.ts";
 import {
+  GATED_WRITE_METHODS,
+  MissionStoreReadOnlyError,
+  READ_ONLY_METHODS,
   gateMissionStoreWrites,
   isMissionStoreGated,
   validateReadOnlyStore,
-  MissionStoreReadOnlyError,
-  GATED_WRITE_METHODS,
-  READ_ONLY_METHODS,
-} from '../../src/orchestration/missionStoreGate.ts';
+} from "../../src/orchestration/missionStoreGate.ts";
 
-test('MissionStore Gate - write methods are disabled', async (t) => {
+test("MissionStore Gate - write methods are disabled", async (t) => {
   // Create a mock MissionStore instance
   const store = MissionStore.fromEvents([]);
 
@@ -29,16 +29,16 @@ test('MissionStore Gate - write methods are disabled', async (t) => {
         (err: any) => {
           assert(err instanceof MissionStoreReadOnlyError);
           assert(err.message.includes(methodName));
-          assert(err.message.includes('read-only mode'));
-          assert(err.message.includes('Ledger-backed path'));
+          assert(err.message.includes("read-only mode"));
+          assert(err.message.includes("Ledger-backed path"));
           return true;
-        }
+        },
       );
     });
   }
 });
 
-test('MissionStore Gate - read methods remain accessible', async (t) => {
+test("MissionStore Gate - read methods remain accessible", async (t) => {
   const store = MissionStore.fromEvents([]);
   gateMissionStoreWrites(store, true);
 
@@ -46,13 +46,13 @@ test('MissionStore Gate - read methods remain accessible', async (t) => {
   for (const methodName of READ_ONLY_METHODS) {
     await t.test(`${methodName}() is accessible`, () => {
       const method = (store as any)[methodName];
-      assert.strictEqual(typeof method, 'function');
+      assert.strictEqual(typeof method, "function");
       assert.strictEqual(method.__isGated, undefined);
     });
   }
 });
 
-test('MissionStore Gate - gate is idempotent', () => {
+test("MissionStore Gate - gate is idempotent", () => {
   const store = MissionStore.fromEvents([]);
 
   // Apply gate multiple times
@@ -67,7 +67,7 @@ test('MissionStore Gate - gate is idempotent', () => {
   assert.strictEqual(validation.valid, true);
 });
 
-test('MissionStore Gate - validateReadOnlyStore works correctly', () => {
+test("MissionStore Gate - validateReadOnlyStore works correctly", () => {
   const store = MissionStore.fromEvents([]);
 
   // Before gating
@@ -83,26 +83,26 @@ test('MissionStore Gate - validateReadOnlyStore works correctly', () => {
   assert.strictEqual(validation.accessibleReadMethods.length, READ_ONLY_METHODS.length);
 });
 
-test('MissionStore Gate - error message includes helpful context', () => {
+test("MissionStore Gate - error message includes helpful context", () => {
   const store = MissionStore.fromEvents([]);
   gateMissionStoreWrites(store, true);
 
   const method = (store as any).createMission;
-  
+
   try {
     method.call(store);
-    assert.fail('Should have thrown MissionStoreReadOnlyError');
+    assert.fail("Should have thrown MissionStoreReadOnlyError");
   } catch (err: any) {
     assert(err instanceof MissionStoreReadOnlyError);
-    assert(err.message.includes('createMission'));
-    assert(err.message.includes('read-only mode'));
-    assert(err.message.includes('Ledger-backed path'));
-    assert(err.message.includes('issue #752'));
-    assert(err.message.includes('PHASE-6-RETIREMENT.md'));
+    assert(err.message.includes("createMission"));
+    assert(err.message.includes("read-only mode"));
+    assert(err.message.includes("Ledger-backed path"));
+    assert(err.message.includes("issue #752"));
+    assert(err.message.includes("PHASE-6-RETIREMENT.md"));
   }
 });
 
-test('MissionStore Gate - disabled gate returns unwrapped store', () => {
+test("MissionStore Gate - disabled gate returns unwrapped store", () => {
   const store = MissionStore.fromEvents([]);
 
   // Enable gate
@@ -114,7 +114,7 @@ test('MissionStore Gate - disabled gate returns unwrapped store', () => {
   assert.strictEqual(unwrapped, store);
 });
 
-test('MissionStore Gate - integration with MissionStore read operations', () => {
+test("MissionStore Gate - integration with MissionStore read operations", () => {
   const store = MissionStore.fromEvents([]);
   gateMissionStoreWrites(store, true);
 
@@ -128,5 +128,5 @@ test('MissionStore Gate - integration with MissionStore read operations', () => 
   assert.strictEqual(tasks.length, 0);
 
   const digest = store.stateDigest();
-  assert.strictEqual(typeof digest, 'string');
+  assert.strictEqual(typeof digest, "string");
 });

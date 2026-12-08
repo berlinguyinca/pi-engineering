@@ -433,7 +433,7 @@ export async function repairLock(
   const tokenPath = `${lockDirPath}/${LOCK_DOMAIN_TOKEN}`;
 
   // Re-attest: read the current record and verify the token matches the trusted source.
-  let currentRecord: LockDomainRecord;
+  let currentRecord: LockDomainRecord | undefined;
   try {
     currentRecord = await readLockDomainRecordFile(lockDirPath);
   } catch (error) {
@@ -464,7 +464,7 @@ export async function repairLock(
       version: 1,
       token: currentRecord.token,
       device: BigInt(currentDevice),
-      inode: currentInode,
+      inode: BigInt(currentInode),
     };
 
     // Write the repaired record atomically.
