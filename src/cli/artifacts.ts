@@ -59,9 +59,11 @@ export function parseArtifactsRepairArgs(args: string[]): ArtifactsCliOptions {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--lock-dir" && i + 1 < args.length) {
-      options.lockDir = args[++i];
+      i += 1;
+      options.lockDir = args[i] ?? "";
     } else if (arg === "--token" && i + 1 < args.length) {
-      options.token = args[++i];
+      i += 1;
+      options.token = args[i] ?? "";
     } else if (arg === "--confirm") {
       options.confirm = true;
     } else if (arg === "--help" || arg === "-h") {
