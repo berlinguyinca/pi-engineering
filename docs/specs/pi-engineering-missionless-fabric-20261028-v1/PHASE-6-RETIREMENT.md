@@ -1,6 +1,6 @@
 # Phase 6 — shadow comparison, canary and Mission retirement
 
-Status: **all six epic children merged (2026-12-07/08). Retirement is NOT complete: criteria 1-2 records outstanding (#767); criterion 3 has a harness (#770) but no measured live run yet. Phase 5.5 audit: 2026-12-07, addendum same day.**
+Status: **all six epic children merged (2026-12-07/08). Criteria 1-2 waived by operator directive 2026-12-08 (#767 closed with the waiver recorded on it). Retirement is NOT complete: criterion 3 has a harness (#770) but no measured live run yet. Phase 5.5 audit: 2026-12-07, addendum same day.**
 
 ## What shipped (merged to main)
 - Phase 1: implicit Missions off by default. `execution.legacy_auto_invoke: true` in `engineering.yaml` restores the old behaviour per operator, per repository, or globally. This is the canary/rollback switch; no env flag.
@@ -25,8 +25,8 @@ Status: **all six epic children merged (2026-12-07/08). Retirement is NOT comple
 4. MissionStore is **not** retired by this plan: it remains the write authority for existing Missions and for explicit `/mission` runs. **2026-12-08 (child #752, PR #769):** `src/orchestration/missionStoreGate.ts` ships an opt-in write gate (gated methods throw `MissionStoreReadOnlyError`); it is **not wired into the runtime**, so write authority is preserved. Wiring the gate is a spec-level change and needs operator approval.
 
 ## Retirement criteria status (recorded 2026-12-07, Phase 5.5 audit)
-1. Canary-window operator review of `legacy_auto_invoke`: **no record** — remediation #767.
-2. `/work` zero conflicts and no unowned stuck non-terminal legacy Mission: **no record** — remediation #767.
+1. Canary-window operator review of `legacy_auto_invoke`: **waived 2026-12-08** — operator directive recorded on #767; no retroactive record produced.
+2. `/work` zero conflicts and no unowned stuck non-terminal legacy Mission: **waived 2026-12-08** — same directive on #767.
 3. Live-model comparison: **not measured**. The harness shipped (child #755, PR #770, `scripts/retirement-benchmark.ts`); the criterion is met only by an actual measured run against a live model session, which has not happened yet.
 4. Explicit operator approval in writing per removal step: **satisfied for step 3** via epic #749 and child #751; steps 1-2 approvals were the 2026-10-30 / 2026-12-01 records above.
 

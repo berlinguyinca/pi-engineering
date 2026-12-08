@@ -18,7 +18,7 @@ Updated: 2026-12-07 (Phase 5.5 audit). Update this file at every phase boundary.
 | 3 run events + completion policy | merged (#476), enforced (#536) | `agent.*` events, heartbeats, `execution.strict_completion` gate, Ledger revision/generation guards |
 | 4 delegation preference | merged | `team` advisory |
 | 5 UX | merged (`/work`); `/summary`, status row, `/task`, `/team` in flight | Herdr graph read-back in flight |
-| 6 canary + retirement | **steps 1-3 SHIPPED; step 4 gate shipped unwired (#769); all children merged; retirement NOT complete** | step 3 #763 2026-12-07; step 4 #769 (gate opt-in, unwired — MissionStore stays write authority); TD slices 2-4 + repair tool #766; benchmark harness #770; remaining: criteria 1-2 records (#767) + measured criterion-3 run |
+| 6 canary + retirement | **steps 1-3 SHIPPED; step 4 gate shipped unwired (#769); all children merged; retirement NOT complete** | step 3 #763 2026-12-07; step 4 #769 (gate opt-in, unwired — MissionStore stays write authority); TD slices 2-4 + repair tool #766; benchmark harness #770; criteria 1-2 waived 2026-12-08 (#767 closed with waiver recorded); remaining: measured criterion-3 run |
 
 Also merged: Mission pins to the session starting model (#524) with an implicit-pin give-up (#528) and `hold_mission_model` (#525); Ledger lock + fencing (#529, #533); neutral ForkRuntimeSources (#530); task lineage + plan artifact ref (#532); assistant task read (herdr-engineering #519); dashboard model-use (#506, #514).
 
@@ -45,7 +45,7 @@ The remaining four children merged after the initial audit; re-audited against `
 | #753 + #754 Task Discipline slices 2-4 + artifact-lock repair tool | #766 (`2f61d53f`) | **Conformant at surface.** `src/taskDiscipline/{contract,events}.ts`, `src/artifacts/lockDomain.ts` + `src/cli/artifacts.ts` repair path, `docs/operations/task-discipline.md` updated; 379 lines of real tests. |
 | #755 retirement benchmark harness | #770 (`ccf69141`) | **Harness only.** `scripts/retirement-benchmark.ts` + unit test; retirement criterion 3 stays **not measured** until a live-model run produces results. |
 
-Epic #749 children all merged/closed. Retirement still cannot be declared complete: #767 (criteria 1-2 records) open, criterion 3 unmeasured. Audit verdict comment updated on #749.
+Epic #749 children all merged/closed. Retirement still cannot be declared complete: criteria 1-2 waived by operator directive 2026-12-08 (#767 closed with the waiver recorded on it — the waiver is not evidence the criteria were satisfied); criterion 3 remains unmeasured. Audit verdict comment updated on #749.
 
 ## Phase 6 Step 2 detail (2026-12-01)
 - Removed `decideMissionDirective` from `src/orchestration/autoInvoke.ts`
