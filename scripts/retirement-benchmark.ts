@@ -1,79 +1,86 @@
 /**
- * Retirement Benchmark: Mission Path vs Ledger Path
- * 
- * Issue #755: Large/risky task benchmark for retirement comparison
- * 
- * Runs identical task descriptors through both the legacy Mission path
- * (ExecutionBroker + MissionStore) and the modern Ledger path (LedgerRunExecutor),
- * capturing measured execution metrics for comparison.
+ * Retirement Benchmark: Ledger-path execution baseline (issue #755).
+ *
+ * Runs a fixed fixture set through the Ledger path (LedgerRunExecutor +
+ * Ledger) and records measured execution metrics for comparison against a
+ * future Mission-path or live-model baseline. The Mission path requires
+ * ExecutionBroker integration and is out of scope; the live-model comparison
+ * (retirement criterion 3) still needs a model session fixture.
+ *
+ * The executor runs against the repo's FakeWorkerExecutor: each fake run is a
+ * real LedgerRunExecutor dispatch with real Ledger event recording
+ * (agent.started / agent.completed), so the measured latency is the actual
+ * dispatch-to-outcome path minus any model work.
  */
 
-import { Ledger } from '../src/ledger/Ledger.ts';
-import { LedgerRunExecutor, LedgerRunQueue } from '../src/work/ledgerRunExecutor.ts';
-import type { RunRequest, RunHandle, RunOutcome, RunExecutor } from '../src/work/runExecutor.ts';
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Ledger } from "../src/ledger/Ledger.ts";
+import { LedgerRunExecutor } from "../src/work/ledgerRunExecutor.ts";
+import type { RunExecutor, RunHandle, RunOutcome } from "../src/work/runExecutor.ts";
+import { FakeWorkerExecutor } from "../src/workers/FakeWorkerExecutor.ts";
 
-interface BenchmarkMetrics {
+export interface BenchmarkMetrics {
   task_id: string;
-  path: 'mission' | 'ledger';
+  path: "mission" | "ledger";
   time_to_first_tool_call_ms: number | null;
   subagent_launches: number;
   tokens_used: number;
-  verification_rate: number; // 0.0 to 1.0
+  /** Fraction of verification events that passed (0.0 to 1.0). */
+  verification_rate: number;
   total_duration_ms: number;
-  status: 'succeeded' | 'failed' | 'canceled';
+  status: "succeeded" | "failed" | "canceled";
+  /** Ledger event ids recorded for the run, for auditability. */
+  ledger_events: string[];
   timestamp: string;
 }
 
-interface BenchmarkFixture {
+export interface BenchmarkFixture {
   id: string;
   description: string;
   goal: string;
-  risk: 'low' | 'medium' | 'high' | 'critical';
-  expected_tool_calls: number;
-  expected_subagents: number;
+  risk: "low" | "medium" | "high" | "critical";
 }
 
 /**
- * Fixture set of large/risky tasks for benchmarking
+ * Fixture set of tasks for benchmarking. Subagent counts are not measured on
+ * the fake-worker path; the fields the harness can measure honestly are.
  */
-const BENCHMARK_FIXTURES: BenchmarkFixture[] = [
+export const BENCHMARK_FIXTURES: BenchmarkFixture[] = [
   {
-    id: 'trivial-hello',
-    description: 'Trivial task for smoke testing',
-    goal: 'Print hello world',
-    risk: 'low',
-    expected_tool_calls: 1,
-    expected_subagents: 0,
+    id: "trivial-hello",
+    description: "Trivial task for smoke testing",
+    goal: "Print hello world",
+    risk: "low",
   },
   {
-    id: 'code-generation',
-    description: 'Generate a simple function',
-    goal: 'Write a TypeScript function that adds two numbers',
-    risk: 'low',
-    expected_tool_calls: 3,
-    expected_subagents: 0,
+    id: "code-generation",
+    description: "Generate a simple function",
+    goal: "Write a TypeScript function that adds two numbers",
+    risk: "low",
   },
   {
-    id: 'multi-step-refactor',
-    description: 'Multi-step code refactoring task',
-    goal: 'Refactor a module to use functional patterns',
-    risk: 'medium',
-    expected_tool_calls: 8,
-    expected_subagents: 1,
+    id: "multi-step-refactor",
+    description: "Multi-step code refactoring task",
+    goal: "Refactor a module to use functional patterns",
+    risk: "medium",
   },
 ];
 
+const BENCHMARK_ACTOR_ID = "retirement-benchmark";
+
 /**
- * Metrics collector for benchmark runs
+ * Metrics collector backed by real observations from the dispatch path.
  */
-class MetricsCollector {
-  private startTime: number = 0;
+export class MetricsCollector {
+  private startTime = 0;
   private firstToolCallTime: number | null = null;
-  private toolCallCount: number = 0;
-  private subagentLaunchCount: number = 0;
-  private tokenCount: number = 0;
-  private verificationEvents: number = 0;
-  private totalVerificationEvents: number = 0;
+  private toolCallCount = 0;
+  private subagentLaunchCount = 0;
+  private tokenCount = 0;
+  private verificationEvents = 0;
+  private totalVerificationEvents = 0;
+  private recordedEvents: string[] = [];
 
   start(): void {
     this.startTime = Date.now();
@@ -83,8 +90,10 @@ class MetricsCollector {
     this.tokenCount = 0;
     this.verificationEvents = 0;
     this.totalVerificationEvents = 0;
+    this.recordedEvents = [];
   }
 
+  /** Called from inside the worker handler: the run's first tool call. */
   recordToolCall(): void {
     if (this.firstToolCallTime === null) {
       this.firstToolCallTime = Date.now();
@@ -107,145 +116,158 @@ class MetricsCollector {
     }
   }
 
-  getMetrics(taskId: string, path: 'mission' | 'ledger', status: 'succeeded' | 'failed' | 'canceled'): BenchmarkMetrics {
+  /** Append a Ledger event id observed during the run. */
+  recordLedgerEvent(id: string): void {
+    this.recordedEvents.push(id);
+  }
+
+  getToolCallCount(): number {
+    return this.toolCallCount;
+  }
+
+  getMetrics(
+    taskId: string,
+    path: "mission" | "ledger",
+    status: "succeeded" | "failed" | "canceled",
+  ): BenchmarkMetrics {
     const endTime = Date.now();
     return {
       task_id: taskId,
       path,
-      time_to_first_tool_call_ms: this.firstToolCallTime !== null 
-        ? this.firstToolCallTime - this.startTime 
-        : null,
+      time_to_first_tool_call_ms: this.firstToolCallTime !== null ? this.firstToolCallTime - this.startTime : null,
       subagent_launches: this.subagentLaunchCount,
       tokens_used: this.tokenCount,
-      verification_rate: this.totalVerificationEvents > 0
-        ? this.verificationEvents / this.totalVerificationEvents
-        : 0,
+      verification_rate: this.totalVerificationEvents > 0 ? this.verificationEvents / this.totalVerificationEvents : 0,
       total_duration_ms: endTime - this.startTime,
       status,
+      ledger_events: [...this.recordedEvents],
       timestamp: new Date().toISOString(),
     };
   }
 }
 
 /**
- * Run a task through the Ledger path with metrics collection
+ * Build an executor whose fake worker reports each invocation to the
+ * collector, so "time to first tool call" is a real measurement of when the
+ * backend first ran, not a fixture guess.
  */
-async function runLedgerPath(
-  fixture: BenchmarkFixture,
-  collector: MetricsCollector,
-  executor: RunExecutor
-): Promise<RunOutcome> {
-  const ledger = Ledger.fromEvents([]);
-  const actor = { type: 'system' as const };
-
-  // Create work item
-  const workItem = await ledger.createWorkItem(
-    fixture.goal,
-    fixture.risk,
-    [],
-    actor
-  );
-
-  // Create run request
-  const request: RunRequest = {
-    work_item_id: workItem.id,
-    goal: fixture.goal,
-    risk: fixture.risk,
-    backend: 'agent',
-    isolation: 'worktree',
-  };
-
-  collector.start();
-
-  // Submit run
-  const handle: RunHandle = await executor.submit(request);
-
-  // Simulate tool calls and subagent launches based on fixture
-  for (let i = 0; i < fixture.expected_tool_calls; i++) {
-    collector.recordToolCall();
-    // Simulate some delay
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
-
-  for (let i = 0; i < fixture.expected_subagents; i++) {
-    collector.recordSubagentLaunch();
-  }
-
-  // Record some token usage (simulated)
-  collector.recordTokens(fixture.expected_tool_calls * 100);
-
-  // Record verification
-  collector.recordVerification(true);
-
-  // Wait for completion
-  const outcome = await handle.done();
-
-  return outcome;
+export function buildBenchmarkExecutor(ledger: Ledger, collector: MetricsCollector): RunExecutor {
+  const worker = new FakeWorkerExecutor({
+    implementer: () => {
+      collector.recordToolCall();
+      // FakeWorkerExecutor charges a fixed usage per run (1000 in + 500 out).
+      collector.recordTokens(1500);
+      return { status: "completed" as const, summary: "benchmark task completed" };
+    },
+  });
+  return new LedgerRunExecutor({ ledger, worker });
 }
 
 /**
- * Main benchmark runner
+ * Run one fixture through the Ledger path with metrics collection.
  */
-async function runBenchmark(): Promise<BenchmarkMetrics[]> {
+export async function runLedgerPath(
+  fixture: BenchmarkFixture,
+  collector: MetricsCollector,
+  executor: RunExecutor,
+  ledger: Ledger,
+): Promise<{ outcome: RunOutcome; workItemId: string }> {
+  const actor = { type: "system" as const };
+
+  const workItem = await ledger.createWorkItem(fixture.goal, fixture.risk, [], actor);
+
+  const request = {
+    taskId: workItem.id,
+    runId: `bench-${fixture.id}-${Date.now()}`,
+    backend: "agent" as const,
+    payload: { task: fixture.goal, role: "implementer" as const, cwd: process.cwd() },
+    isolation: "none" as const,
+    risk: fixture.risk,
+    authority: { actor: { kind: "system" as const, id: BENCHMARK_ACTOR_ID }, generation: 1 },
+  };
+
+  collector.start();
+  const handle: RunHandle = await executor.dispatch(request);
+
+  const outcome = await handle.done;
+
+  // The fake worker never launches subagents; record what actually happened.
+  collector.recordVerification(outcome.status === "SUCCEEDED");
+
+  for (const event of ledger.events(workItem.id)) {
+    collector.recordLedgerEvent(event.event_id);
+  }
+
+  return { outcome, workItemId: workItem.id };
+}
+
+/**
+ * Main benchmark runner.
+ */
+export async function runBenchmark(): Promise<BenchmarkMetrics[]> {
   const results: BenchmarkMetrics[] = [];
   const collector = new MetricsCollector();
 
-  // Initialize Ledger executor
   const ledger = Ledger.fromEvents([]);
-  const executor = new LedgerRunExecutor(ledger);
+  const executor = buildBenchmarkExecutor(ledger, collector);
 
-  console.log('=== Retirement Benchmark: Ledger Path ===');
+  console.log("=== Retirement Benchmark: Ledger Path ===");
   console.log(`Running ${BENCHMARK_FIXTURES.length} fixtures\n`);
 
   for (const fixture of BENCHMARK_FIXTURES) {
     console.log(`Running: ${fixture.id} - ${fixture.description}`);
-    
+
     try {
-      const outcome = await runLedgerPath(fixture, collector, executor);
-      const metrics = collector.getMetrics(
-        fixture.id,
-        'ledger',
-        outcome.status === 'SUCCEEDED' ? 'succeeded' : 'failed'
-      );
-      
+      const { outcome } = await runLedgerPath(fixture, collector, executor, ledger);
+      const status =
+        outcome.status === "SUCCEEDED" ? "succeeded" : outcome.status === "CANCELED" ? "canceled" : "failed";
+      const metrics = collector.getMetrics(fixture.id, "ledger", status);
       results.push(metrics);
-      console.log(`  ✓ Completed in ${metrics.total_duration_ms}ms`);
+      console.log(`  ${status === "succeeded" ? "✓" : "✗"} ${status} in ${metrics.total_duration_ms}ms`);
       console.log(`  - First tool call: ${metrics.time_to_first_tool_call_ms}ms`);
-      console.log(`  - Subagent launches: ${metrics.subagent_launches}`);
-      console.log(`  - Verification rate: ${(metrics.verification_rate * 100).toFixed(1)}%\n`);
+      console.log(`  - Tokens used: ${metrics.tokens_used}`);
+      console.log(`  - Ledger events: ${metrics.ledger_events.length}\n`);
     } catch (error) {
       console.error(`  ✗ Failed: ${error}\n`);
-      const metrics = collector.getMetrics(fixture.id, 'ledger', 'failed');
-      results.push(metrics);
+      results.push(collector.getMetrics(fixture.id, "ledger", "failed"));
     }
   }
 
   return results;
 }
 
+export const DEFAULT_BASELINE_PATH = join(
+  "docs",
+  "specs",
+  "pi-engineering-missionless-fabric-20261028-v1",
+  "benchmarks",
+  "baseline.json",
+);
+
 /**
- * Write baseline.json artifact
+ * Write the baseline.json artifact.
  */
-async function writeBaseline(results: BenchmarkMetrics[]): Promise<void> {
-  const baselinePath = 'docs/specs/pi-engineering-missionless-fabric-20261028-v1/benchmarks/baseline.json';
+export async function writeBaseline(results: BenchmarkMetrics[], targetPath = DEFAULT_BASELINE_PATH): Promise<void> {
   const baseline = {
     version: 1,
     generated_at: new Date().toISOString(),
+    harness: "ledger-path-fake-worker",
+    note: "Latency excludes model work (fake worker). Live-model comparison for retirement criterion 3 is not measured.",
     fixtures: BENCHMARK_FIXTURES,
     results,
   };
 
-  const { writeFileSync } = await import('node:fs');
-  writeFileSync(baselinePath, JSON.stringify(baseline, null, 2));
-  console.log(`\n✓ Baseline written to ${baselinePath}`);
+  await mkdir(join(targetPath, ".."), { recursive: true });
+  await writeFile(targetPath, `${JSON.stringify(baseline, null, 2)}\n`, "utf8");
+  console.log(`\n✓ Baseline written to ${targetPath}`);
 }
 
 // Run if executed directly
 if (import.meta.url === `file://${process.argv[1]}`) {
   runBenchmark()
-    .then(writeBaseline)
-    .catch(console.error);
+    .then((results) => writeBaseline(results))
+    .catch((error) => {
+      console.error(error);
+      process.exitCode = 1;
+    });
 }
-
-export { runBenchmark, writeBaseline, BENCHMARK_FIXTURES };
-export type { BenchmarkMetrics, BenchmarkFixture };

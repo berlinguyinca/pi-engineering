@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "generated_at": "2026-12-08T01:02:48.659Z",
+  "harness": "ledger-path-fake-worker",
+  "note": "Latency excludes model work (fake worker). Live-model comparison for retirement criterion 3 is not measured.",
+  "fixtures": [
+    {
+      "id": "trivial-hello",
+      "description": "Trivial task for smoke testing",
+      "goal": "Print hello world",
+      "risk": "low"
+    },
+    {
+      "id": "code-generation",
+      "description": "Generate a simple function",
+      "goal": "Write a TypeScript function that adds two numbers",
+      "risk": "low"
+    },
+    {
+      "id": "multi-step-refactor",
+      "description": "Multi-step code refactoring task",
+      "goal": "Refactor a module to use functional patterns",
+      "risk": "medium"
+    }
+  ],
+  "results": [
+    {
+      "task_id": "trivial-hello",
+      "path": "ledger",
+      "time_to_first_tool_call_ms": 0,
+      "subagent_launches": 0,
+      "tokens_used": 1500,
+      "verification_rate": 1,
+      "total_duration_ms": 0,
+      "status": "succeeded",
+      "ledger_events": ["evt-xoU2Qm", "evt-lrlItC", "evt-4QytN5"],
+      "timestamp": "2026-12-08T01:02:48.658Z"
+    },
+    {
+      "task_id": "code-generation",
+      "path": "ledger",
+      "time_to_first_tool_call_ms": 0,
+      "subagent_launches": 0,
+      "tokens_used": 1500,
+      "verification_rate": 1,
+      "total_duration_ms": 0,
+      "status": "succeeded",
+      "ledger_events": ["evt-syEMj9", "evt-aQ8974", "evt-tqLjzG"],
+      "timestamp": "2026-12-08T01:02:48.659Z"
+    },
+    {
+      "task_id": "multi-step-refactor",
+      "path": "ledger",
+      "time_to_first_tool_call_ms": 0,
+      "subagent_launches": 0,
+      "tokens_used": 1500,
+      "verification_rate": 1,
+      "total_duration_ms": 0,
+      "status": "succeeded",
+      "ledger_events": ["evt-5d8aTc", "evt-DcwKen", "evt-v0nj2n"],
+      "timestamp": "2026-12-08T01:02:48.659Z"
+    }
+  ]
+}
