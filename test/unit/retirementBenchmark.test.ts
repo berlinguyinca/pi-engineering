@@ -5,6 +5,7 @@ import {
   BENCHMARK_FIXTURES,
   type BenchmarkRow,
   UsageError,
+  mapRunStatus,
   parseArgs,
   rowDelta,
   summarize,
@@ -98,4 +99,14 @@ test("summarize renders both paths and the baseline delta table", () => {
 test("summarize without a baseline omits the delta table", () => {
   const markdown = summarize([row({})], null);
   assert.ok(!markdown.includes("vs baseline"));
+});
+
+test("mapRunStatus maps executor lifecycle states onto row statuses", () => {
+  // Regression: the harness once compared RunStatus against the worker-level
+  // "completed"/"canceled" strings, marking every succeeded run as failed.
+  assert.equal(mapRunStatus("SUCCEEDED"), "succeeded");
+  assert.equal(mapRunStatus("CANCELED"), "canceled");
+  assert.equal(mapRunStatus("FAILED"), "failed");
+  assert.equal(mapRunStatus("RUNNING"), "failed");
+  assert.equal(mapRunStatus("PENDING"), "failed");
 });

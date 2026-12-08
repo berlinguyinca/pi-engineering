@@ -28,6 +28,7 @@ import { appendFile, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import process from "node:process";
+import type { RunStatus } from "../src/work/runExecutor.ts";
 import type { WorkerExecutor, WorkerRequest, WorkerRun } from "../src/workers/WorkerExecutor.ts";
 
 export interface BenchmarkFixture {
@@ -125,6 +126,16 @@ export function parseArgs(argv: string[]): BenchmarkOptions {
 export class UsageError extends Error {}
 
 /** Per-metric delta of the modern run against the baseline row for the same fixture. */
+/**
+ * Map a RunExecutor outcome status onto the benchmark row status.
+ * RunStatus values are the executor's lifecycle states (SUCCEEDED, CANCELED,
+ * FAILED, ...), not the worker-level "completed"/"canceled" strings; comparing
+ * against the wrong vocabulary silently marks every succeeded run as failed.
+ */
+export function mapRunStatus(status: RunStatus): BenchmarkRow["status"] {
+  return status === "SUCCEEDED" ? "succeeded" : status === "CANCELED" ? "canceled" : "failed";
+}
+
 export function rowDelta(modern: BenchmarkRow, baseline: BenchmarkRow): Record<string, number | null> {
   const delta = (key: "duration_ms" | "tokens_total" | "tool_calls"): number | null =>
     modern[key] === null || baseline[key] === null ? null : (modern[key] as number) - (baseline[key] as number);
@@ -314,7 +325,7 @@ async function main(): Promise<number> {
         ...(opts.timeoutMs !== null ? { timeoutMs: opts.timeoutMs } : {}),
       });
       const outcome = await handle.done;
-      status = outcome.status === "completed" ? "succeeded" : outcome.status === "canceled" ? "canceled" : "failed";
+      status = mapRunStatus(outcome.status);
       if (outcome.error !== undefined) error = outcome.error;
     } catch (caught) {
       error = String(caught);
