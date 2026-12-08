@@ -1,6 +1,6 @@
 # Phase 6 — shadow comparison, canary and Mission retirement
 
-Status: **all six epic children merged (2026-12-07/08). Criteria 1-2 waived by operator directive 2026-12-08 (#767 closed with the waiver recorded on it). Retirement is NOT complete: criterion 3 has a harness (#770) but no measured live run yet. Phase 5.5 audit: 2026-12-07, addendum same day.**
+Status: **all six epic children merged (2026-12-07/08). Criteria 1-2 waived by operator directive 2026-12-08 (#767 closed with the waiver recorded on it). Retirement is NOT complete: criterion 3 has a harness (#773, rebuilt after #770) but no measured live run yet — it needs the operator's `PI_BENCH_GATEWAY_*` env, which no agent session may provision. Phase 5.5 audit: 2026-12-07, addendum same day. 2026-12-08: main restored to lint/typecheck green and the superseded #770 benchmark test dropped (#775).**
 
 ## What shipped (merged to main)
 - Phase 1: implicit Missions off by default. `execution.legacy_auto_invoke: true` in `engineering.yaml` restores the old behaviour per operator, per repository, or globally. This is the canary/rollback switch; no env flag.
@@ -27,7 +27,7 @@ Status: **all six epic children merged (2026-12-07/08). Criteria 1-2 waived by o
 ## Retirement criteria status (recorded 2026-12-07, Phase 5.5 audit)
 1. Canary-window operator review of `legacy_auto_invoke`: **waived 2026-12-08** — operator directive recorded on #767; no retroactive record produced.
 2. `/work` zero conflicts and no unowned stuck non-terminal legacy Mission: **waived 2026-12-08** — same directive on #767.
-3. Live-model comparison: **not measured**. The harness shipped (child #755, PR #770, `scripts/retirement-benchmark.ts`); the criterion is met only by an actual measured run against a live model session, which has not happened yet.
+3. Live-model comparison: **not measured**. The harness shipped (child #755) and was rebuilt by PR #773 — `scripts/retirement-benchmark.ts` now drives the real `LedgerRunExecutor.dispatch` path with a gateway-backed worker, real usage metrics, and fail-closed exits; PR #770's harness (and its fabricated-interface test) were superseded, and #775 deleted the leftover test that kept `typecheck` red. The criterion is met only by an actual measured run against a live model session (`PI_BENCH_GATEWAY_BASE_URL` / `PI_BENCH_GATEWAY_API_KEY` / `PI_BENCH_MODEL`), which has not happened yet.
 4. Explicit operator approval in writing per removal step: **satisfied for step 3** via epic #749 and child #751; steps 1-2 approvals were the 2026-10-30 / 2026-12-01 records above.
 
 ## Explicitly not done

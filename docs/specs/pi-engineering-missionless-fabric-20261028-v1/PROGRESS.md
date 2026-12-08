@@ -18,7 +18,7 @@ Updated: 2026-12-07 (Phase 5.5 audit). Update this file at every phase boundary.
 | 3 run events + completion policy | merged (#476), enforced (#536) | `agent.*` events, heartbeats, `execution.strict_completion` gate, Ledger revision/generation guards |
 | 4 delegation preference | merged | `team` advisory |
 | 5 UX | merged (`/work`); `/summary`, status row, `/task`, `/team` in flight | Herdr graph read-back in flight |
-| 6 canary + retirement | **steps 1-3 SHIPPED; step 4 gate shipped unwired (#769); all children merged; retirement NOT complete** | step 3 #763 2026-12-07; step 4 #769 (gate opt-in, unwired — MissionStore stays write authority); TD slices 2-4 + repair tool #766; benchmark harness #770; criteria 1-2 waived 2026-12-08 (#767 closed with waiver recorded); remaining: measured criterion-3 run |
+| 6 canary + retirement | **steps 1-3 SHIPPED; step 4 gate shipped unwired (#769); all children merged; retirement NOT complete** | step 3 #763 2026-12-07; step 4 #769 (gate opt-in, unwired — MissionStore stays write authority); TD slices 2-4 + repair tool #766; benchmark harness #770, rebuilt on the real dispatch path #773, main restored lint/typecheck-green #775; criteria 1-2 waived 2026-12-08 (#767 closed with waiver recorded); remaining: measured criterion-3 run (needs operator `PI_BENCH_GATEWAY_*` env) |
 
 Also merged: Mission pins to the session starting model (#524) with an implicit-pin give-up (#528) and `hold_mission_model` (#525); Ledger lock + fencing (#529, #533); neutral ForkRuntimeSources (#530); task lineage + plan artifact ref (#532); assistant task read (herdr-engineering #519); dashboard model-use (#506, #514).
 
@@ -43,7 +43,7 @@ The remaining four children merged after the initial audit; re-audited against `
 |-------|----|---------|
 | #752 Phase 6 step 4: MissionStore read-only gate + Ledger DAG reconstruction | #769 (`de544d0d`) | **Conformant.** `src/orchestration/missionStoreGate.ts` is an opt-in write gate, **not wired into the runtime** — MissionStore remains the write authority exactly as the spec's removal order step 4 requires; DAG reconstruction covered by `test/unit/ledger-dag-reconstruction.test.ts`. Observation: wiring the gate is a spec-level change needing operator approval. |
 | #753 + #754 Task Discipline slices 2-4 + artifact-lock repair tool | #766 (`2f61d53f`) | **Conformant at surface.** `src/taskDiscipline/{contract,events}.ts`, `src/artifacts/lockDomain.ts` + `src/cli/artifacts.ts` repair path, `docs/operations/task-discipline.md` updated; 379 lines of real tests. |
-| #755 retirement benchmark harness | #770 (`ccf69141`) | **Harness only.** `scripts/retirement-benchmark.ts` + unit test; retirement criterion 3 stays **not measured** until a live-model run produces results. |
+| #755 retirement benchmark harness | #770, rebuilt #773, cleanup #775 | **Harness only.** `scripts/retirement-benchmark.ts` drives the real `LedgerRunExecutor.dispatch` path with real usage metrics and fail-closed exits (#773); #770's fabricated-interface test was superseded and deleted (#775). Retirement criterion 3 stays **not measured** until a live-model run produces results. |
 
 Epic #749 children all merged/closed. Retirement still cannot be declared complete: criteria 1-2 waived by operator directive 2026-12-08 (#767 closed with the waiver recorded on it — the waiver is not evidence the criteria were satisfied); criterion 3 remains unmeasured. Audit verdict comment updated on #749.
 
