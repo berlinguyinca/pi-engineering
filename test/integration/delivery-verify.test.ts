@@ -304,6 +304,11 @@ describe("registered gate: hook semantics from the review", () => {
     })) as { entries?: unknown[] };
     assert.equal(r?.entries?.[0], draft);
     assert.equal(r?.entries?.length, 2);
+    const viaContext = (await host.emit("agent_before_settle", {
+      outcome: "completed",
+      context: { contextMessages: [text] },
+    })) as { entries?: unknown[] };
+    assert.ok(viaContext?.entries?.length, "contextMessages alone still feeds the gate");
 
     // Parallel tools: the test was called BEFORE the write, its result arrives after.
     await host.emit("tool_call", { toolCallId: "t1", toolName: "bash", input: { command: "npm test" } });

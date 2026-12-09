@@ -251,12 +251,14 @@ export function registerDeliveryGate(
   }) as never);
 
   pi.on("agent_before_settle", (async (
-    event: { outcome?: string; entries?: unknown[]; context?: { llmMessages?: Msg[] } },
+    event: { outcome?: string; entries?: unknown[]; context?: { llmMessages?: Msg[]; contextMessages?: Msg[] } },
     ctx: UiCtx,
   ) => {
     // Aborted or failed runs belong to the recovery handlers, not the completion gate.
     if (event.outcome !== undefined && event.outcome !== "completed") return undefined;
-    const text = lastAssistantText(event.context?.llmMessages);
+    // BoundaryContextPreview.llmMessages (pi agent-session); contextMessages carries the same
+    // assistant turns, so a host that omits one still feeds the gate.
+    const text = lastAssistantText(event.context?.llmMessages) || lastAssistantText(event.context?.contextMessages);
     const v = evaluateSettle(state, text);
     if (v.pass) return undefined;
     const canPush = guide && state.roundsThisTurn < config.maxRounds;
