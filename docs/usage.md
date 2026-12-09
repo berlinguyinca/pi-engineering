@@ -1414,6 +1414,8 @@ It never retries a final refusal (`do_not_retry`, `fix_request`, unknown model, 
 | `PI_SETTLE_RECOVERY_HORIZON_MS` | Give up this long after the first failure. Defaults to `PI_GATEWAY_MAX_ELAPSED_MS`. |
 | `PI_SETTLE_RECOVERY_BASE_MS`, `_CAP_MS` | First wait and the longest wait. |
 | `PI_SETTLE_RECOVERY_MAX_ATTEMPTS` | Continues per episode. |
+| `PI_SETTLE_RECOVERY_INSTANT_FAILURES` | Give up after this many consecutive failures with the same error text, zero tokens and a duration under `_INSTANT_MAX_MS` (default 5; `0` turns the check off). A deterministic upstream fault, not an outage; 429/5xx, timeouts, connection errors and gateway capacity advice are never counted. |
+| `PI_SETTLE_RECOVERY_INSTANT_MAX_MS` | What counts as an instant failure (default 2000). |
 
 ## Resuming a worker after a cut stream
 
