@@ -10,7 +10,51 @@ test("blocks the Nth identical consecutive tool call (session review: an append 
   for (let i = 1; i <= 5; i++) assert.equal(guard.onToolCall("bash", { ...append }), undefined, `call ${i} allowed`);
   const blocked = guard.onToolCall("bash", { ...append });
   assert.equal(blocked?.block, true);
-  assert.match(blocked?.reason ?? "", /identical.*6 times/i);
+  assert.match(blocked?.reason ?? "", /already made this exact bash call 5 times/i);
+  assert.doesNotMatch(blocked?.reason ?? "", /^Blocked/);
+});
+
+function loopedGuard(tool: string, input: Record<string, unknown>, result: string) {
+  const guard = new ToolCallGuard({ enabled: true, maxIdenticalConsecutive: 2, testCommandTimeoutSec: 900 });
+  for (let i = 0; i < 2; i++) {
+    assert.equal(guard.onToolCall(tool, { ...input }), undefined);
+    guard.onToolResult(tool, { ...input }, false, result);
+  }
+  return guard;
+}
+
+test("a refused repeat quotes the last result and gives a ledger hint", () => {
+  const claim = { kind: "finding", claim: "X" };
+  const guard = loopedGuard("ledger_claim", claim, "Recorded finding FINDING-1 (open). It is saved.");
+  const reason = guard.onToolCall("ledger_claim", { ...claim })?.reason ?? "";
+  assert.match(reason, /Its last result was: Recorded finding FINDING-1 \(open\)\. It is saved\./);
+  assert.match(reason, /already recorded; record a different claim, or write your answer/);
+  assert.doesNotMatch(reason, /^Blocked/i);
+});
+
+test("a refused repeat of another tool gets the generic hint, and a long result is truncated", () => {
+  const guard = loopedGuard("read", { path: "a" }, "y".repeat(1000));
+  const reason = guard.onToolCall("read", { path: "a" })?.reason ?? "";
+  assert.match(reason, /change the arguments, use a different tool/);
+  assert.ok(reason.includes("y".repeat(300)) && !reason.includes("y".repeat(301)));
+});
+
+test("without a remembered result the message says not available", () => {
+  const guard = new ToolCallGuard({ enabled: true, maxIdenticalConsecutive: 1, testCommandTimeoutSec: 900 });
+  guard.onToolCall("read", { path: "a" });
+  assert.match(guard.onToolCall("read", { path: "a" })?.reason ?? "", /last result was: not available/);
+});
+
+test("escalates to a final-answer instruction after three refusals in a row", () => {
+  const guard = loopedGuard("ledger_claim", { claim: "X" }, "ok");
+  for (let i = 0; i < 3; i++) {
+    const reason = guard.onToolCall("ledger_claim", { claim: "X" })?.reason ?? "";
+    assert.match(reason, /You already made this exact ledger_claim call/, `refusal ${i + 1}`);
+    // The host may report the refusal as a result; it must not replace the remembered one.
+    guard.onToolResult("ledger_claim", { claim: "X" }, true, reason);
+  }
+  const final = guard.onToolCall("ledger_claim", { claim: "X" })?.reason ?? "";
+  assert.match(final, /^Stop calling ledger_claim\. .*Write your final answer to the user now/);
 });
 
 test("a different call in between resets the identical-call run", () => {
@@ -42,7 +86,8 @@ test("refuses to immediately re-run a command that just timed out", () => {
   guard.onToolResult("bash", { ...input }, true, "...output...\n\nCommand timed out after 600 seconds");
   const blocked = guard.onToolCall("bash", { ...input });
   assert.equal(blocked?.block, true);
-  assert.match(blocked?.reason ?? "", /timed out/);
+  assert.match(blocked?.reason ?? "", /just timed out.*Next: narrow it/);
+  assert.doesNotMatch(blocked?.reason ?? "", /^Blocked/);
   // A longer explicit timeout is a deliberate retry and is allowed.
   assert.equal(guard.onToolCall("bash", { ...input, timeout: 1800 }), undefined);
 

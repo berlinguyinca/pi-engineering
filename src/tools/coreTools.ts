@@ -263,14 +263,14 @@ export function buildCoreTools(
         content: [
           {
             type: "text",
-            text: `Recorded ${entity.kind} ${entity.id} (status ${entity.status}). ${
+            text: `Recorded ${entity.kind} ${entity.id} (${entity.status}${machine ? "" : ", unverified: no evidence ref"}). ${
               machine
                 ? `Evidence reference resolved; causal interpretations still require independent verification.${
                     trust === "observed"
                       ? " That evidence is output its recorder supplied (trust observed): inspectable and immutable, but the runtime did not run the command."
                       : ""
                   }`
-                : "No recorded machine evidence; treat this as an unverified claim."
+                : "It is saved: do not record it again. To back it, record it with evidence=<ref from a command result>; otherwise continue with your task or give your answer."
             }`,
           },
         ],
