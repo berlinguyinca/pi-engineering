@@ -1,18 +1,22 @@
 /**
- * Pi wiring for the delivery gate (docs/usage.md, "Delivery gate").
+ * Pi wiring for the delivery gate (docs/usage.md, "Delivery gate"). It guides, it never
+ * blocks: the goal is autonomous work done right.
  *
- *  - before_agent_start: classify the prompt (classify.ts); a delivery task in enforce
- *    mode gets a six-line brief naming the verify tools.
- *  - tool_call: delivery guards (guards.ts); record what changed.
- *  - tool_result: a test run's outcome counts as evidence.
- *  - agent_before_settle: completion gate (gate.ts). In enforce mode an unbacked
- *    "done" sends the agent back with a numbered list (at most maxRounds per turn),
- *    then the operator is told plainly that completion is NOT verified.
- *  - tools: verify_web, verify_deploy, verify_stubs. Only these (and real test runs)
- *    produce evidence; the model cannot mark anything verified by saying so.
+ *  - before_agent_start: classify the prompt (classify.ts) and read the project profile
+ *    (project.ts); a delivery task gets a short brief that defines "done".
+ *  - tool_call: delivery guards (guards.ts) note risky moves; record what changed.
+ *  - tool_result: the call runs as asked, and the guard's one-line correction is appended
+ *    to its result, where the model reads it at the moment of the mistake. Builds, test
+ *    runs and pushes are recorded with their outcome.
+ *  - agent_before_settle: completion gate (gate.ts). A "done" before the build, the local
+ *    tests and (when pushed) CI passed after the last change sends the agent back to work
+ *    with the next steps (at most maxRounds per turn); then the operator is told plainly
+ *    that completion is NOT verified.
+ *  - tools: verify_web, verify_deploy, verify_stubs, verify_ci. Only these (and real
+ *    build/test runs) produce evidence; the model cannot mark anything verified by saying so.
  *
- * audit_only (the default) records every would-block / would-re-prompt decision to the
- * JSONL log and shows the operator a one-line notice, without changing what the agent does.
+ * audit_only (the default) only records what guide would have said, and shows the operator
+ * a one-line notice, without changing anything the agent sees.
  */
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -24,7 +28,9 @@ import { classifyPrompt } from "./classify.ts";
 import type { DeliveryGateConfig } from "./config.ts";
 import { DeliveryState, evaluateSettle, gateMessage, operatorNotice } from "./gate.ts";
 import { checkToolCall } from "./guards.ts";
+import { detectProject } from "./project.ts";
 import { formatStubReport, scanStubs } from "./stubScan.ts";
+import { formatCiReport, verifyCi } from "./verifyCi.ts";
 import { formatDeployReport, verifyDeploy } from "./verifyDeploy.ts";
 import { formatWebReport, routeOf, verifyWeb } from "./verifyWeb.ts";
 
@@ -53,16 +59,38 @@ export function isTestRun(command: string): boolean {
 const TEST_CMD_HEAD =
   /^(python3? -m )?(pytest|go test|cargo (test|nextest)|npm (run )?test|pnpm (run )?test|yarn test|vitest|jest|playwright test|node --test|mvn\b[^;&|]*\b(test|verify)\b|\.?\/?gradlew?\b[^;&|]*\btest\b|sbt\b[^;&|]*\btest\b|make (test|check|e2e)|tox|nox|bun test|deno test)\b/;
 
+/** Source code and build definitions: changing these requires a fresh build and test run. */
+const CODE_FILE =
+  /\.(py|pyi|ts|tsx|mts|cts|js|mjs|cjs|jsx|go|rs|scala|sc|java|kt|kts|rb|php|cs|c|cc|cpp|h|hpp|swift|vue|svelte)$|(^|\/)(package\.json|tsconfig[^/]*\.json|Cargo\.toml|go\.mod|pom\.xml|build\.gradle(\.kts)?|build\.sbt|pyproject\.toml|setup\.py|requirements[^/]*\.txt)$/;
+
+/**
+ * A compile/typecheck step. Test runs of compiled languages (cargo/go/mvn/gradle/sbt
+ * test) compile too and also count as a build.
+ */
+export function isBuildRun(command: string): boolean {
+  const code = stripShellData(command);
+  if (/\|\|\s*(true|:|exit 0)\b/.test(code)) return false;
+  return code.split(/&&|;|\n/).some((seg) => {
+    const first = seg.trim().replace(/^(\w+=\S+\s+)*(npx |uv run |timeout \d+\S* )*/, "");
+    return BUILD_CMD_HEAD.test(first) && (!/\|/.test(seg.replace(/\|\|/g, "")) || /pipefail/.test(code));
+  });
+}
+const BUILD_CMD_HEAD =
+  /^(tsc\b|npm (run )?(build|typecheck|compile|check)\b|pnpm (run )?(build|typecheck)\b|yarn (build|typecheck)\b|cargo (build|check|test|nextest)\b|go (build|vet|test)\b|mvn\b[^;&|]*\b(compile|package|verify|install|test)\b|\.?\/?gradlew?\b[^;&|]*\b(build|assemble|compileJava|compileKotlin|test)\b|sbt\b[^;&|]*\b(compile|test)\b|make( build| all)?\s*$|python3? -m (compileall|mypy|pyright)\b|mypy\b|pyright\b)/;
+
+const PUSH_CMD = /\bgit\s+(-C\s+\S+\s+)?push\b|\bgh\s+pr\s+create\b|\bherdr-eng\s+ship\b/;
+
 const DEPLOY_CMD =
   /\b(systemctl\s+(--\S+\s+)*(restart|start|reload|enable)|deploy(\.sh)?\b|kubectl\s+(apply|rollout|set)|helm\s+(install|upgrade)|docker\s+(push|compose\s+up|stack\s+deploy)|certbot|change-resource-record-sets|nginx\s+-s\s+reload|ansible-playbook)/i;
 
 const BRIEF = [
-  "Delivery task. pi-engineering checks completion against evidence, not your words:",
+  "Delivery task. Work autonomously; pi-engineering checks completion against evidence, not your words.",
+  "Done means, after your last change: it compiles, ALL local tests pass, and if you pushed, CI passes (verify_ci).",
   "1. Write ACCEPTANCE.md first: one row per deliverable in the request, each with the command that proves it.",
   "2. Real dependencies only. Never write a stub/mock/stand-in into shipped code; fix the runtime or report the blocker.",
   "3. Web UI: call verify_web (routes = every page asked for, reference = the site to match) and look at the screenshots.",
   "4. Deploy through the existing path from a merged PR; then call verify_deploy and verify_stubs (host + deployed path).",
-  "5. Finish with a table: criterion | result | evidence. Say NOT DONE if any row lacks evidence.",
+  "5. Finish with a table: criterion | result | evidence (build, tests, CI included). Say NOT DONE if any row lacks evidence.",
 ].join("\n");
 
 interface PiLike {
@@ -108,7 +136,7 @@ export function registerDeliveryGate(
 ): DeliveryGateHandle | undefined {
   if (config.mode === "off") return undefined;
   const state = new DeliveryState();
-  const enforce = config.mode === "enforce";
+  const guide = config.mode === "guide";
   const log = async (record: Record<string, unknown>) => {
     try {
       await mkdir(dirname(config.logPath), { recursive: true });
@@ -124,8 +152,16 @@ export function registerDeliveryGate(
   pi.on("before_agent_start", (async (event: { prompt?: string }) => {
     const cls = classifyPrompt(event.prompt ?? "");
     state.onPrompt(cls, event.prompt ?? "");
-    if (cls.delivery) await log({ event: "classified", reasons: cls.reasons, web: cls.web, deploy: cls.deploy });
-    if (enforce && state.delivery.delivery)
+    state.project = detectProject(cwd());
+    if (cls.delivery)
+      await log({
+        event: "classified",
+        reasons: cls.reasons,
+        web: cls.web,
+        deploy: cls.deploy,
+        project: state.project,
+      });
+    if (guide && state.delivery.delivery)
       return { message: { customType: "pi-engineering:delivery-brief", content: BRIEF, display: false } };
     return undefined;
   }) as never);
@@ -133,6 +169,8 @@ export function registerDeliveryGate(
   // Evidence is ordered by when a tool was CALLED: with parallel tool execution a
   // result can arrive after a later call's mutation, and must not count for it.
   const callSeq = new Map<string, number>();
+  /** Guard corrections waiting for their call's result, by toolCallId. */
+  const guidance = new Map<string, string>();
   const seqOf = (id: unknown): number => {
     const s = typeof id === "string" ? callSeq.get(id) : undefined;
     if (typeof id === "string") callSeq.delete(id);
@@ -145,26 +183,25 @@ export function registerDeliveryGate(
     const tool = String(event.toolName);
     const input = event.input ?? {};
     const findings = checkToolCall(tool, input);
-    // A blocked write never happened; only an allowed one (audit mode) needs a later scan.
-    if (!enforce) for (const f of findings) if (f.rule === "DG-STUB") state.recordStub(seq, f);
+    // Nothing is blocked: the call runs, and what it did wrong is tracked until fixed.
+    for (const f of findings) {
+      if (f.rule === "DG-STUB") state.recordStub(seq, f);
+      if (f.rule === "DG-PROD-EDIT") state.recordProdEdit(seq, f);
+    }
     if (findings.length > 0) {
       await log({
-        event: enforce ? "blocked" : "would_block",
+        event: guide ? "guided" : "would_guide",
         tool,
         rules: findings.map((f) => f.rule),
         evidence: findings.map((f) => f.evidence),
       });
-      if (enforce) {
-        return {
-          block: true,
-          reason: findings.map((f) => `Blocked by the delivery gate (${f.rule}): ${f.reason}`).join("\n"),
-        };
-      }
+      if (guide && event.toolCallId)
+        guidance.set(event.toolCallId, findings.map((f) => `Delivery guidance (${f.rule}): ${f.reason}`).join("\n"));
     }
     // Record what this call changes, so later evidence must postdate it.
     if (tool === "write" || tool === "edit") {
       const path = String(input.path ?? input.file_path ?? "");
-      state.recordMutation(seq, { web: WEB_FILE.test(path) });
+      state.recordMutation(seq, { web: WEB_FILE.test(path), code: CODE_FILE.test(path) });
     } else if (tool === "bash" && typeof input.command === "string") {
       const command = input.command;
       state.noteUrls(command);
@@ -179,7 +216,11 @@ export function registerDeliveryGate(
       }
       const realWrites = writes.filter((w) => !/^\/(tmp|private\/tmp|dev)\//.test(w));
       if (deploy || realWrites.length > 0)
-        state.recordMutation(seq, { deploy, web: realWrites.some((w) => WEB_FILE.test(w)) });
+        state.recordMutation(seq, {
+          deploy,
+          web: realWrites.some((w) => WEB_FILE.test(w)),
+          code: realWrites.some((w) => CODE_FILE.test(w)),
+        });
     }
     return undefined;
   }) as never);
@@ -188,15 +229,25 @@ export function registerDeliveryGate(
     toolCallId?: string;
     toolName: string;
     input?: Record<string, unknown>;
+    content?: Array<{ type: string; text?: string }>;
+    structuredContent?: unknown;
     isError?: boolean;
   }) => {
     const seq = seqOf(event.toolCallId);
-    if (event.toolName !== "bash") return undefined;
-    const command = String(event.input?.command ?? "");
-    if (isTestRun(command)) {
-      state.recordCheck({ kind: "test", seq, ok: !event.isError, summary: command.slice(0, 120) });
+    if (event.toolName === "bash") {
+      const command = String(event.input?.command ?? "");
+      const summary = `\`${command.slice(0, 100)}\` ${event.isError ? "failed" : "passed"}`;
+      if (isBuildRun(command)) state.recordCheck({ kind: "build", seq, ok: !event.isError, summary });
+      if (isTestRun(command)) state.recordCheck({ kind: "test", seq, ok: !event.isError, summary });
+      if (!event.isError && PUSH_CMD.test(stripShellData(command))) state.recordPush(seq);
     }
-    return undefined;
+    const note = event.toolCallId ? guidance.get(event.toolCallId) : undefined;
+    if (!note) return undefined;
+    guidance.delete(event.toolCallId as string);
+    return {
+      content: [...(event.content ?? []), { type: "text", text: `\n${note}` }],
+      ...(event.structuredContent !== undefined ? { structuredContent: event.structuredContent } : {}),
+    };
   }) as never);
 
   pi.on("agent_before_settle", (async (
@@ -208,9 +259,9 @@ export function registerDeliveryGate(
     const text = lastAssistantText(event.context?.llmMessages);
     const v = evaluateSettle(state, text);
     if (v.pass) return undefined;
-    const canPush = enforce && state.roundsThisTurn < config.maxRounds;
+    const canPush = guide && state.roundsThisTurn < config.maxRounds;
     await log({
-      event: canPush ? "reprompt" : enforce ? "gave_up" : "would_reprompt",
+      event: canPush ? "reprompt" : guide ? "gave_up" : "would_reprompt",
       claim: v.claim,
       asked: v.askedPermission,
       problems: v.problems,
@@ -232,7 +283,7 @@ export function registerDeliveryGate(
       };
     }
     ctx?.ui?.notify?.(operatorNotice(v, config.mode), "warning");
-    if (enforce) {
+    if (guide) {
       return {
         entries: [
           ...(event.entries ?? []),
@@ -266,7 +317,7 @@ export function registerDeliveryGate(
         reference: Type.Optional(Type.String({ description: "URL of the site this one must match" })),
         max_pages: Type.Optional(Type.Number({ description: "Crawl limit (default 25)" })),
       }),
-      async execute(_id, params) {
+      async execute(id, params) {
         const r = await verifyWeb({
           url: String(params.url),
           // The request's own paths are always checked, whatever the model passes.
@@ -277,7 +328,7 @@ export function registerDeliveryGate(
         });
         state.recordCheck({
           kind: "web",
-          seq: state.nextSeq(),
+          seq: callSeq.get(id) ?? state.nextSeq(),
           ok: r.ok,
           summary: r.error ?? `${r.defects.length} defect(s)`,
           target: r.url,
@@ -304,7 +355,7 @@ export function registerDeliveryGate(
           Type.Boolean({ description: "Tailnet/LAN-only service on plain http: skip the TLS and redirect checks" }),
         ),
       }),
-      async execute(_id, params) {
+      async execute(id, params) {
         const r = await verifyDeploy({
           url: String(params.url),
           routes: params.routes as string[] | undefined,
@@ -316,10 +367,11 @@ export function registerDeliveryGate(
         const failed = r.checks.filter((c) => !c.ok).map((c) => c.name);
         state.recordCheck({
           kind: "deploy",
-          seq: state.nextSeq(),
+          seq: callSeq.get(id) ?? state.nextSeq(),
           ok: r.ok,
           summary: failed.length ? `failed: ${failed.join(", ")}` : "all checks passed",
           target: r.url,
+          commit: r.checks.some((c) => c.name === "commit" && c.ok),
         });
         await log({ event: "check", kind: "deploy", ok: r.ok, url: r.url, failed });
         return text(formatDeployReport(r));
@@ -334,17 +386,49 @@ export function registerDeliveryGate(
         path: Type.String({ description: "Directory to scan (on the remote host when host is given)" }),
         host: Type.Optional(Type.String({ description: "ssh host of the deployed service" })),
       }),
-      async execute(_id, params) {
+      async execute(id, params) {
         const r = await scanStubs({ path: String(params.path), host: params.host as string | undefined });
         state.recordCheck({
           kind: "stubs",
-          seq: state.nextSeq(),
+          seq: callSeq.get(id) ?? state.nextSeq(),
           ok: r.ok,
           summary: r.error ?? `${r.hits.length} hit(s) in ${r.where}`,
           target: r.where,
         });
         await log({ event: "check", kind: "stubs", ok: r.ok, where: r.where, hits: r.hits.length });
         return text(formatStubReport(r));
+      },
+    }),
+    defineTool({
+      name: "verify_ci",
+      label: "Verify CI",
+      description:
+        "Wait for the pull request's CI checks (Woodpecker, GitHub Actions, ...) to finish and report each one. Call it after every push: work that was pushed is not done until CI passes.",
+      parameters: Type.Object({
+        pr: Type.Optional(Type.String({ description: "PR number, URL or branch (default: the current branch's PR)" })),
+        timeout_minutes: Type.Optional(
+          Type.Number({ description: "How long to wait for pending checks (default 30)" }),
+        ),
+      }),
+      async execute(id, params, signal) {
+        const minutes = typeof params.timeout_minutes === "number" ? params.timeout_minutes : 30;
+        const r = await verifyCi({
+          cwd: cwd(),
+          pr: params.pr as string | undefined,
+          timeoutMs: Math.max(1, minutes) * 60_000,
+          signal: signal as AbortSignal | undefined,
+        });
+        const failed = r.checks.filter((c) => c.bucket !== "pass" && c.bucket !== "skipping").map((c) => c.name);
+        state.recordCheck({
+          kind: "ci",
+          seq: callSeq.get(id) ?? state.nextSeq(),
+          ok: r.ok,
+          summary:
+            r.error ?? (failed.length ? `not passing: ${failed.join(", ")}` : `${r.checks.length} check(s) passed`),
+          target: r.target,
+        });
+        await log({ event: "check", kind: "ci", ok: r.ok, target: r.target, failed });
+        return text(formatCiReport(r));
       },
     }),
   ] as never);

@@ -56,9 +56,9 @@ export function stubMarker(text: string): string | null {
 }
 
 const STUB_REASON =
-  "Do not write a stub, mock or stand-in into shipped code. If a dependency will not install, fix the environment " +
+  "This puts a stand-in into shipped code, so the service would run on fake behaviour. Replace it with the real implementation: if a dependency will not install, fix the environment " +
   "(e.g. `uv python install 3.12`, the sibling service's runtime, a container on a container host). If that is impossible, " +
-  "stop and report the blocker; never make the service start on fake behaviour.";
+  "report the blocker. verify_stubs must come back clean before this is done.";
 
 /** Heredoc bodies written by a bash command: `cat > path <<EOF ... EOF`, also inside `ssh host "..."`. */
 function heredocWrites(command: string): Array<{ path: string; body: string }> {
@@ -121,16 +121,16 @@ function bashFindings(command: string): GuardFinding[] {
       found.push({
         rule: "DG-PROD-EDIT",
         reason:
-          "Do not patch a deployed tree by hand over ssh (sed -i, editors, git stash/apply). Change the repository, " +
-          "commit, merge through a PR, and redeploy that commit, so what runs is what was reviewed.",
+          "This edits a deployed tree by hand, so what runs no longer matches git. Make the same change in the repository, " +
+          "commit, merge it through a PR, redeploy that commit, and confirm it with verify_deploy expect_commit.",
         evidence: edit[0],
       });
     } else if (write && !found.some((f) => f.rule === "DG-STUB")) {
       found.push({
         rule: "DG-PROD-EDIT",
         reason:
-          "Do not write source files directly on a remote host. Put the code in the repository and deploy it through " +
-          "the service's deploy path.",
+          "This writes source code directly on a remote host. Put the code in the repository and deploy it through " +
+          "the service's deploy path, then confirm the commit with verify_deploy expect_commit.",
         evidence: `remote write ${write[1] ?? write[0]}`,
       });
     }
@@ -141,8 +141,8 @@ function bashFindings(command: string): GuardFinding[] {
       found.push({
         rule: "DG-DEP-STRIP",
         reason:
-          "Do not drop a declared dependency to get a deploy through. The runtime is wrong, not the requirements: " +
-          "install a matching runtime or report the blocker.",
+          "This drops a declared dependency; the feature that needs it will break. The runtime is the problem, not the " +
+          "requirements: install a matching runtime (e.g. `uv python install 3.12`) and restore the dependency.",
         evidence: m[0].slice(0, 120),
       });
       break;
@@ -155,8 +155,8 @@ function bashFindings(command: string): GuardFinding[] {
     found.push({
       rule: "DG-IDENTITY",
       reason:
-        "Do not invent or change a git identity. Use the identity the owner already configured on another host or in " +
-        "the repository history, for this commit only (`git -c user.name=... -c user.email=...`), or ask the owner.",
+        "This sets a git identity for every later commit. Prefer the owner's identity from the repository history, " +
+        "for one commit only (`git -c user.name=... -c user.email=... commit`), and undo the config change.",
       evidence: ident[0],
     });
   }
@@ -169,8 +169,8 @@ function reportDoc(path: string): GuardFinding {
   return {
     rule: "DG-REPORT-DOC",
     reason:
-      "Do not write status/summary/completion report files into the repository. Report in your message as a " +
-      "criterion-by-criterion evidence table (and in the PR description when there is one).",
+      "Status/summary report files clutter the repository and go stale. Put the report in your final message as a " +
+      "criterion | result | evidence table (and in the PR description), and remove this file.",
     evidence: path,
   };
 }

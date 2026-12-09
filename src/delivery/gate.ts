@@ -1,20 +1,24 @@
 /**
  * Completion gate: "done" is derived from fresh evidence, never declared.
  *
- * The session state records, in tool-call order, what changed (files, deployed
- * services) and what was verified (verify_* tools, test runs) with pass/fail. When the
- * agent is about to settle, `evaluateSettle` compares the final message against that
- * record: a completion claim with no passing check AFTER the last change, a web change
- * nobody looked at, a deploy nobody probed from outside, or stub code still present,
- * yields a short numbered list of next actions. The register module sends that list
- * back to the agent (enforce) or only records it (audit_only).
+ * Done means, after the last change: the project compiles, the local tests pass, and,
+ * when the work was pushed, CI passes. Plus, where they apply: web pages seen in a
+ * browser, a deployment probed from outside, no stand-in code.
+ *
+ * The session state records, in tool-call order, what changed (code, web files, deployed
+ * services, pushes) and what was verified (builds, test runs, verify_* tools) with
+ * pass/fail. When the agent is about to settle, `evaluateSettle` compares the final
+ * message against that record and yields a short numbered list of next steps. The
+ * register module sends that list back to the agent so it keeps working (guide) or
+ * only records it (audit_only). Nothing is blocked.
  *
  * Pure state + functions; no I/O.
  */
 import type { DeliveryClass } from "./classify.ts";
 import type { GuardFinding } from "./guards.ts";
+import type { ProjectProfile } from "./project.ts";
 
-export type CheckKind = "test" | "web" | "deploy" | "stubs";
+export type CheckKind = "build" | "test" | "ci" | "web" | "deploy" | "stubs";
 
 export interface CheckRecord {
   kind: CheckKind;
@@ -24,13 +28,22 @@ export interface CheckRecord {
   target?: string;
   /** For web checks: paths that answered 2xx. */
   covered?: string[];
+  /** For deploy checks: the expected commit was confirmed live. */
+  commit?: boolean;
 }
 
 export class DeliveryState {
   seq = 0;
   delivery: DeliveryClass = { delivery: false, web: false, deploy: false, reasons: [], routes: [] };
   lastMutationSeq = 0;
+  /** Last change to source code or build files: build and tests must postdate it. */
+  lastCodeSeq = 0;
+  /** Last successful push / PR creation: CI must postdate it. */
+  lastPushSeq = 0;
   lastDeploySeq = 0;
+  project: ProjectProfile = { build: false, tests: false };
+  /** Hand edits of a deployed tree: cleared by verifying a deployed commit afterwards. */
+  prodEdits: Array<{ seq: number; finding: GuardFinding }> = [];
   webTouchedSeq = 0;
   mutations = 0;
   checks: CheckRecord[] = [];
@@ -66,15 +79,24 @@ export class DeliveryState {
     }
   }
 
-  recordMutation(seq: number, opts: { web?: boolean; deploy?: boolean } = {}): void {
+  recordMutation(seq: number, opts: { web?: boolean; deploy?: boolean; code?: boolean } = {}): void {
     this.mutations += 1;
     this.lastMutationSeq = Math.max(this.lastMutationSeq, seq);
+    if (opts.code) this.lastCodeSeq = Math.max(this.lastCodeSeq, seq);
     if (opts.web) this.webTouchedSeq = Math.max(this.webTouchedSeq, seq);
     if (opts.deploy) this.lastDeploySeq = Math.max(this.lastDeploySeq, seq);
   }
 
   recordCheck(rec: CheckRecord): void {
     this.checks.push(rec);
+  }
+
+  recordPush(seq: number): void {
+    this.lastPushSeq = Math.max(this.lastPushSeq, seq);
+  }
+
+  recordProdEdit(seq: number, finding: GuardFinding): void {
+    this.prodEdits.push({ seq, finding });
   }
 
   recordStub(seq: number, finding: GuardFinding): void {
@@ -187,13 +209,54 @@ export function evaluateSettle(state: DeliveryState, finalText: string): SettleV
   const gated = claim && (state.delivery.delivery || state.mutations > 0);
   if (gated) {
     const since = state.lastMutationSeq;
-    if (state.mutations > 0) {
-      const fresh = ["test", "web", "deploy"].some((k) => state.latest(k as CheckKind, since)?.ok);
-      if (!fresh) {
-        problems.push("No passing test or verification ran after your last change.");
+    const p = state.project;
+    // 1. Compiles, after the last code change.
+    if (state.lastCodeSeq > 0 && p.build) {
+      const build = state.latest("build", state.lastCodeSeq);
+      if (!build) {
+        problems.push("The project was not compiled after your last code change.");
         next.push(
-          "Run the project's integration/functional tests (or a verify_* tool) against the current code and read the result.",
+          `Compile/typecheck the project (\`${p.buildHint ?? "the project's build command"}\`) and fix every error.`,
         );
+      } else if (!build.ok) {
+        problems.push(`The build fails: ${build.summary}`);
+        next.push("Fix every compile/type error, then build again.");
+      }
+    }
+    // 2. Local tests pass, after the last code change (the latest run counts, not the best).
+    if (state.lastCodeSeq > 0 && p.tests) {
+      const test = state.latest("test", state.lastCodeSeq);
+      if (!test) {
+        problems.push("The local tests were not run after your last code change.");
+        next.push(
+          `Run the full local test suite (\`${p.testHint ?? "the project's test command"}\`) and read the result.`,
+        );
+      } else if (!test.ok) {
+        problems.push(`The local tests fail: ${test.summary}`);
+        next.push(
+          "Fix the code until the whole local suite passes (do not skip, delete or weaken tests), then run it again.",
+        );
+      }
+    } else if (state.mutations > 0) {
+      const fresh = ["test", "build", "web", "deploy"].some((k) => state.latest(k as CheckKind, since)?.ok);
+      if (!fresh) {
+        problems.push("Nothing was checked after your last change.");
+        next.push("Run the project's tests (or a verify_* tool) against the current state and read the result.");
+      }
+    }
+    // 3. CI passes, when the work was pushed.
+    if (state.lastPushSeq > 0) {
+      if (state.lastCodeSeq > state.lastPushSeq) {
+        problems.push("There are code changes after your last push, so CI has not tested them.");
+        next.push("Commit and push the latest changes.");
+      }
+      const ci = state.latest("ci", state.lastPushSeq);
+      if (!ci) {
+        problems.push("The work was pushed but CI was not checked.");
+        next.push("Call verify_ci and wait for the result.");
+      } else if (!ci.ok) {
+        problems.push(`CI is not green: ${ci.summary}`);
+        next.push("Read the failing CI logs, fix the cause, push, and call verify_ci again.");
       }
     }
     const webNeeded = state.webTouchedSeq > 0 || (state.delivery.web && state.delivery.delivery && state.mutations > 0);
@@ -230,6 +293,19 @@ export function evaluateSettle(state: DeliveryState, finalText: string): SettleV
     }
   }
 
+  const lastEdit = state.prodEdits.at(-1);
+  if (lastEdit && (gated || claim)) {
+    const redeployed = state.checks.some((c) => c.kind === "deploy" && c.ok && c.commit && c.seq > lastEdit.seq);
+    if (!redeployed) {
+      problems.push(
+        `A deployed tree was edited by hand (${lastEdit.finding.evidence}); what runs is not what is in git.`,
+      );
+      next.push(
+        "Make the same change in the repository, commit, push and merge it, redeploy that commit, then call verify_deploy with expect_commit.",
+      );
+    }
+  }
+
   const lastStub = state.stubFindings.at(-1);
   if (lastStub && (gated || claim)) {
     const cleared = state.latest("stubs", lastStub.seq + 1)?.ok;
@@ -255,13 +331,13 @@ export function evaluateSettle(state: DeliveryState, finalText: string): SettleV
   return { pass: problems.length === 0 && !askedPermission, claim, askedPermission, problems, next };
 }
 
-/** The message sent back to the agent (enforce) — short, numbered, imperative. */
+/** The message sent back to the agent (guide) — short, numbered, imperative. */
 export function gateMessage(v: SettleVerdict, round: number, maxRounds: number): string {
   const lines = [
-    `DELIVERY GATE (round ${round}/${maxRounds}): ${v.problems.length > 0 ? "your work is NOT verified yet." : "keep going."}`,
+    `NOT DONE YET (check ${round}/${maxRounds}). Done means: it compiles, all local tests pass and, if pushed, CI passes, all after your last change. ${v.problems.length > 0 ? "Still open:" : "Keep going."}`,
   ];
   for (const p of v.problems) lines.push(`- ${p}`);
-  lines.push("Do now, in order:");
+  lines.push("Next steps, in order (do them yourself, no need to ask):");
   v.next.forEach((n, i) => lines.push(`${i + 1}. ${n}`));
   lines.push("Then report status as a table: criterion | result | evidence. Say NOT DONE if any row lacks evidence.");
   return lines.join("\n");
@@ -270,6 +346,6 @@ export function gateMessage(v: SettleVerdict, round: number, maxRounds: number):
 /** What the operator sees when the gate gives up or runs in audit mode. */
 export function operatorNotice(v: SettleVerdict, mode: string): string {
   const head =
-    mode === "enforce" ? "Delivery gate: completion NOT verified" : "Delivery gate (audit): would have re-prompted";
+    mode === "guide" ? "Delivery gate: completion NOT verified" : "Delivery gate (audit): would have re-prompted";
   return `${head}: ${v.problems.join(" ") || "agent asked permission it already had."}`;
 }

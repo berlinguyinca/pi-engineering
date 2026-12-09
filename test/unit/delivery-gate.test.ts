@@ -69,7 +69,7 @@ describe("evaluateSettle: the specdenoise completion claims", () => {
     assert.ok(evaluateSettle(s, "The website is live.").problems.some((p) => p.includes("7 defect(s)")));
   });
 
-  it("stand-in code blocks completion until verify_stubs passes after it", () => {
+  it("stand-in code holds completion until verify_stubs passes after it", () => {
     const s = new DeliveryState();
     s.onPrompt(classifyPrompt("ok deploy please"), "");
     s.recordStub(s.nextSeq(), { rule: "DG-STUB", reason: "r", evidence: "denoise.py: Stub denoise module" });
@@ -109,7 +109,7 @@ describe("evaluateSettle: the specdenoise completion claims", () => {
   it("the re-prompt is numbered, short and ends with the report format", () => {
     const v = evaluateSettle(specdenoiseState(), "🎉 Done");
     const msg = gateMessage(v, 1, 3);
-    assert.match(msg, /^DELIVERY GATE \(round 1\/3\)/);
+    assert.match(msg, /^NOT DONE YET \(check 1\/3\)/);
     assert.match(msg, /\n1\. /);
     assert.match(msg, /criterion \| result \| evidence/);
     assert.ok(msg.length < 1500);
@@ -135,11 +135,12 @@ describe("lastAssistantText", () => {
 });
 
 describe("deliveryGateFromEnv", () => {
-  it("defaults to audit_only, honours off, and enforces on any unrecognised value", () => {
+  it("defaults to audit_only, honours off, and guides on any unrecognised value", () => {
     assert.equal(deliveryGateFromEnv({}).mode, "audit_only");
     assert.equal(deliveryGateFromEnv({ PI_DELIVERY_GATE: "off" }).mode, "off");
-    assert.equal(deliveryGateFromEnv({ PI_DELIVERY_GATE: "enforce" }).mode, "enforce");
-    assert.equal(deliveryGateFromEnv({ PI_DELIVERY_GATE: "enforced" }).mode, "enforce");
+    assert.equal(deliveryGateFromEnv({ PI_DELIVERY_GATE: "enforce" }).mode, "guide");
+    assert.equal(deliveryGateFromEnv({ PI_DELIVERY_GATE: "guide" }).mode, "guide");
+    assert.equal(deliveryGateFromEnv({ PI_DELIVERY_GATE: "guided" }).mode, "guide");
     assert.equal(deliveryGateFromEnv({ PI_DELIVERY_MAX_ROUNDS: "5" }).maxRounds, 5);
     assert.equal(deliveryGateFromEnv({}).maxRounds, 3);
   });

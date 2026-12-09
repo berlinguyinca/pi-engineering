@@ -1410,6 +1410,26 @@ about a system nobody had observed running: a "production-ready" site whose engi
 replaced with a stub on the production host, reported as "DEPLOYMENT COMPLETE". The global
 rules already forbade all of it; nothing enforced them.
 
+The gate **guides, it never blocks**: the goal is autonomous work done right. A risky tool call
+still runs, and its result carries a one-line correction the model reads at that moment. A
+premature "done" sends the agent back to work with the next steps instead of ending the turn.
+
+**Done** means, after the last change:
+
+1. the project compiles (typecheck/build, when the project has one);
+2. all local tests pass (the latest run counts, not the best one);
+3. when the work was pushed, CI passes (`verify_ci`), with no code changed after the push;
+4. where they apply: the requested pages load in a browser (`verify_web`), a deployment answers
+   from outside (`verify_deploy`), and no stand-in code is left (`verify_stubs`).
+
+The project profile (`project.ts`) is read from the working directory's files, not from the model:
+- `package.json` scripts (`typecheck`/`build`/`compile`/`check`, `test`) and `tsconfig.json`;
+- `Cargo.toml`, `go.mod`, `pom.xml`, Gradle and sbt builds, which require both a build and tests;
+- for Python, pytest configuration or a `tests/` directory, which requires tests only.
+
+Docs-only and web-asset changes need no build; for them, any passing check after the change is
+enough.
+
 What it does, by hook:
 
 - **`before_agent_start`**: classifies the prompt (`classify.ts`). A spec-length prompt
@@ -1417,10 +1437,12 @@ What it does, by hook:
   dashboard …", "please implement the MCP server …"), or a request to deploy ("ok deploy please";
   not "don't deploy yet") makes the session a *delivery*, and it stays one. Questions ("what port
   is the server on?") are not deliveries. Paths the request names as pages ("pages /about and
-  /contact") become **required routes**: code decides them, not the model. In `enforce` mode a
-  delivery gets a six-line brief naming the verify tools.
-- **`tool_call`**: the delivery guards (`guards.ts`) block, with a one-line "do this
-  instead":
+  /contact") become **required routes**: code decides them, not the model. In `guide` mode a
+  delivery gets a short brief that defines done and names the verify tools.
+- **`tool_call` / `tool_result`**: the delivery guards (`guards.ts`) flag the moves below. The call
+  runs as asked, and in `guide` mode a one-line "why, and what to do instead" is appended to its
+  result. A stand-in or a hand-edited deployed tree also stays an open item until the matching
+  check clears it (`verify_stubs`; `verify_deploy` with `expect_commit`). The moves:
   - `DG-STUB`: shipped code that describes itself as a stand-in ("Stub denoise module",
     `__version__ = "x-stub"`, "returns all peaks as kept", "mock … for now"), written with
     `write`/`edit` or a heredoc in either order (`cat > f <<EOF`, `cat <<EOF > f`). Test, fixture,
@@ -1455,13 +1477,13 @@ What it does, by hook:
   not flagged. A claim stands only when, **after the last change**, a test or verify tool passed,
   `verify_web` passed if web files changed and covered every required route, `verify_deploy`
   passed if anything was deployed, and `verify_stubs` passed if stand-in code was written and
-  not blocked. Otherwise, in `enforce` mode, the agent
+  still present. Otherwise, in `guide` mode, the agent
   gets a short numbered list of what to run next, and the run continues (at most
   `PI_DELIVERY_MAX_ROUNDS` times per user turn). After that the operator sees "completion NOT
   verified" with the open items. The gate appends to entries drafted by earlier handlers and never
   sets `continue: false`, so it does not override another handler.
 
-Tools (registered in every mode except `off`). Only these, and real test runs, produce
+Tools (registered in every mode except `off`). Only these, and real build/test runs, produce
 evidence; the model cannot mark anything verified by saying so.
 
 - `verify_web(url, routes?, reference?, max_pages?)`: headless Chromium crawl of every
@@ -1485,6 +1507,10 @@ evidence; the model cannot mark anything verified by saying so.
   - MCP `initialize`.
 
   Paths resolve under the base URL.
+- `verify_ci(pr?, timeout_minutes?)`: waits for the pull request's checks via `gh pr checks`
+  (Woodpecker reports there too) and lists each one. Pending checks are polled until they finish
+  (default 30 minutes), and network errors are retried in the meantime. A timeout, no PR, or no
+  checks is a failed check with the reason, never a pass.
 - `verify_stubs(path, host?)`: scans shipped code for stand-ins, locally or over `ssh` in the
   directory the service runs from. In the incident the repository was clean and the stubs existed
   only on the server. A missing directory is a failed check, never a clean scan. A host that
@@ -1493,15 +1519,16 @@ evidence; the model cannot mark anything verified by saying so.
 
 Knobs (set before starting the session):
 
-- `PI_DELIVERY_GATE`: `audit_only` (default when unset) | `enforce` | `off`. Any other value
-  enforces: a typo must not weaken enforcement. `audit_only` changes nothing the agent does. It logs
-  every would-block / would-re-prompt decision and shows the operator a one-line notice.
+- `PI_DELIVERY_GATE`: `audit_only` (default when unset) | `guide` | `off`. `enforce` is an alias of
+  `guide`, and any other unrecognised value also means `guide`, so a typo cannot silently switch the
+  gate off. `audit_only` changes nothing the agent sees: it logs every would-guide / would-re-prompt
+  decision and shows the operator a one-line notice.
 - `PI_DELIVERY_MAX_ROUNDS`: completion re-prompts per user turn (default 3).
 - `PI_DELIVERY_LOG`: JSONL decision log (default `~/.pi/pi-engineering/delivery-gate.jsonl`).
-  Events: `classified`, `blocked`/`would_block`, `reprompt`/`would_reprompt`, `gave_up`, `check`.
+  Events: `classified`, `guided`/`would_guide`, `reprompt`/`would_reprompt`, `gave_up`, `check`.
 
 Rollout: run `audit_only` across the fleet, tune any false positive from the log, then set
-`PI_DELIVERY_GATE=enforce`.
+`PI_DELIVERY_GATE=guide`.
 
 ## Recovering an interactive turn after the gateway wait is spent
 

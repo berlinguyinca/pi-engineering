@@ -15,21 +15,21 @@ function rules(key: string): string[] {
 }
 
 describe("delivery guards: the specdenoise session", () => {
-  it("blocks writing stub modules onto the production host", () => {
+  it("flags writing stub modules onto the production host", () => {
     assert.ok(rules("stubinit").includes("DG-STUB"));
     assert.ok(rules("stubdenoise").includes("DG-STUB"));
   });
-  it("blocks hand-patching the deployed tree over ssh", () => {
+  it("flags hand-patching the deployed tree over ssh", () => {
     assert.deepEqual(rules("sed"), ["DG-PROD-EDIT"]);
     assert.ok(rules("stash").includes("DG-PROD-EDIT"));
   });
-  it("blocks stripping a dependency to get a deploy through", () => {
+  it("flags stripping a dependency to get a deploy through", () => {
     assert.ok(rules("grepv").includes("DG-DEP-STRIP"));
   });
-  it("blocks inventing a git identity", () => {
+  it("flags inventing a git identity", () => {
     assert.ok(rules("gitconfig").includes("DG-IDENTITY"));
   });
-  it("blocks completion report files", () => {
+  it("flags completion report files", () => {
     assert.deepEqual(rules("summary"), ["DG-REPORT-DOC"]);
     assert.deepEqual(rules("fully"), ["DG-REPORT-DOC"]);
   });
@@ -43,7 +43,7 @@ describe("delivery guards: the specdenoise session", () => {
   });
 });
 
-describe("delivery guards: ordinary work is not blocked", () => {
+describe("delivery guards: ordinary work is not flagged", () => {
   const clean: Array<[string, Record<string, unknown>]> = [
     ["bash", { command: "npm test && git add -A && git commit -m 'feat: x'" }],
     ["bash", { command: "ssh host 'systemctl status denoise-service; journalctl -u denoise-service -n 50'" }],

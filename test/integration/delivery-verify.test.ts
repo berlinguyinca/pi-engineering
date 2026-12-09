@@ -177,24 +177,34 @@ class Host {
   }
 }
 
-describe("registered gate (enforce): the specdenoise turn replayed", () => {
-  it("blocks the stub write, re-prompts the unbacked claim, then accepts once evidence is fresh", async () => {
+describe("registered gate (guide): the specdenoise turn replayed", () => {
+  it("guides the stub write instead of blocking it, re-prompts the unbacked claim, then accepts fresh evidence", async () => {
     const host = new Host();
     const logPath = join(work, "gate.jsonl");
-    registerDeliveryGate(host, { mode: "enforce", maxRounds: 2, logPath }, () => work);
-    assert.deepEqual([...host.tools.keys()].sort(), ["verify_deploy", "verify_stubs", "verify_web"]);
+    registerDeliveryGate(host, { mode: "guide", maxRounds: 2, logPath }, () => work);
+    assert.deepEqual([...host.tools.keys()].sort(), ["verify_ci", "verify_deploy", "verify_stubs", "verify_web"]);
 
     const brief = (await host.emit("before_agent_start", {
       prompt: "Implement a website for spectral denoising and deploy it",
     })) as { message?: { content: string } };
     assert.match(brief?.message?.content ?? "", /verify_web/);
 
-    const blocked = (await host.emit("tool_call", {
+    const stubCommand = `ssh prod "cat > /opt/app/denoise.py << 'EOF'\n\\"\\"\\"Stub denoise module\\"\\"\\"\nEOF\n"`;
+    const allowed = await host.emit("tool_call", {
+      toolCallId: "s1",
       toolName: "bash",
-      input: { command: `ssh prod "cat > /opt/app/denoise.py << 'EOF'\n\\"\\"\\"Stub denoise module\\"\\"\\"\nEOF\n"` },
-    })) as { block?: boolean; reason?: string };
-    assert.equal(blocked?.block, true);
-    assert.match(blocked?.reason ?? "", /DG-STUB/);
+      input: { command: stubCommand },
+    });
+    assert.equal(allowed, undefined, "nothing is blocked");
+    const guided = (await host.emit("tool_result", {
+      toolCallId: "s1",
+      toolName: "bash",
+      input: { command: stubCommand },
+      content: [{ type: "text", text: "(no output)" }],
+      isError: false,
+    })) as { content?: Array<{ text?: string }> };
+    assert.equal(guided?.content?.[0]?.text, "(no output)", "the real result is kept");
+    assert.match(guided?.content?.[1]?.text ?? "", /Delivery guidance \(DG-STUB\)/);
 
     await host.emit("tool_call", {
       toolName: "write",
@@ -206,7 +216,7 @@ describe("registered gate (enforce): the specdenoise turn replayed", () => {
       entries?: Array<{ content: string }>;
     };
     assert.equal(first?.continue, true);
-    assert.match(first?.entries?.[0]?.content ?? "", /DELIVERY GATE \(round 1\/2\)/);
+    assert.match(first?.entries?.[0]?.content ?? "", /NOT DONE YET \(check 1\/2\)/);
     const second = (await host.settle("Done, it works.")) as { continue?: boolean };
     assert.equal(second?.continue, true);
     const gaveUp = (await host.settle("Really done.")) as { continue?: boolean; entries?: Array<{ content: string }> };
@@ -225,18 +235,22 @@ describe("registered gate (enforce): the specdenoise turn replayed", () => {
     await mkdir(join(work, "clean"), { recursive: true });
     const stubOut = await stubs.execute("2", { path: join(work, "clean") });
     assert.match(stubOut.content[0]?.text ?? "", /PASS/);
+    // The ssh write counted as a deploy, so the claim also needs an outside probe.
+    const deploy = host.tools.get("verify_deploy");
+    assert.ok(deploy);
+    await deploy.execute("3", { url: `${referenceUrl}/`, internal: true, health_path: "/" });
     assert.equal(await host.settle("Done. criterion | result | evidence ..."), undefined);
 
     const log = (await readFile(logPath, "utf8"))
       .trim()
       .split("\n")
       .map((l) => JSON.parse(l));
-    assert.ok(log.some((e) => e.event === "blocked"));
+    assert.ok(log.some((e) => e.event === "guided"));
     assert.ok(log.some((e) => e.event === "reprompt"));
     assert.ok(log.some((e) => e.event === "gave_up"));
   });
 
-  it("audit_only never blocks or re-prompts, but logs and notifies", async () => {
+  it("audit_only never guides or re-prompts, but logs and notifies", async () => {
     const host = new Host();
     const logPath = join(work, "audit.jsonl");
     registerDeliveryGate(host, { mode: "audit_only", maxRounds: 3, logPath }, () => work);
@@ -252,7 +266,7 @@ describe("registered gate (enforce): the specdenoise turn replayed", () => {
       .trim()
       .split("\n")
       .map((l) => JSON.parse(l).event);
-    assert.ok(events.includes("would_block"));
+    assert.ok(events.includes("would_guide"));
     assert.ok(events.includes("would_reprompt"));
   });
 
@@ -269,7 +283,7 @@ describe("registered gate (enforce): the specdenoise turn replayed", () => {
 describe("registered gate: hook semantics from the review", () => {
   it("leaves aborted runs alone, keeps earlier drafts, and orders evidence by call time", async () => {
     const host = new Host();
-    registerDeliveryGate(host, { mode: "enforce", maxRounds: 3, logPath: join(work, "gate2.jsonl") }, () => work);
+    registerDeliveryGate(host, { mode: "guide", maxRounds: 3, logPath: join(work, "gate2.jsonl") }, () => work);
     await host.emit("before_agent_start", { prompt: "Implement a dashboard service and deploy it" });
     await host.emit("tool_call", {
       toolCallId: "w0",
