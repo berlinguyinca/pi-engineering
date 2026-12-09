@@ -166,19 +166,26 @@ test("gives up after maxAttempts so a hard failure cannot spin", () => {
   );
 });
 
-test("a give-up followed by agent_settled and a later retry does not restart the budget", () => {
+test("a give-up does not restart the budget on the next retry; a new session does", () => {
   // The incident: the turn settled on the give-up, agent_settled reset the
   // episode, and the next re-prompt got a whole new 150 attempts / 12 hours.
   const h = harness({ maxAttempts: 2 });
-  const hooks: string[] = [];
-  h.handler.register({ on: (name: string) => void hooks.push(name) });
-  assert.ok(!hooks.includes("agent_settled"));
+  const hooks: Record<string, () => void> = {};
+  h.handler.register({
+    on: (name: string, fn: never) => {
+      hooks[name] = fn as () => void;
+    },
+  });
+  assert.equal(hooks.agent_settled, undefined);
   for (let i = 0; i < 2; i++) h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL });
   assert.equal(h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL }), undefined);
   for (let i = 0; i < 10; i++) {
     assert.equal(h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL }), undefined);
   }
   assert.equal(h.owed.length, 2);
+  // A new or resumed session is a new episode.
+  hooks.session_start?.();
+  assert.ok(h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL })?.continue);
 });
 
 test("a completed turn resets the episode", () => {
