@@ -53,6 +53,22 @@ function slug(u: string): string {
 
 type Browser = import("playwright").Browser;
 
+/** `route` under the start URL's path: ("http://h/app/", "/about") -> "http://h/app/about". */
+export function routeUrl(start: string, route: string): string {
+  const u = new URL(start);
+  const base = u.pathname.endsWith("/") ? u.toString() : `${u.origin}${u.pathname}/`;
+  return new URL(route.replace(/^\//, ""), base).toString();
+}
+
+/** A crawled URL as a route relative to the start URL ("http://h/app/about" -> "/about"). */
+export function routeOf(start: string, url: string): string {
+  const basePath = new URL(start).pathname.replace(/\/$/, "");
+  let p = new URL(url).pathname;
+  if (basePath && p.startsWith(`${basePath}/`)) p = p.slice(basePath.length);
+  else if (basePath && p === basePath) p = "/";
+  return p.replace(/\/$/, "") || "/";
+}
+
 async function crawl(
   browser: Browser,
   start: string,
@@ -63,7 +79,8 @@ async function crawl(
 ): Promise<WebPage[]> {
   await mkdir(outDir, { recursive: true });
   const origin = new URL(start).origin;
-  const queue = [start, ...routes.map((r) => new URL(r, start).toString())];
+  // Routes resolve under the start URL, so a site mounted at /app/ is checked at /app/about.
+  const queue = [start, ...routes.map((r) => routeUrl(start, r))];
   const seen = new Set<string>();
   const pages: WebPage[] = [];
   while (queue.length > 0 && seen.size < maxPages) {
@@ -95,7 +112,9 @@ async function crawl(
         pg.on("requestfailed", (r) => page.failedRequests.push(`FAILED ${r.url()}`));
       }
       try {
-        const resp = await pg.goto(url, { waitUntil: "networkidle", timeout: timeoutMs });
+        // "load", then a short best-effort idle: SSE/websocket/polling apps never reach networkidle.
+        const resp = await pg.goto(url, { waitUntil: "load", timeout: timeoutMs });
+        await pg.waitForLoadState("networkidle", { timeout: 3_000 }).catch(() => undefined);
         if (name === "desktop") {
           page.status = resp?.status() ?? "no response";
           page.title = await pg.title();
@@ -141,6 +160,16 @@ export function webDefects(pages: WebPage[]): string[] {
 }
 
 export async function verifyWeb(opts: VerifyWebOptions): Promise<WebReport> {
+  const scheme = /^https?:\/\//i;
+  if (!scheme.test(opts.url) || (opts.reference && !scheme.test(opts.reference)))
+    return {
+      ok: false,
+      url: opts.url,
+      pages: [],
+      defects: [],
+      outDir: opts.outDir,
+      error: "verify_web needs http(s) URLs",
+    } as WebReport;
   const maxPages = opts.maxPages ?? 25;
   const timeoutMs = opts.timeoutMs ?? 45_000;
   const base: WebReport = { ok: false, url: opts.url, pages: [], defects: [], outDir: opts.outDir };

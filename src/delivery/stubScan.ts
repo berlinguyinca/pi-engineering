@@ -51,7 +51,8 @@ function shellQuote(s: string): string {
 }
 
 export function grepScript(dir: string): string {
-  return `grep -rInE -i ${shellQuote(CANDIDATE)} ${INCLUDES} ${EXCLUDES} -- ${shellQuote(dir)} 2>/dev/null | grep -vE '(_test\\.go|\\.test\\.|\\.spec\\.|/test_[^/]*\\.py|conftest\\.py):' | head -2000; exit 0\n`;
+  // A missing or mistyped path must fail, not report a clean scan of nothing.
+  return `test -d ${shellQuote(dir)} || { echo "verify_stubs: no such directory: "${shellQuote(dir)} >&2; exit 3; }\ngrep -rInE -i ${shellQuote(CANDIDATE)} ${INCLUDES} ${EXCLUDES} -- ${shellQuote(dir)} 2>/dev/null | grep -vE '(_test\\.go|\\.test\\.|\\.spec\\.|/test_[^/]*\\.py|conftest\\.py):' | head -2000; exit 0\n`;
 }
 
 function run(
@@ -95,12 +96,20 @@ export function parseHits(output: string): StubHit[] {
 }
 
 export async function scanStubs(opts: { path: string; host?: string; timeoutMs?: number }): Promise<StubReport> {
+  // A leading "-" would be read by ssh as an option (-oProxyCommand=... runs a local command).
+  if ((opts.host !== undefined && !/^[A-Za-z0-9_.@-]+$/.test(opts.host)) || opts.host?.startsWith("-"))
+    return {
+      ok: false,
+      where: `${opts.host}:${opts.path}`,
+      hits: [],
+      error: `invalid host ${JSON.stringify(opts.host)}`,
+    };
   const where = opts.host ? `${opts.host}:${opts.path}` : opts.path;
   const script = grepScript(opts.path);
   const r = opts.host
     ? await run(
         "ssh",
-        ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", opts.host, "sh -s"],
+        ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", opts.host, "sh -s"],
         script,
         opts.timeoutMs ?? 60_000,
       )

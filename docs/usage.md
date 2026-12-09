@@ -1413,52 +1413,83 @@ rules already forbade all of it; nothing enforced them.
 What it does, by hook:
 
 - **`before_agent_start`**: classifies the prompt (`classify.ts`). A spec-length prompt
-  (1,500+ characters), a request to build an application/service/website, or a request to
-  deploy makes the session a *delivery*, and it stays one. In `enforce` mode a delivery gets a
-  six-line brief naming the verify tools.
+  (1,500+ characters), an imperative request to build an application/service/website ("Build a
+  dashboard …", "please implement the MCP server …"), or a request to deploy ("ok deploy please";
+  not "don't deploy yet") makes the session a *delivery*, and it stays one. Questions ("what port
+  is the server on?") are not deliveries. Paths the request names as pages ("pages /about and
+  /contact") become **required routes**: code decides them, not the model. In `enforce` mode a
+  delivery gets a six-line brief naming the verify tools.
 - **`tool_call`**: the delivery guards (`guards.ts`) block, with a one-line "do this
   instead":
-  - `DG-STUB`: shipped (non-test) code that describes itself as a stand-in
-    ("Stub denoise module", `__version__ = "x-stub"`, "returns all peaks as kept", "mock … for now").
-  - `DG-PROD-EDIT`: `ssh` + `sed -i` / editor / `git stash|apply|checkout --`, or writing source
-    files on a remote host.
-  - `DG-DEP-STRIP`: filtering a dependency out of `requirements*.txt` (or similar) to get past
-    an install failure.
-  - `DG-IDENTITY`: `git config user.email|user.name <value>` (inventing an identity). A one-off
-    `git -c user.name=… -c user.email=…` is allowed.
+  - `DG-STUB`: shipped code that describes itself as a stand-in ("Stub denoise module",
+    `__version__ = "x-stub"`, "returns all peaks as kept", "mock … for now"), written with
+    `write`/`edit` or a heredoc in either order (`cat > f <<EOF`, `cat <<EOF > f`). Test, fixture,
+    mock/fake/stub-named and `*.stories.*` files are exempt; content containing
+    `pi-delivery: allow-stub-text` is exempt.
+  - `DG-PROD-EDIT`: inside the remote part of an `ssh host <cmd>`: `sed -i`, an editor,
+    `git stash|apply|checkout --|reset --hard`, or writing a source file (redirect, `tee`,
+    `open(…, "w")`). Local commands next to an ssh call (`sed -i … && ssh prod systemctl restart`)
+    are not affected.
+  - `DG-DEP-STRIP`: filtering a named dependency out of `requirements*.txt`, `pyproject.toml` or
+    `package.json` (`grep -v`, `grep -vi`, `sed -i '/x/d'`). Comment and blank-line filters
+    (`grep -v '^#'`) are allowed.
+  - `DG-IDENTITY`: a `git config user.email|user.name <value>` command (inventing an identity).
+    A one-off `git -c user.name=… -c user.email=…` is allowed, and so is quoted text that mentions it.
   - `DG-REPORT-DOC`: writing `DELIVERY_SUMMARY.md`, `COMPLETION_REPORT.md`, `FULLY_DEPLOYED.md`
-    and similar status files.
+    and similar status files. Files under `docs/`, `analysis/`, `reports/`, `notes/` or `specs/` are allowed.
 
-  The same hook records what each call changes (file writes, web files, deploy commands) in
-  call order.
-- **`tool_result`**: a bash test run (`pytest`, `npm test`, `go test`, `mvn … test`,
-  `npx playwright test`, …) counts as evidence, passing or failing.
-- **`agent_before_settle`**: the completion gate (`gate.ts`). The final message is checked for a
-  completion claim ("🎉", "deployment complete", "is live", "all tests pass", "fixed",
-  "Done.", …) or, in a delivery, for asking permission the task already grants ("Would you like me to
-  deploy it?"). A claim stands only when, **after the last change**, a test or verify tool passed,
-  `verify_web` passed if web files changed, `verify_deploy` passed if anything was deployed, and
-  `verify_stubs` passed if stand-in code was ever written. Otherwise, in `enforce` mode, the agent
+  The same hook records what each call changes (file writes, web files, deploy commands). Each
+  call gets its sequence number when it is *called*, so with parallel tool execution a test that
+  started before a write never counts as evidence for it.
+- **`tool_result`**: a bash test run counts as evidence, passing or failing. The runner (`pytest`,
+  `npm test`, `go test`, `mvn … test`, `npx playwright test`, …) must be the command word of a
+  segment. A run whose failure is masked (`|| true`, a pipe without `set -o pipefail`) does not
+  count, and neither does a listing (`--collect-only`), `pip install pytest` or `cat pytest.ini`.
+- **`agent_before_settle`**: the completion gate (`gate.ts`), for completed runs only (aborted and
+  failed runs are left to the recovery handlers). The final message is checked for a completion
+  claim: "🎉", "deployment complete", "is now live", "all tests pass", "has been fixed", a closing
+  "Done." and similar. Progress talk ("I fixed the typo, now …", "Done reading the logs", "not
+  fixed yet") is not a claim. In a delivery, the gate also flags asking again for an action the
+  operator's prompt already requested ("deploy it" … "Would you like me to deploy it?"). Choices
+  ("X or Y?") and destructive actions ("drop the production table?") are fair questions and are
+  not flagged. A claim stands only when, **after the last change**, a test or verify tool passed,
+  `verify_web` passed if web files changed and covered every required route, `verify_deploy`
+  passed if anything was deployed, and `verify_stubs` passed if stand-in code was written and
+  not blocked. Otherwise, in `enforce` mode, the agent
   gets a short numbered list of what to run next, and the run continues (at most
   `PI_DELIVERY_MAX_ROUNDS` times per user turn). After that the operator sees "completion NOT
-  verified" with the open items.
+  verified" with the open items. The gate appends to entries drafted by earlier handlers and never
+  sets `continue: false`, so it does not override another handler.
 
 Tools (registered in every mode except `off`). Only these, and real test runs, produce
 evidence; the model cannot mark anything verified by saying so.
 
 - `verify_web(url, routes?, reference?, max_pages?)`: headless Chromium crawl of every
-  same-origin page plus each listed route (deleting a broken nav link does not hide the page),
-  checking status, console errors, failed sub-requests and near-empty pages. It saves desktop and
-  phone screenshots under `.pi-eng/verify/<ts>/`. With `reference`, every page the reference serves
+  same-origin page, each listed route and every required route from the request (deleting a
+  broken nav link does not hide the page; serving `about.html` does not satisfy `/about`). Routes
+  resolve under the start URL, so an app mounted at `/app/` is checked at `/app/about`. It checks
+  status, console errors, failed sub-requests and near-empty pages. Pages wait for `load`, then
+  briefly for network idle, so SSE and websocket apps are not reported as timeouts. It saves desktop
+  and phone screenshots next to the decision log (`~/.pi/pi-engineering/verify/<ts>/`, not inside the
+  repository) and lists each file path, so the model opens the exact file. With `reference`, every page the reference serves
   is also visited here, and pages that work there but not here are defects. A missing browser is a
   failed check, never a pass.
-- `verify_deploy(url, routes?, expect_commit?, mcp_url?)`: from outside the server, checks DNS,
-  TLS (verifies, more than 7 days left), HTTP→HTTPS redirect, `/healthz`, `/` and each route, the
-  expected commit in `/healthz|/version|/v1/capabilities`, no stub self-description, and MCP
-  `initialize`.
+- `verify_deploy(url, routes?, expect_commit?, mcp_url?, health_path?, internal?)`: from outside
+  the server, checks:
+  - DNS;
+  - TLS (the certificate verifies, with more than 7 days left) and the HTTP→HTTPS redirect, both
+    skipped with `internal=true` for tailnet/LAN services on plain http;
+  - the health path (default `/healthz`) and each route answer 2xx, and `/` answers 2xx or 3xx;
+  - the expected commit appears in health, `/version` or `/v1/capabilities`;
+  - no stub self-description (`"mode": "stub"`, `-stub` versions);
+  - MCP `initialize`.
+
+  Paths resolve under the base URL.
 - `verify_stubs(path, host?)`: scans shipped code for stand-ins, locally or over `ssh` in the
   directory the service runs from. In the incident the repository was clean and the stubs existed
-  only on the server.
+  only on the server. A missing directory is a failed check, never a clean scan. A host that
+  starts with `-` or contains anything but `[A-Za-z0-9_.@-]` is refused, so it cannot be read as
+  an ssh option.
 
 Knobs (set before starting the session):
 

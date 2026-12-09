@@ -210,7 +210,7 @@ describe("registered gate (enforce): the specdenoise turn replayed", () => {
     const second = (await host.settle("Done, it works.")) as { continue?: boolean };
     assert.equal(second?.continue, true);
     const gaveUp = (await host.settle("Really done.")) as { continue?: boolean; entries?: Array<{ content: string }> };
-    assert.equal(gaveUp?.continue, false);
+    assert.equal(gaveUp?.continue, undefined); // never overrides another handler's continue
     assert.match(gaveUp?.entries?.[0]?.content ?? "", /NOT verified/);
     assert.equal(host.notices.length, 1);
 
@@ -263,5 +263,57 @@ describe("registered gate (enforce): the specdenoise turn replayed", () => {
       undefined,
     );
     assert.equal(host.handlers.size, 0);
+  });
+});
+
+describe("registered gate: hook semantics from the review", () => {
+  it("leaves aborted runs alone, keeps earlier drafts, and orders evidence by call time", async () => {
+    const host = new Host();
+    registerDeliveryGate(host, { mode: "enforce", maxRounds: 3, logPath: join(work, "gate2.jsonl") }, () => work);
+    await host.emit("before_agent_start", { prompt: "Implement a dashboard service and deploy it" });
+    await host.emit("tool_call", {
+      toolCallId: "w0",
+      toolName: "write",
+      input: { path: join(work, "a.py"), content: "x=1" },
+    });
+
+    const text = { role: "assistant", content: [{ type: "text", text: "Deployment complete." }] };
+    assert.equal(
+      await host.emit("agent_before_settle", { outcome: "aborted", context: { llmMessages: [text] } }),
+      undefined,
+    );
+    const draft = { type: "custom_message", customType: "other", content: "x", display: false };
+    const r = (await host.emit("agent_before_settle", {
+      outcome: "completed",
+      entries: [draft],
+      context: { llmMessages: [text] },
+    })) as { entries?: unknown[] };
+    assert.equal(r?.entries?.[0], draft);
+    assert.equal(r?.entries?.length, 2);
+
+    // Parallel tools: the test was called BEFORE the write, its result arrives after.
+    await host.emit("tool_call", { toolCallId: "t1", toolName: "bash", input: { command: "npm test" } });
+    await host.emit("tool_call", {
+      toolCallId: "w1",
+      toolName: "write",
+      input: { path: join(work, "b.py"), content: "y=2" },
+    });
+    await host.emit("tool_result", {
+      toolCallId: "t1",
+      toolName: "bash",
+      input: { command: "npm test" },
+      isError: false,
+    });
+    const v = (await host.settle("Deployment complete.")) as { entries?: Array<{ content: string }> };
+    assert.match(v?.entries?.at(-1)?.content ?? "", /after your last change/);
+  });
+
+  it("verify_stubs fails on a missing path and refuses option-like hosts", async () => {
+    const missing = await scanStubs({ path: join(work, "no-such-dir") });
+    assert.equal(missing.ok, false);
+    assert.match(missing.error ?? "", /no such directory/);
+    const bad = await scanStubs({ path: "/opt", host: "-oProxyCommand=touch /x" });
+    assert.equal(bad.ok, false);
+    assert.match(bad.error ?? "", /invalid host/);
   });
 });

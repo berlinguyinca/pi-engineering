@@ -24,7 +24,7 @@ export interface GuardFinding {
 
 const CODE_EXT = /\.(py|pyi|ts|tsx|js|mjs|cjs|jsx|go|rs|scala|java|kt|rb|php|cs|c|cc|cpp|h|hpp|swift|vue|svelte)$/i;
 const TEST_PATH =
-  /(^|\/)(tests?|__tests__|spec|specs|e2e|fixtures?|testdata|test_data|mocks?|__mocks__)(\/|$)|(^|\/)(test_[^/]*|[^/]*_test\.[a-z]+|[^/]*\.(test|spec)\.[a-z]+|conftest\.py)$/i;
+  /(^|\/)(tests?|__tests__|spec|specs|e2e|fixtures?|testdata|test_data|testing|testutils?|mocks?|__mocks__|fakes?|stubs?|\.storybook)(\/|$)|(^|\/)(test_[^/]*|[^/]*_test\.[a-z]+|[^/]*\.(test|spec|stories)\.[a-z]+|conftest\.py|(mock|fake|stub)s?_[^/]*|[^/]*_(mock|fake|stub)s?\.[a-z]+)$/i;
 
 /**
  * Text that declares itself a stand-in for real behaviour. Deliberately about
@@ -33,17 +33,21 @@ const TEST_PATH =
  * HTML attribute do not match.
  */
 const STUB_SELF_DESCRIPTION: RegExp[] = [
-  /\b(stub|stubbed|mock|mocked|fake|dummy)\b[^\n]{0,40}\b(module|implementation|impl|function|class|version|backend|engine|service|response|result|data|for now|compat(ibility)?)\b/i,
+  /\b(stub|stubbed|mock|mocked|fake|dummy)\b[^\n]{0,40}\b(module|implementation|impl|function|backend|engine|service|response|result|for now|compat(ibility)?)\b/i,
   /\b(for now|temporar(y|ily)|until (the )?real)\b[^\n]{0,40}\b(stub|mock|fake|hard-?coded?|dummy)\b/i,
   /__version__\s*=\s*["'][^"']*-(stub|mock|fake)["']/i,
-  /\breturns? (all|every) [a-z ]{0,20}\b(as kept|unchanged|as is)\b/i,
+  /\breturns? (all|every) [a-z ]{0,20}\bas kept\b/i,
 ];
 
 function isTestPath(path: string): boolean {
   return TEST_PATH.test(path);
 }
 
+/** Content carrying this marker may describe stand-ins (e.g. this module's own sources). */
+export const ALLOW_STUB_TEXT = "pi-delivery: allow-stub-text";
+
 export function stubMarker(text: string): string | null {
+  if (text.includes(ALLOW_STUB_TEXT)) return null;
   for (const re of STUB_SELF_DESCRIPTION) {
     const m = re.exec(text);
     if (m) return m[0].slice(0, 120);
@@ -59,24 +63,46 @@ const STUB_REASON =
 /** Heredoc bodies written by a bash command: `cat > path <<EOF ... EOF`, also inside `ssh host "..."`. */
 function heredocWrites(command: string): Array<{ path: string; body: string }> {
   const out: Array<{ path: string; body: string }> = [];
-  const re =
-    /(?:cat|tee)\s+(?:-a\s+)?>?\s*['"]?([^\s'"<>|;&]+)['"]?\s*<<-?\s*\\?['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?([\s\S]*?)\n\s*\\?\2\b/g;
-  for (let m = re.exec(command); m; m = re.exec(command)) out.push({ path: m[1] ?? "", body: m[3] ?? "" });
+  const pathFirst =
+    /(?:cat|tee)\s+(?:-a\s+)?>?\s*['"]?([^\s'"<>|;&]+)['"]?\s*<<-?\s*\\?['"]?([A-Za-z_][A-Za-z0-9_]*)\\?['"]?([\s\S]*?)\n\s*\\?\2\b/g;
+  const tagFirst =
+    /(?:cat|tee)\s*<<-?\s*\\?['"]?([A-Za-z_][A-Za-z0-9_]*)\\?['"]?\s*(?:\|\s*tee\s+(?:-a\s+)?|>>?\s*)['"]?([^\s'"<>|;&]+)['"]?([\s\S]*?)\n\s*\\?\1\b/g;
+  for (const m of command.matchAll(pathFirst)) out.push({ path: m[1] ?? "", body: m[3] ?? "" });
+  for (const m of command.matchAll(tagFirst)) out.push({ path: m[2] ?? "", body: m[3] ?? "" });
   return out;
 }
 
-const REMOTE_RE = /(^|[\s;&|(])(ssh|scp)\s/;
-const REMOTE_EDIT_RE =
-  /\b(sed\s+(-[a-zA-Z]*i|--in-place)|perl\s+-[a-z]*i|nano|vim?|emacs|ed\s|git\s+(stash|checkout\s+--|apply|am|cherry-pick|reset\s+--hard))\b/;
+/**
+ * The remote command text of each `ssh [opts] host <cmd>`: the quoted argument, or the
+ * unquoted rest of that segment. Local commands around the ssh call are not part of it
+ * (`sed -i s/a/b/ src/x.py && ssh prod systemctl restart svc` edits locally).
+ */
+export function remoteCommands(command: string): string[] {
+  const out: string[] = [];
+  const re =
+    /(?:^|[\s;&|(])ssh\s+(?:-[46AaCfGgKkMNnqsTtVvXxYy]+\s+|-[BbcDEeFIiJLlmOoPpQRSWw]\s*\S+\s+)*[^\s-]\S*\s+(?:(["'])([\s\S]*?)(?<!\\)\1|([^\n;&|]+))/g;
+  for (const m of command.matchAll(re)) out.push((m[2] ?? m[3] ?? "").trim());
+  return out.filter((r) => r.length > 0);
+}
 
+const REMOTE_EDIT_RE =
+  /\b(sed\s+(-[a-zA-Z]*i\S*|--in-place)|perl\s+-[a-z]*i|nano|vim?|emacs|git\s+(stash|checkout\s+--|apply|am|cherry-pick|reset\s+--hard))\b/;
+
+/** A redirect/tee into a source file, or a Python open(..., "w"), inside a remote command. */
+const REMOTE_CODE_WRITE =
+  /(?:>>?|\btee\s+(?:-a\s+)?)\s*['"]?([^\s'";&|<>]+\.(?:py|pyi|ts|tsx|js|mjs|cjs|go|rs|java|kt|rb|php|scala))\b|\bopen\([^)]*,\s*\\?['"][wa]/i;
+
+/** Dropping a declared dependency; a comment/blank-line filter (`grep -v '^#'`) is not one. */
 const DEP_STRIP_RE: RegExp[] = [
-  /\b(requirements[^\s'"|]*\.txt)\s*\|\s*grep\s+-v\b[^;&|]*>/,
-  /grep\s+-v\s+[^|;&]*\b(requirements[^\s'"]*\.txt)[^|;&]*>/,
-  /\bsed\s+-[a-zA-Z]*i[a-zA-Z]*\s+['"][^'"]*\/d['"][^;&|]*\b(requirements[^\s'"]*\.txt|pyproject\.toml|package\.json)/,
+  /\b(requirements[^\s'"|]*\.txt)\s*\|\s*grep\s+-[a-zA-Z]*v[a-zA-Z]*\s+(?!['"]?\^?\s*(#|\$|['"]))[^;&|]*>/,
+  /\bgrep\s+-[a-zA-Z]*v[a-zA-Z]*\s+(?!['"]?\^?\s*(#|\$|['"]))[^|;&]*\b(requirements[^\s'"]*\.txt)[^|;&]*>/,
+  /\bsed\s+-[a-zA-Z]*i\S*\s+['"]\/(?!\^?\s*(#|\$))[^'"]*\/d['"][^;&|]*\b(requirements[^\s'"]*\.txt|pyproject\.toml|package\.json)/,
 ];
 
 const REPORT_DOC_RE =
-  /(^|\/)(?:[A-Z0-9_-]*_)?(DELIVERY|COMPLETION|IMPLEMENTATION|DEPLOY(?:MENT)?|PROJECT|FINAL)_(SUMMARY|REPORT|STATUS|READY|COMPLETE)(?:_[A-Z0-9_-]*)?\.md$|(^|\/)(FULLY_DEPLOYED|DEPLOYED|DEPLOYMENT_COMPLETE|DONE|COMPLETED)\.md$/i;
+  /(^|\/)(?:[A-Z0-9_-]*_)?(DELIVERY|COMPLETION|IMPLEMENTATION|DEPLOY(?:MENT)?|FINAL)_(SUMMARY|REPORT|STATUS|READY|COMPLETE)(?:_[A-Z0-9_-]*)?\.md$|(^|\/)(FULLY_DEPLOYED|DEPLOYED|DEPLOYMENT_COMPLETE|DONE|COMPLETED)\.md$/;
+const DOC_DIRS = /(^|\/)(docs?|analysis|reports?|notes|specs?)\//i;
+const isReportDoc = (path: string): boolean => REPORT_DOC_RE.test(path) && !DOC_DIRS.test(path);
 
 function bashFindings(command: string): GuardFinding[] {
   const found: GuardFinding[] = [];
@@ -88,8 +114,9 @@ function bashFindings(command: string): GuardFinding[] {
     const marker = stubMarker(body);
     if (marker) found.push({ rule: "DG-STUB", reason: STUB_REASON, evidence: `${path}: ${marker}` });
   }
-  if (REMOTE_RE.test(code)) {
-    const edit = REMOTE_EDIT_RE.exec(code);
+  for (const remote of remoteCommands(code)) {
+    const edit = REMOTE_EDIT_RE.exec(remote);
+    const write = REMOTE_CODE_WRITE.exec(remote);
     if (edit) {
       found.push({
         rule: "DG-PROD-EDIT",
@@ -98,15 +125,13 @@ function bashFindings(command: string): GuardFinding[] {
           "commit, merge through a PR, and redeploy that commit, so what runs is what was reviewed.",
         evidence: edit[0],
       });
-    }
-    const codeWrite = heredocWrites(command).find((w) => CODE_EXT.test(w.path) && !isTestPath(w.path));
-    if (codeWrite && !found.some((f) => f.rule === "DG-STUB")) {
+    } else if (write && !found.some((f) => f.rule === "DG-STUB")) {
       found.push({
         rule: "DG-PROD-EDIT",
         reason:
           "Do not write source files directly on a remote host. Put the code in the repository and deploy it through " +
           "the service's deploy path.",
-        evidence: `remote write ${codeWrite.path}`,
+        evidence: `remote write ${write[1] ?? write[0]}`,
       });
     }
   }
@@ -120,9 +145,12 @@ function bashFindings(command: string): GuardFinding[] {
           "install a matching runtime or report the blocker.",
         evidence: m[0].slice(0, 120),
       });
+      break;
     }
   }
-  const ident = /\bgit\s+(?:-C\s+\S+\s+)?config\s+(?:--(?:global|local|system)\s+)?user\.(email|name)\s+\S/.exec(code);
+  // Quoted strings are arguments, not commands: `echo "run git config user.email x"`.
+  const words = code.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, '""');
+  const ident = /\bgit\s+(?:-C\s+\S+\s+)?config\s+(?:--(?:global|local|system)\s+)?user\.(email|name)\s+\S/.exec(words);
   if (ident) {
     found.push({
       rule: "DG-IDENTITY",
@@ -133,7 +161,7 @@ function bashFindings(command: string): GuardFinding[] {
     });
   }
   const redirect = /(?:^|[\s;&|])(?:cat|echo|printf|tee)\b[^;&|]*?>\s*['"]?([^\s'";&|]+\.md)/.exec(code);
-  if (redirect?.[1] && REPORT_DOC_RE.test(redirect[1])) found.push(reportDoc(redirect[1]));
+  if (redirect?.[1] && isReportDoc(redirect[1])) found.push(reportDoc(redirect[1]));
   return found;
 }
 
@@ -154,7 +182,7 @@ export function checkToolCall(toolName: string, input: Record<string, unknown> |
   const path = typeof args.path === "string" ? args.path : typeof args.file_path === "string" ? args.file_path : "";
   if (!path) return [];
   if (toolName === "write") {
-    if (REPORT_DOC_RE.test(path)) return [reportDoc(path)];
+    if (isReportDoc(path)) return [reportDoc(path)];
     if (CODE_EXT.test(path) && !isTestPath(path) && typeof args.content === "string") {
       const marker = stubMarker(args.content);
       if (marker) return [{ rule: "DG-STUB", reason: STUB_REASON, evidence: `${path}: ${marker}` }];

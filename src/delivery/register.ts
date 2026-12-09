@@ -26,11 +26,33 @@ import { DeliveryState, evaluateSettle, gateMessage, operatorNotice } from "./ga
 import { checkToolCall } from "./guards.ts";
 import { formatStubReport, scanStubs } from "./stubScan.ts";
 import { formatDeployReport, verifyDeploy } from "./verifyDeploy.ts";
-import { formatWebReport, verifyWeb } from "./verifyWeb.ts";
+import { formatWebReport, routeOf, verifyWeb } from "./verifyWeb.ts";
 
 const WEB_FILE = /\.(html?|css|scss|sass|less|tsx|jsx|vue|svelte)$|(^|\/)(static|templates|public|frontend|web)\//i;
-const TEST_CMD =
-  /\b(pytest|go test|cargo (test|nextest)|npm (run )?test|npx (vitest|jest|playwright test)|vitest|jest|node --test|mvn [^;&|]*\b(test|verify)\b|gradle[^;&|]*\btest\b|sbt [^;&|]*\btest\b|make (test|check|e2e)|tox|nox)\b/;
+/**
+ * A real test run: the runner is the command word of a segment, its failure is not
+ * masked (`|| true`, `; true`) or swallowed by a pipe without pipefail, and it does not
+ * merely list tests. `pip install pytest` and `cat pytest.ini` are not test runs.
+ */
+export function isTestRun(command: string): boolean {
+  const code = stripShellData(command);
+  if (/\|\|\s*(true|:|exit 0)\b|;\s*(true|exit 0)\s*$/.test(code)) return false;
+  if (/--collect-only|--co\b|--list\b|--listTests|--dry-run/.test(code)) return false;
+  const pipefail = /set\s+-[a-z]*o\s+pipefail|set\s+-o\s+pipefail/.test(code);
+  for (const seg of code.split(/&&|;|\n/)) {
+    const pipes = seg.split(/\|(?!\|)/);
+    const first = (pipes[0] ?? "")
+      .trim()
+      .replace(/^(\w+=\S+\s+)*(uv run |poetry run |pdm run |npx |timeout \d+\S* |env \S+=\S+ )*/, "");
+    if (!TEST_CMD_HEAD.test(first)) continue;
+    if (pipes.length > 1 && !pipefail) return false;
+    return true;
+  }
+  return false;
+}
+const TEST_CMD_HEAD =
+  /^(python3? -m )?(pytest|go test|cargo (test|nextest)|npm (run )?test|pnpm (run )?test|yarn test|vitest|jest|playwright test|node --test|mvn\b[^;&|]*\b(test|verify)\b|\.?\/?gradlew?\b[^;&|]*\btest\b|sbt\b[^;&|]*\btest\b|make (test|check|e2e)|tox|nox|bun test|deno test)\b/;
+
 const DEPLOY_CMD =
   /\b(systemctl\s+(--\S+\s+)*(restart|start|reload|enable)|deploy(\.sh)?\b|kubectl\s+(apply|rollout|set)|helm\s+(install|upgrade)|docker\s+(push|compose\s+up|stack\s+deploy)|certbot|change-resource-record-sets|nginx\s+-s\s+reload|ansible-playbook)/i;
 
@@ -108,12 +130,23 @@ export function registerDeliveryGate(
     return undefined;
   }) as never);
 
-  pi.on("tool_call", (async (event: { toolName: string; input?: Record<string, unknown> }) => {
+  // Evidence is ordered by when a tool was CALLED: with parallel tool execution a
+  // result can arrive after a later call's mutation, and must not count for it.
+  const callSeq = new Map<string, number>();
+  const seqOf = (id: unknown): number => {
+    const s = typeof id === "string" ? callSeq.get(id) : undefined;
+    if (typeof id === "string") callSeq.delete(id);
+    return s ?? state.nextSeq();
+  };
+
+  pi.on("tool_call", (async (event: { toolCallId?: string; toolName: string; input?: Record<string, unknown> }) => {
     const seq = state.nextSeq();
+    if (event.toolCallId) callSeq.set(event.toolCallId, seq);
     const tool = String(event.toolName);
     const input = event.input ?? {};
     const findings = checkToolCall(tool, input);
-    for (const f of findings) if (f.rule === "DG-STUB") state.recordStub(seq, f);
+    // A blocked write never happened; only an allowed one (audit mode) needs a later scan.
+    if (!enforce) for (const f of findings) if (f.rule === "DG-STUB") state.recordStub(seq, f);
     if (findings.length > 0) {
       await log({
         event: enforce ? "blocked" : "would_block",
@@ -151,16 +184,27 @@ export function registerDeliveryGate(
     return undefined;
   }) as never);
 
-  pi.on("tool_result", ((event: { toolName: string; input?: Record<string, unknown>; isError?: boolean }) => {
+  pi.on("tool_result", ((event: {
+    toolCallId?: string;
+    toolName: string;
+    input?: Record<string, unknown>;
+    isError?: boolean;
+  }) => {
+    const seq = seqOf(event.toolCallId);
     if (event.toolName !== "bash") return undefined;
     const command = String(event.input?.command ?? "");
-    if (TEST_CMD.test(stripShellData(command))) {
-      state.recordCheck({ kind: "test", seq: state.nextSeq(), ok: !event.isError, summary: command.slice(0, 120) });
+    if (isTestRun(command)) {
+      state.recordCheck({ kind: "test", seq, ok: !event.isError, summary: command.slice(0, 120) });
     }
     return undefined;
   }) as never);
 
-  pi.on("agent_before_settle", (async (event: { context?: { llmMessages?: Msg[] } }, ctx: UiCtx) => {
+  pi.on("agent_before_settle", (async (
+    event: { outcome?: string; entries?: unknown[]; context?: { llmMessages?: Msg[] } },
+    ctx: UiCtx,
+  ) => {
+    // Aborted or failed runs belong to the recovery handlers, not the completion gate.
+    if (event.outcome !== undefined && event.outcome !== "completed") return undefined;
     const text = lastAssistantText(event.context?.llmMessages);
     const v = evaluateSettle(state, text);
     if (v.pass) return undefined;
@@ -176,6 +220,7 @@ export function registerDeliveryGate(
       state.roundsThisTurn += 1;
       return {
         entries: [
+          ...(event.entries ?? []),
           {
             type: "custom_message",
             customType: "pi-engineering:delivery-gate",
@@ -190,6 +235,7 @@ export function registerDeliveryGate(
     if (enforce) {
       return {
         entries: [
+          ...(event.entries ?? []),
           {
             type: "custom_message",
             customType: "pi-engineering:delivery-gate",
@@ -197,13 +243,13 @@ export function registerDeliveryGate(
             display: true,
           },
         ],
-        continue: false,
       };
     }
     return undefined;
   }) as never);
 
-  const outRoot = () => join(cwd(), ".pi-eng", "verify", new Date().toISOString().replace(/[:.]/g, "-"));
+  // Next to the decision log, not inside the user's repository (which may not ignore .pi-eng/).
+  const outRoot = () => join(dirname(config.logPath), "verify", new Date().toISOString().replace(/[:.]/g, "-"));
   const text = (t: string) => ({ content: [{ type: "text" as const, text: t }], details: {} });
 
   registerToolsTolerant(pi, [
@@ -237,7 +283,7 @@ export function registerDeliveryGate(
           target: r.url,
           covered: r.pages
             .filter((p) => typeof p.status === "number" && p.status >= 200 && p.status < 300)
-            .map((p) => new URL(p.url).pathname.replace(/\/$/, "") || "/"),
+            .map((p) => routeOf(r.url, p.url)),
         });
         await log({ event: "check", kind: "web", ok: r.ok, url: r.url, defects: r.defects.length });
         return text(formatWebReport(r));
@@ -253,6 +299,10 @@ export function registerDeliveryGate(
         routes: Type.Optional(Type.Array(Type.String(), { description: "Paths that must return 2xx" })),
         expect_commit: Type.Optional(Type.String({ description: "Git SHA that should be live" })),
         mcp_url: Type.Optional(Type.String({ description: "MCP endpoint, if the service has one" })),
+        health_path: Type.Optional(Type.String({ description: "Health endpoint path (default /healthz)" })),
+        internal: Type.Optional(
+          Type.Boolean({ description: "Tailnet/LAN-only service on plain http: skip the TLS and redirect checks" }),
+        ),
       }),
       async execute(_id, params) {
         const r = await verifyDeploy({
@@ -260,6 +310,8 @@ export function registerDeliveryGate(
           routes: params.routes as string[] | undefined,
           expectCommit: params.expect_commit as string | undefined,
           mcpUrl: params.mcp_url as string | undefined,
+          healthPath: params.health_path as string | undefined,
+          internal: params.internal === true,
         });
         const failed = r.checks.filter((c) => !c.ok).map((c) => c.name);
         state.recordCheck({

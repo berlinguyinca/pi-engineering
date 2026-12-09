@@ -21,6 +21,10 @@ export interface VerifyDeployOptions {
   routes?: string[];
   expectCommit?: string;
   mcpUrl?: string;
+  /** Health endpoint path (default /healthz). */
+  healthPath?: string;
+  /** Tailnet/LAN-only service: plain http is acceptable, no TLS or redirect checks. */
+  internal?: boolean;
   timeoutMs?: number;
 }
 
@@ -66,6 +70,13 @@ function tlsInfo(
 export async function verifyDeploy(opts: VerifyDeployOptions): Promise<DeployReport> {
   const timeoutMs = opts.timeoutMs ?? 15_000;
   const u = new URL(opts.url);
+  if (u.protocol !== "https:" && u.protocol !== "http:")
+    return {
+      ok: false,
+      url: opts.url,
+      checks: [{ name: "url", ok: false, detail: `unsupported scheme ${u.protocol}` }],
+    };
+  const healthPath = opts.healthPath ?? "/healthz";
   const checks: DeployCheck[] = [];
   const add = (name: string, ok: boolean, detail: string) => checks.push({ name, ok, detail });
 
@@ -95,31 +106,44 @@ export async function verifyDeploy(opts: VerifyDeployOptions): Promise<DeployRep
     } catch (e) {
       add("http->https", false, `http://${u.host}/ unreachable (${e instanceof Error ? e.message : String(e)})`);
     }
-  } else {
-    add("tls", false, "URL is not https; a public deployment needs TLS");
+  } else if (!opts.internal) {
+    add(
+      "tls",
+      false,
+      "URL is not https; a public deployment needs TLS (pass internal=true for a tailnet/LAN-only service)",
+    );
   }
 
   const bodies: string[] = [];
-  for (const path of ["/healthz", "/", ...(opts.routes ?? [])].filter((p, i, a) => a.indexOf(p) === i)) {
-    const target = new URL(path, u).toString();
+  // Paths resolve under the base URL, so a service mounted at /app/ is probed at /app/healthz.
+  const base = new URL(u.pathname.endsWith("/") ? u.toString() : `${u.toString()}/`);
+  const under = (p: string) => new URL(p.replace(/^\//, ""), base).toString();
+  for (const path of [healthPath, "/", ...(opts.routes ?? [])].filter((p, i, a) => a.indexOf(p) === i)) {
+    const target = under(path);
     try {
       const r = await fetchStatus(target, timeoutMs);
-      add(`GET ${path}`, r.status >= 200 && r.status < 300, `${r.status}`);
-      if (path === "/healthz" || /version|capabilit|info/.test(path)) bodies.push(r.body.slice(0, 20_000));
+      // "/" may legitimately redirect (login, docs); every other named path must answer 2xx.
+      const ok = (r.status >= 200 && r.status < 300) || (path === "/" && r.status >= 300 && r.status < 400);
+      add(`GET ${path}`, ok, `${r.status}${r.location ? ` -> ${r.location}` : ""}`);
+      if (path === healthPath || /version|capabilit|info/.test(path)) bodies.push(r.body.slice(0, 20_000));
     } catch (e) {
       add(`GET ${path}`, false, e instanceof Error ? e.message : String(e));
     }
   }
   for (const extra of ["/version", "/v1/capabilities"]) {
     try {
-      const r = await fetchStatus(new URL(extra, u).toString(), timeoutMs);
+      const r = await fetchStatus(under(extra), timeoutMs);
       if (r.status < 300) bodies.push(r.body.slice(0, 20_000));
     } catch {
       // optional endpoints
     }
   }
   const selfDescribed = bodies.join("\n");
-  if (/\b(stub|mock|fake|placeholder)\b|-stub\b/i.test(selfDescribed)) {
+  if (
+    /["']?(mode|backend|implementation|engine|status)["']?\s*[:=]\s*["']?(stub|mock|fake|dummy)\b|-(stub|mock|fake)\b|\b(stub|mock|fake) (module|implementation|backend|mode)\b/i.test(
+      selfDescribed,
+    )
+  ) {
     add(
       "no-stub",
       false,
