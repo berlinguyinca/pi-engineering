@@ -134,6 +134,8 @@ const CLAIM_FORMS: RegExp[] = [
   /\b(really|all|now|fully)\s+(done|complete|finished)\b/i,
   /\beverything is (done|complete|finished)\b/i,
   /(^|[.!]\s+)(all\s+)?(done|complete|completed|finished|fixed)[.!]?\s*$/im,
+  // "Done." / "Done!" / "Done:" / "Done —" opening a line ("Done reading the logs" has no punctuation).
+  /^\W*(all\s+)?(done|complete|completed|finished|fixed)\s*[.!:—–-](\s|$)/im,
 ];
 const NEGATION = /\b(not|never|no longer|isn't|aren't|hasn't|haven't|wasn't|weren't|nothing)\b[^.!?\n]{0,25}$/i;
 

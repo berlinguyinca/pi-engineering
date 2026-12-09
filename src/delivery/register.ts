@@ -36,17 +36,30 @@ import { formatWebReport, routeOf, verifyWeb } from "./verifyWeb.ts";
 
 const WEB_FILE = /\.(html?|css|scss|sass|less|tsx|jsx|vue|svelte)$|(^|\/)(static|templates|public|frontend|web)\//i;
 /**
+ * `cmd || anything` exits 0 when cmd fails (`pytest || echo "no pytest"` was taken as a
+ * passing run by qwen4 in dogfood), unless the fallback itself fails (`|| exit 1`, `|| false`).
+ * A trailing `; true` / `; exit 0` masks the same way.
+ */
+function masksFailure(code: string): boolean {
+  for (const m of code.matchAll(/\|\|\s*([^;&|\n]*)/g)) {
+    if (!/^(exit\s+[1-9]\d*|false)\b/.test((m[1] ?? "").trim())) return true;
+  }
+  return /;\s*(true|:|exit 0)\s*$/.test(code);
+}
+
+/**
  * A real test run: the runner is the command word of a segment, its failure is not
  * masked (`|| true`, `; true`) or swallowed by a pipe without pipefail, and it does not
  * merely list tests. `pip install pytest` and `cat pytest.ini` are not test runs.
  */
 export function isTestRun(command: string): boolean {
   const code = stripShellData(command);
-  if (/\|\|\s*(true|:|exit 0)\b|;\s*(true|exit 0)\s*$/.test(code)) return false;
+  if (masksFailure(code)) return false;
   if (/--collect-only|--co\b|--list\b|--listTests|--dry-run/.test(code)) return false;
   const pipefail = /set\s+-[a-z]*o\s+pipefail|set\s+-o\s+pipefail/.test(code);
   for (const seg of code.split(/&&|;|\n/)) {
-    const pipes = seg.split(/\|(?!\|)/);
+    // `|| exit 1` keeps the failure (masksFailure rejected every other fallback); drop it before splitting pipes.
+    const pipes = seg.replace(/\|\|[^|]*$/, "").split(/\|/);
     const first = (pipes[0] ?? "")
       .trim()
       .replace(/^(\w+=\S+\s+)*(uv run |poetry run |pdm run |npx |timeout \d+\S* |env \S+=\S+ )*/, "");
@@ -57,7 +70,7 @@ export function isTestRun(command: string): boolean {
   return false;
 }
 const TEST_CMD_HEAD =
-  /^(python3? -m )?(pytest|go test|cargo (test|nextest)|npm (run )?test|pnpm (run )?test|yarn test|vitest|jest|playwright test|node --test|mvn\b[^;&|]*\b(test|verify)\b|\.?\/?gradlew?\b[^;&|]*\btest\b|sbt\b[^;&|]*\btest\b|make (test|check|e2e)|tox|nox|bun test|deno test)\b/;
+  /^(python3? -m )?(pytest|unittest|go test|cargo (test|nextest)|npm (run )?test|pnpm (run )?test|yarn test|vitest|jest|playwright test|node --test|mvn\b[^;&|]*\b(test|verify)\b|\.?\/?gradlew?\b[^;&|]*\btest\b|sbt\b[^;&|]*\btest\b|make (test|check|e2e)|tox|nox|bun test|deno test)\b/;
 
 /** Source code and build definitions: changing these requires a fresh build and test run. */
 const CODE_FILE =
@@ -69,14 +82,14 @@ const CODE_FILE =
  */
 export function isBuildRun(command: string): boolean {
   const code = stripShellData(command);
-  if (/\|\|\s*(true|:|exit 0)\b/.test(code)) return false;
+  if (masksFailure(code)) return false;
   return code.split(/&&|;|\n/).some((seg) => {
     const first = seg.trim().replace(/^(\w+=\S+\s+)*(npx |uv run |timeout \d+\S* )*/, "");
     return BUILD_CMD_HEAD.test(first) && (!/\|/.test(seg.replace(/\|\|/g, "")) || /pipefail/.test(code));
   });
 }
 const BUILD_CMD_HEAD =
-  /^(tsc\b|npm (run )?(build|typecheck|compile|check)\b|pnpm (run )?(build|typecheck)\b|yarn (build|typecheck)\b|cargo (build|check|test|nextest)\b|go (build|vet|test)\b|mvn\b[^;&|]*\b(compile|package|verify|install|test)\b|\.?\/?gradlew?\b[^;&|]*\b(build|assemble|compileJava|compileKotlin|test)\b|sbt\b[^;&|]*\b(compile|test)\b|make( build| all)?\s*$|python3? -m (compileall|mypy|pyright)\b|mypy\b|pyright\b)/;
+  /^(tsc\b|npm (run )?(build|typecheck|compile|check)\b|pnpm (run )?(build|typecheck)\b|yarn (build|typecheck)\b|cargo (build|check|test|nextest)\b|go (build|vet|test)\b|mvn\b[^;&|]*\b(compile|package|verify|install|test)\b|\.?\/?gradlew?\b[^;&|]*\b(build|assemble|compileJava|compileKotlin|test)\b|sbt\b[^;&|]*\b(compile|test)\b|make( build| all)?\s*$|python3? -m (compileall|py_compile|mypy|pyright)\b|mypy\b|pyright\b)/;
 
 const PUSH_CMD = /\bgit\s+(-C\s+\S+\s+)?push\b|\bgh\s+pr\s+create\b|\bherdr-eng\s+ship\b/;
 

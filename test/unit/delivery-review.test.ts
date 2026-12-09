@@ -106,6 +106,8 @@ describe("test evidence", () => {
     assert.equal(isTestRun("npm test"), true);
     assert.equal(isTestRun("cd svc && uv run pytest -q"), true);
     assert.equal(isTestRun("set -o pipefail; pytest | tail -5"), true);
+    assert.equal(isTestRun("python3 -m unittest discover"), true);
+    assert.equal(isTestRun("npm test || exit 1"), true);
     for (const c of [
       "pip install pytest",
       "cat pytest.ini",
