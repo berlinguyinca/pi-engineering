@@ -135,8 +135,10 @@ describe("lastAssistantText", () => {
 });
 
 describe("deliveryGateFromEnv", () => {
-  it("defaults to audit_only, honours off, and guides on any unrecognised value", () => {
-    assert.equal(deliveryGateFromEnv({}).mode, "audit_only");
+  it("defaults to guide, honours off and audit_only, and guides on any unrecognised value", () => {
+    assert.equal(deliveryGateFromEnv({}).mode, "guide");
+    assert.equal(deliveryGateFromEnv({ PI_DELIVERY_GATE: "" }).mode, "guide");
+    assert.equal(deliveryGateFromEnv({ PI_DELIVERY_GATE: "audit_only" }).mode, "audit_only");
     assert.equal(deliveryGateFromEnv({ PI_DELIVERY_GATE: "off" }).mode, "off");
     assert.equal(deliveryGateFromEnv({ PI_DELIVERY_GATE: "enforce" }).mode, "guide");
     assert.equal(deliveryGateFromEnv({ PI_DELIVERY_GATE: "guide" }).mode, "guide");

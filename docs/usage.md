@@ -1519,7 +1519,7 @@ evidence; the model cannot mark anything verified by saying so.
 
 Knobs (set before starting the session):
 
-- `PI_DELIVERY_GATE`: `audit_only` (default when unset) | `guide` | `off`. `enforce` is an alias of
+- `PI_DELIVERY_GATE`: `guide` (default when unset) | `audit_only` | `off`. `enforce` is an alias of
   `guide`, and any other unrecognised value also means `guide`, so a typo cannot silently switch the
   gate off. `audit_only` changes nothing the agent sees: it logs every would-guide / would-re-prompt
   decision and shows the operator a one-line notice.
@@ -1527,8 +1527,8 @@ Knobs (set before starting the session):
 - `PI_DELIVERY_LOG`: JSONL decision log (default `~/.pi/pi-engineering/delivery-gate.jsonl`).
   Events: `classified`, `guided`/`would_guide`, `reprompt`/`would_reprompt`, `gave_up`, `check`.
 
-Rollout: run `audit_only` across the fleet, tune any false positive from the log, then set
-`PI_DELIVERY_GATE=guide`.
+Guidance never blocks a call, so it is on by default. To review its decisions without the
+agent seeing them, set `PI_DELIVERY_GATE=audit_only` and read the log.
 
 ## Recovering an interactive turn after the gateway wait is spent
 

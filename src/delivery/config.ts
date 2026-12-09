@@ -1,7 +1,7 @@
 /**
  * Delivery gate configuration (docs/usage.md, "Delivery gate").
  *
- *   PI_DELIVERY_GATE         off | audit_only (default) | guide  ("enforce" is an alias of guide)
+ *   PI_DELIVERY_GATE         off | audit_only | guide (default)  ("enforce" is an alias of guide)
  *   PI_DELIVERY_MAX_ROUNDS   completion-gate re-prompts per user turn (default 3)
  *   PI_DELIVERY_LOG          JSONL decision log (default ~/.pi/pi-engineering/delivery-gate.jsonl)
  *
@@ -23,11 +23,11 @@ export interface DeliveryGateConfig {
 }
 
 export function deliveryGateFromEnv(env: NodeJS.ProcessEnv = process.env): DeliveryGateConfig {
-  const raw = (env.PI_DELIVERY_GATE ?? "audit_only").trim().toLowerCase();
-  // Unset or empty means the rollout default; any other unrecognised value guides,
-  // because a typo must not silently switch guidance off (same rule as PI_TASK_DISCIPLINE).
+  const raw = (env.PI_DELIVERY_GATE ?? "guide").trim().toLowerCase();
+  // Unset or empty guides (guidance never blocks, so it is safe on by default); any
+  // unrecognised value also guides, so a typo cannot silently switch guidance off.
   const mode: DeliveryGateMode =
-    raw === "" || raw === "audit_only" || raw === "audit"
+    raw === "audit_only" || raw === "audit"
       ? "audit_only"
       : raw === "off" || raw === "0" || raw === "false"
         ? "off"
