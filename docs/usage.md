@@ -1068,7 +1068,13 @@ The extension guards the session's own tool calls (`src/guard/toolCallGuard.ts`,
 on by default):
 
 - An identical tool call (same tool, same arguments) repeated more than
-  `PI_REPEATED_TOOL_CALL_LIMIT` times in a row (default 8) is blocked. A single
+  `PI_REPEATED_TOOL_CALL_LIMIT` times in a row (default 8) does not run again.
+  The model is told what happened, shown the first ~300 characters of that
+  call's last result, and given a next step ("it is already recorded; record a
+  different claim, or write your answer" for `ledger_*` tools; otherwise change
+  the arguments, use another tool, or answer). If the same call is attempted
+  again after three such refusals, the message becomes "Stop calling <tool> ...
+  write your final answer now". A single
   read-only status query (`gh pr checks`, `gh run view`, `git status`,
   `squeue`, …, optionally after `sleep N &&`) is polling and gets ten times
   that limit.
@@ -1076,7 +1082,8 @@ on by default):
   position) with no explicit `timeout` gets `PI_BASH_TEST_TIMEOUT_SEC`
   (default 3600). This is a wall-clock limit: the hook cannot observe output
   activity. Pass an explicit `timeout` for longer builds.
-- A command that just timed out is refused when re-run unchanged, unless the
+- A command that just timed out is declined when re-run unchanged (the message
+  suggests narrowing it or raising `timeout`), unless the
   re-run raises its `timeout`; the refusal expires after three other tool
   calls. A user abort (Esc) never blocks a re-run.
 
