@@ -381,6 +381,8 @@ test("a checkout that moved BEHIND the channel installs the tip instead of reloa
 test("a checkout ahead of the channel still hot-reloads: development work wins", async () => {
   const w = await world({ autoReload: false });
   writeFileSync(join(w.packageRoot, "local-work.md"), "uncommitted-to-upstream\n");
+  git(w.packageRoot, "config", "user.email", "local@example.invalid");
+  git(w.packageRoot, "config", "user.name", "local");
   git(w.packageRoot, "add", "-A");
   git(w.packageRoot, "commit", "--quiet", "-m", "local work");
   const local = git(w.packageRoot, "rev-parse", "HEAD");
