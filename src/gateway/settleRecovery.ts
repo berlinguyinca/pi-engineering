@@ -270,16 +270,23 @@ export class SettleRecovery {
   register(pi: { on(event: string, handler: (event: never, ctx: never) => unknown): void }): void {
     pi.on("agent_before_settle", ((event: BeforeSettleEvent, ctx: SettleRecoveryContext) =>
       this.onBeforeSettle(event, ctx)) as never);
-    pi.on("agent_settled", (() => this.reset()) as never);
+    // A new or resumed session is a new episode: the budget is not shared across sessions.
+    pi.on("session_start", (() => this.reset()) as never);
+    // Deliberately no agent_settled reset: giving up settles the turn, and a
+    // reset there handed the next failure (a retry from the operator or an
+    // automation) a fresh budget, so an unproductive loop never ended.
     // Settling only happens when the whole run ends, so a recovered failure in
     // the middle of a long run would keep spending one budget. A successful
     // assistant message is the end of the episode.
-    pi.on("message_end", ((event: { message?: { role?: string; stopReason?: string } }) =>
+    pi.on("message_end", ((event: { message?: { role?: string; stopReason?: string; content?: unknown } }) =>
       this.onMessageEnd(event.message)) as never);
   }
 
-  onMessageEnd(message: { role?: string; stopReason?: string } | undefined): void {
-    if (message?.role === "assistant" && message.stopReason !== "error") this.reset();
+  onMessageEnd(message: { role?: string; stopReason?: string; content?: unknown } | undefined): void {
+    // Only a turn that produced something ends the episode: an empty reply is not progress.
+    if (message?.role === "assistant" && message.stopReason !== "error" && hasVisibleOutput(message as never)) {
+      this.reset();
+    }
   }
 
   /** Record a decision with the injected sink; returns it as the notice's structured detail. */
@@ -368,7 +375,8 @@ export class SettleRecovery {
           error: errorText,
         }),
       });
-      this.reset();
+      // The episode is NOT reset: the turn settles on a give-up, and only output
+      // or a completed turn may hand the next failure a fresh budget.
       return undefined;
     }
 

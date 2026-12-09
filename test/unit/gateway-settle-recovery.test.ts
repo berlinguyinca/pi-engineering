@@ -153,8 +153,8 @@ test("gives up at the horizon", () => {
   assert.ok(h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL })?.continue);
   h.advance(11 * 60_000);
   assert.equal(h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL }), undefined);
-  // The episode is over: the next failure starts a fresh one.
-  assert.ok(h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL })?.continue);
+  // Giving up is not progress: the episode stays spent until a turn produces output.
+  assert.equal(h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL }), undefined);
 });
 
 test("gives up after maxAttempts so a hard failure cannot spin", () => {
@@ -162,8 +162,30 @@ test("gives up after maxAttempts so a hard failure cannot spin", () => {
   const results = Array.from({ length: 5 }, () => h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL }));
   assert.deepEqual(
     results.map((r) => r?.continue === true),
-    [true, true, true, false, true],
+    [true, true, true, false, false],
   );
+});
+
+test("a give-up followed by agent_settled and a later retry does not restart the budget", () => {
+  // The incident: the turn settled on the give-up, agent_settled reset the
+  // episode, and the next re-prompt got a whole new 150 attempts / 12 hours.
+  const h = harness({ maxAttempts: 2 });
+  const hooks: string[] = [];
+  h.handler.register({ on: (name: string) => void hooks.push(name) });
+  assert.ok(!hooks.includes("agent_settled"));
+  for (let i = 0; i < 2; i++) h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL });
+  assert.equal(h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL }), undefined);
+  for (let i = 0; i < 10; i++) {
+    assert.equal(h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL }), undefined);
+  }
+  assert.equal(h.owed.length, 2);
+});
+
+test("an empty assistant message is not progress and does not end the episode", () => {
+  const h = harness({ maxAttempts: 1 });
+  h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL });
+  h.handler.onMessageEnd({ role: "assistant", stopReason: "stop", content: [] });
+  assert.equal(h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL }), undefined);
 });
 
 test("a completed turn resets the episode", () => {
@@ -180,7 +202,7 @@ test("a successful assistant message ends the episode, mid-run", () => {
   h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL });
   h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL });
   assert.equal(h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL }), undefined);
-  h.handler.onMessageEnd({ role: "assistant", stopReason: "toolUse" });
+  h.handler.onMessageEnd({ role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall" }] });
   assert.ok(h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL })?.continue);
   assert.equal(h.owed.at(-1)!.delayMs, 30_000);
   // A failed assistant message and a tool result are not success.
@@ -190,11 +212,11 @@ test("a successful assistant message ends the episode, mid-run", () => {
   assert.equal(h.owed.at(-1)!.delayMs, 60_000);
 });
 
-test("registers the settle, settled and message_end hooks", () => {
+test("registers the settle, message_end and session_start hooks", () => {
   const h = harness();
   const seen: string[] = [];
   h.handler.register({ on: (name: string) => void seen.push(name) });
-  assert.deepEqual(seen, ["agent_before_settle", "agent_settled", "message_end"]);
+  assert.deepEqual(seen, ["agent_before_settle", "session_start", "message_end"]);
 });
 
 test("a model switch starts a fresh budget", () => {
