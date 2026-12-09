@@ -292,8 +292,6 @@ export class SettleRecovery {
   private modelKey: string | undefined;
   private instantText: string | undefined;
   private instantCount = 0;
-  /** A deterministic fault was declared: stays until the episode ends. */
-  private deterministic = false;
 
   constructor(deps: SettleRecoveryDeps, options: Partial<SettleRecoveryOptions> = {}) {
     this.deps = deps;
@@ -338,7 +336,6 @@ export class SettleRecovery {
     this.modelKey = undefined;
     this.instantText = undefined;
     this.instantCount = 0;
-    this.deterministic = false;
   }
 
   onBeforeSettle(event: BeforeSettleEvent, ctx: SettleRecoveryContext): BoundaryResult | undefined {
@@ -406,10 +403,7 @@ export class SettleRecovery {
       this.instantText = undefined;
       this.instantCount = 0;
     }
-    if (this.options.maxInstantFailures > 0 && this.instantCount >= this.options.maxInstantFailures) {
-      this.deterministic = true;
-    }
-    const deterministic = this.deterministic;
+    const deterministic = this.options.maxInstantFailures > 0 && this.instantCount >= this.options.maxInstantFailures;
 
     if (deterministic || elapsed >= this.options.horizonMs || this.attempt >= this.options.maxAttempts) {
       const kind = deterministic
