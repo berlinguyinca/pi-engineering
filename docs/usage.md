@@ -1400,6 +1400,78 @@ profile `task-restricted-v1` with `--unshare-net` plus the
 local macOS session gets preflight gating only and must not be described as
 isolated.
 
+## Delivery gate
+
+A session that builds or deploys something must prove it before it says it is
+done. The delivery gate (`src/delivery/`) does that checking in code, so it works the same
+whatever model runs the session, including a small local one. It was built from
+an analysis of 12,940 fleet sessions. There, the costliest failure was a completion claim
+about a system nobody had observed running: a "production-ready" site whose engine had been
+replaced with a stub on the production host, reported as "DEPLOYMENT COMPLETE". The global
+rules already forbade all of it; nothing enforced them.
+
+What it does, by hook:
+
+- **`before_agent_start`**: classifies the prompt (`classify.ts`). A spec-length prompt
+  (1,500+ characters), a request to build an application/service/website, or a request to
+  deploy makes the session a *delivery*, and it stays one. In `enforce` mode a delivery gets a
+  six-line brief naming the verify tools.
+- **`tool_call`**: the delivery guards (`guards.ts`) block, with a one-line "do this
+  instead":
+  - `DG-STUB`: shipped (non-test) code that describes itself as a stand-in
+    ("Stub denoise module", `__version__ = "x-stub"`, "returns all peaks as kept", "mock … for now").
+  - `DG-PROD-EDIT`: `ssh` + `sed -i` / editor / `git stash|apply|checkout --`, or writing source
+    files on a remote host.
+  - `DG-DEP-STRIP`: filtering a dependency out of `requirements*.txt` (or similar) to get past
+    an install failure.
+  - `DG-IDENTITY`: `git config user.email|user.name <value>` (inventing an identity). A one-off
+    `git -c user.name=… -c user.email=…` is allowed.
+  - `DG-REPORT-DOC`: writing `DELIVERY_SUMMARY.md`, `COMPLETION_REPORT.md`, `FULLY_DEPLOYED.md`
+    and similar status files.
+
+  The same hook records what each call changes (file writes, web files, deploy commands) in
+  call order.
+- **`tool_result`**: a bash test run (`pytest`, `npm test`, `go test`, `mvn … test`,
+  `npx playwright test`, …) counts as evidence, passing or failing.
+- **`agent_before_settle`**: the completion gate (`gate.ts`). The final message is checked for a
+  completion claim ("🎉", "deployment complete", "is live", "all tests pass", "fixed",
+  "Done.", …) or, in a delivery, for asking permission the task already grants ("Would you like me to
+  deploy it?"). A claim stands only when, **after the last change**, a test or verify tool passed,
+  `verify_web` passed if web files changed, `verify_deploy` passed if anything was deployed, and
+  `verify_stubs` passed if stand-in code was ever written. Otherwise, in `enforce` mode, the agent
+  gets a short numbered list of what to run next, and the run continues (at most
+  `PI_DELIVERY_MAX_ROUNDS` times per user turn). After that the operator sees "completion NOT
+  verified" with the open items.
+
+Tools (registered in every mode except `off`). Only these, and real test runs, produce
+evidence; the model cannot mark anything verified by saying so.
+
+- `verify_web(url, routes?, reference?, max_pages?)`: headless Chromium crawl of every
+  same-origin page plus each listed route (deleting a broken nav link does not hide the page),
+  checking status, console errors, failed sub-requests and near-empty pages. It saves desktop and
+  phone screenshots under `.pi-eng/verify/<ts>/`. With `reference`, every page the reference serves
+  is also visited here, and pages that work there but not here are defects. A missing browser is a
+  failed check, never a pass.
+- `verify_deploy(url, routes?, expect_commit?, mcp_url?)`: from outside the server, checks DNS,
+  TLS (verifies, more than 7 days left), HTTP→HTTPS redirect, `/healthz`, `/` and each route, the
+  expected commit in `/healthz|/version|/v1/capabilities`, no stub self-description, and MCP
+  `initialize`.
+- `verify_stubs(path, host?)`: scans shipped code for stand-ins, locally or over `ssh` in the
+  directory the service runs from. In the incident the repository was clean and the stubs existed
+  only on the server.
+
+Knobs (set before starting the session):
+
+- `PI_DELIVERY_GATE`: `audit_only` (default when unset) | `enforce` | `off`. Any other value
+  enforces: a typo must not weaken enforcement. `audit_only` changes nothing the agent does. It logs
+  every would-block / would-re-prompt decision and shows the operator a one-line notice.
+- `PI_DELIVERY_MAX_ROUNDS`: completion re-prompts per user turn (default 3).
+- `PI_DELIVERY_LOG`: JSONL decision log (default `~/.pi/pi-engineering/delivery-gate.jsonl`).
+  Events: `classified`, `blocked`/`would_block`, `reprompt`/`would_reprompt`, `gave_up`, `check`.
+
+Rollout: run `audit_only` across the fleet, tune any false positive from the log, then set
+`PI_DELIVERY_GATE=enforce`.
+
 ## Recovering an interactive turn after the gateway wait is spent
 
 Pi retries a failed turn three times, and the gateway wrapper waits a short transient out for about five minutes (fifteen with alternate-model advice). Before this, a turn that failed before any output after that ended and sat until the operator typed "retry".
