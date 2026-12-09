@@ -38,9 +38,23 @@ describe("delivery guards: the specdenoise session", () => {
       checkToolCall("write", { path, content: "# Status\n" })
         .map((f) => f.rule)
         .includes("DG-REPORT-DOC");
-    for (const p of ["FULLY_FUNCTIONAL.md", "CURRENT_STATUS.md", "INTEGRATION_TEST_REPORT.md", "app/STATUS_REPORT.md"])
+    for (const p of [
+      "FULLY_FUNCTIONAL.md",
+      "CURRENT_STATUS.md",
+      "INTEGRATION_TEST_REPORT.md",
+      "app/STATUS_REPORT.md",
+      "MCP_IMPLEMENTATION.md",
+      "COMPLETE_IMPLEMENTATION.md",
+    ])
       assert.ok(doc(p), p);
-    for (const p of ["README.md", "docs/CURRENT_STATUS.md", "CHANGELOG.md", "ACCEPTANCE.md", "TESTING.md"])
+    for (const p of [
+      "README.md",
+      "docs/CURRENT_STATUS.md",
+      "CHANGELOG.md",
+      "ACCEPTANCE.md",
+      "TESTING.md",
+      "IMPLEMENTATION_PLAN.md",
+    ])
       assert.ok(!doc(p), p);
   });
   it("every finding says what to do instead", () => {

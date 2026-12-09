@@ -218,7 +218,7 @@ export function evaluateSettle(state: DeliveryState, finalText: string): SettleV
       if (!build) {
         problems.push("The project was not compiled after your last code change.");
         next.push(
-          `Compile/typecheck the project (\`${p.buildHint ?? "the project's build command"}\`) and fix every error.`,
+          `Compile/typecheck the project (\`${p.buildHint ?? "the project's build command"}\`) and fix every error. If the build tool is missing, install it (e.g. brew install maven) rather than skipping this.`,
         );
       } else if (!build.ok) {
         problems.push(`The build fails: ${build.summary}`);
