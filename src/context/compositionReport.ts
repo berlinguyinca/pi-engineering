@@ -3,7 +3,8 @@
  * session burn by category, cache rate, and declared-but-never-called tools.
  */
 
-import { formatTokens } from "./capability.ts";
+/** Exact token count with thousands separators: the report is for optimizing, so no rounding to "2k". */
+const formatTokens = (n: number): string => Math.round(n).toLocaleString("en-US");
 import { type CategoryCounts, type LedgerSnapshot, categoryLabel } from "./composition.ts";
 
 const MAX_ROWS = 14;
@@ -25,12 +26,12 @@ function table(counts: CategoryCounts, total: number, mark: string): string[] {
   const width = Math.max(8, ...shown.map(([k]) => categoryLabel(k).length));
   const lines = shown.map(
     ([key, t]) =>
-      `  ${categoryLabel(key).padEnd(width)}  ${`${mark}${formatTokens(Math.round(t))}`.padStart(8)}  ${pct(t, total).padStart(6)}`,
+      `  ${categoryLabel(key).padEnd(width)}  ${`${mark}${formatTokens(Math.round(t))}`.padStart(10)}  ${pct(t, total).padStart(6)}`,
   );
   if (rest.length > 0) {
     const sum = rest.reduce((s, [, t]) => s + t, 0);
     lines.push(
-      `  ${`(+${rest.length} more)`.padEnd(width)}  ${`${mark}${formatTokens(Math.round(sum))}`.padStart(8)}  ${pct(sum, total).padStart(6)}`,
+      `  ${`(+${rest.length} more)`.padEnd(width)}  ${`${mark}${formatTokens(Math.round(sum))}`.padStart(10)}  ${pct(sum, total).padStart(6)}`,
     );
   }
   return lines;

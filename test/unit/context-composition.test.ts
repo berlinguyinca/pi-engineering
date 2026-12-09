@@ -329,13 +329,13 @@ test("/context report: tables for current, burn, cache, unused tools", () => {
   assert.match(text, /=== Current request by category ===/);
   assert.match(text, /bash out\s+\S+\s+40\.6%/);
   assert.match(text, /user\s+\S+\s+23\.7%/);
-  assert.match(text, /tool declarations: 3k tokens \(9\.\d%\)/);
+  assert.match(text, /tool declarations: 3,226 tokens \(9\.9%\)/);
   assert.match(text, /=== Session burn: tokens re-sent per category over 23 request\(s\) ===/);
-  assert.match(text, /total 474k input tokens/);
+  assert.match(text, /total 473,731 input tokens/);
   assert.match(text, /last request: 0%\s+session: 0%/);
   assert.match(text, /requests: 23/);
   assert.match(text, /11 of 13 declared: mission/);
-  assert.match(text, /cost: 3k tokens per request/);
+  assert.match(text, /cost: 2,733 tokens per request/);
   const empty = formatCompositionReport(new CompositionLedger().snapshot()).join("\n");
   assert.match(empty, /no request observed yet/);
   assert.match(empty, /last request: -\s+session: -/);
