@@ -33,6 +33,16 @@ describe("delivery guards: the specdenoise session", () => {
     assert.deepEqual(rules("summary"), ["DG-REPORT-DOC"]);
     assert.deepEqual(rules("fully"), ["DG-REPORT-DOC"]);
   });
+  it("flags the status files the same session wrote a day later, but not ordinary docs", () => {
+    const doc = (path: string) =>
+      checkToolCall("write", { path, content: "# Status\n" })
+        .map((f) => f.rule)
+        .includes("DG-REPORT-DOC");
+    for (const p of ["FULLY_FUNCTIONAL.md", "CURRENT_STATUS.md", "INTEGRATION_TEST_REPORT.md", "app/STATUS_REPORT.md"])
+      assert.ok(doc(p), p);
+    for (const p of ["README.md", "docs/CURRENT_STATUS.md", "CHANGELOG.md", "ACCEPTANCE.md", "TESTING.md"])
+      assert.ok(!doc(p), p);
+  });
   it("every finding says what to do instead", () => {
     for (const key of Object.keys(session)) {
       const call = session[key];
