@@ -21,6 +21,8 @@ import {
 import { hindsightBlackholeOption } from "../src/blackhole/hindsight.ts";
 import { registerInteractiveMemory } from "../src/blackhole/interactiveMemory.ts";
 import { registerAutoCompaction } from "../src/compaction/autoTune.ts";
+import { CompositionLedger, rebuildLedger, toMeterStatus } from "../src/context/composition.ts";
+import { formatCompositionReport } from "../src/context/compositionReport.ts";
 import { type InferweaveProvider, createInferweaveProvider, inferweaveConfigFromEnv } from "../src/context/provider.ts";
 import { contextReading, planModelSwitch } from "../src/context/usage.ts";
 import { delegationAdvice } from "../src/execution/delegation.ts";
@@ -216,6 +218,8 @@ const allowRuntimeDiagnostic = createRepeatThrottle();
 // controller (src/status/). One active controller per session.
 const statusBarConfig = resolveStatusBarConfig();
 let activeFooter: FooterController | null = null;
+/** Where this session's request tokens go (observe-only; feeds the footer meter and /context). */
+let compositionLedger = new CompositionLedger();
 /** Subscriptions bound to the session's lifetime (drained on shutdown). */
 const sessionUnsubscribes: Array<() => void> = [];
 
@@ -2577,6 +2581,11 @@ ${RECOVERY_PROMPT}`;
     const modelId = ctx.model?.id;
     const resolved = inferweave?.windowFor(modelId);
     if (resolved) activeFooter.setCapabilityWindow(resolved.windowTokens, resolved.note);
+    else {
+      // No capability for this model: Pi's own window for it, so the meter shows for every provider.
+      const piWindow = (usage as { contextWindow?: number } | undefined)?.contextWindow ?? ctx.model?.contextWindow;
+      if (typeof piWindow === "number" && piWindow > 0) activeFooter.setCapabilityWindow(piWindow);
+    }
     if (usage && typeof usage.tokens === "number") activeFooter.setContextUsage(usage.tokens);
   };
 
@@ -2620,6 +2629,59 @@ ${RECOVERY_PROMPT}`;
       for (const un of sessionUnsubscribes.splice(0)) un();
       activeFooter?.dispose();
       activeFooter = null;
+    });
+  }
+
+  // ─── Context composition (observe-only) ──────────────────────────────────
+  // `context_with_system` sees every request before it is sent; the handler
+  // only measures it and returns undefined, so the messages Pi sends are never
+  // touched and nothing is added to the model's prompt. The response's usage
+  // calibrates the measurement (src/context/composition.ts); the footer meter
+  // and `/context` read the ledger. Computed once per request, not per render.
+  if (typeof pi.on === "function") {
+    const publishMeter = (): void => {
+      try {
+        activeFooter?.setContextMeter(toMeterStatus(compositionLedger.snapshot()));
+      } catch {
+        // the meter is never worth a failed turn
+      }
+    };
+    pi.on("session_start", (_event, ctx) => {
+      // A resumed session shows its history: replay the branch through the same code.
+      try {
+        compositionLedger = rebuildLedger(ctx.sessionManager?.getBranch?.());
+      } catch {
+        compositionLedger = new CompositionLedger();
+      }
+      publishMeter();
+    });
+    pi.on("context_with_system", (event) => {
+      compositionLedger.observeRequest(event.messages);
+      publishMeter();
+      return undefined;
+    });
+    pi.on("message_end", (event, ctx) => {
+      const message = (event as { message?: { role?: string; usage?: Record<string, unknown> } }).message;
+      if (message?.role !== "assistant" || !message.usage) return undefined;
+      compositionLedger.observeResponse(message.usage, message);
+      publishMeter();
+      // Move the bar with every response, not only when the agent settles.
+      const usage = message.usage as {
+        totalTokens?: number;
+        input?: number;
+        output?: number;
+        cacheRead?: number;
+        cacheWrite?: number;
+      };
+      const used =
+        typeof usage.totalTokens === "number" && usage.totalTokens > 0
+          ? usage.totalTokens
+          : (usage.input ?? 0) + (usage.output ?? 0) + (usage.cacheRead ?? 0) + (usage.cacheWrite ?? 0);
+      if (used > 0) {
+        publishContext(ctx as unknown as ExtensionCommandContext);
+        activeFooter?.setContextUsage(used);
+      }
+      return undefined;
     });
   }
 
@@ -3340,6 +3402,7 @@ ${RECOVERY_PROMPT}`;
         `Artifacts: ${rt.artifacts.list().length}`,
         `Repo indexed: ${rt.broker ? "yes" : "no"}`,
         `Role budgets (target/hard): scout 10k/24k, implementer 16k/40k, reviewer 10k/24k`,
+        ...formatCompositionReport(compositionLedger.snapshot()),
       ];
       ctx.ui.notify(lines.join("\n"), "info");
     },
