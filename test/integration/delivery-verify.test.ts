@@ -102,7 +102,10 @@ describe("verify_web (real Chromium)", () => {
     assert.ok(home?.shots.desktop && home.shots.phone);
     assert.ok((await stat(home.shots.desktop)).size > 1000);
     assert.ok(JSON.parse(await readFile(join(work, "web", "report.json"), "utf8")).defects.length > 0);
-    assert.match(formatWebReport(r), /^verify_web FAIL/);
+    const out = formatWebReport(r);
+    assert.match(out, /^verify_web FAIL/);
+    assert.ok(out.includes(home.shots.desktop), "exact screenshot path listed");
+    assert.match(out, /reference: \S+\.desktop\.png/);
   });
 
   it("passes a healthy site", async () => {

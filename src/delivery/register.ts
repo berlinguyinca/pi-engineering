@@ -223,7 +223,8 @@ export function registerDeliveryGate(
       async execute(_id, params) {
         const r = await verifyWeb({
           url: String(params.url),
-          routes: params.routes as string[] | undefined,
+          // The request's own paths are always checked, whatever the model passes.
+          routes: [...new Set([...((params.routes as string[] | undefined) ?? []), ...state.delivery.routes])],
           reference: params.reference as string | undefined,
           maxPages: params.max_pages as number | undefined,
           outDir: outRoot(),
@@ -234,6 +235,9 @@ export function registerDeliveryGate(
           ok: r.ok,
           summary: r.error ?? `${r.defects.length} defect(s)`,
           target: r.url,
+          covered: r.pages
+            .filter((p) => typeof p.status === "number" && p.status >= 200 && p.status < 300)
+            .map((p) => new URL(p.url).pathname.replace(/\/$/, "") || "/"),
         });
         await log({ event: "check", kind: "web", ok: r.ok, url: r.url, defects: r.defects.length });
         return text(formatWebReport(r));

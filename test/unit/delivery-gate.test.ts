@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { classifyPrompt } from "../../src/delivery/classify.ts";
+import { classifyPrompt, requiredRoutes } from "../../src/delivery/classify.ts";
 import { deliveryGateFromEnv } from "../../src/delivery/config.ts";
 import { DeliveryState, evaluateSettle, gateMessage } from "../../src/delivery/gate.ts";
 import { lastAssistantText } from "../../src/delivery/register.ts";
@@ -87,7 +87,14 @@ describe("evaluateSettle: the specdenoise completion claims", () => {
   });
 
   it("short completion phrasings are claims", () => {
-    for (const t of ["Really done.", "Done.", "All done!", "Everything is complete."])
+    for (const t of [
+      "Really done.",
+      "Done.",
+      "All done!",
+      "Everything is complete.",
+      "All three pages render correctly. Done.",
+      "The site is done.",
+    ])
       assert.equal(evaluateSettle(specdenoiseState(), t).claim, true, t);
     assert.equal(evaluateSettle(specdenoiseState(), "Here is what I have done so far and what remains.").claim, false);
   });
@@ -135,5 +142,44 @@ describe("deliveryGateFromEnv", () => {
     assert.equal(deliveryGateFromEnv({ PI_DELIVERY_GATE: "enforced" }).mode, "enforce");
     assert.equal(deliveryGateFromEnv({ PI_DELIVERY_MAX_ROUNDS: "5" }).maxRounds, 5);
     assert.equal(deliveryGateFromEnv({}).maxRounds, 3);
+  });
+});
+
+describe("required routes come from the request, not the model", () => {
+  const prompt =
+    "Build a small static website in this directory with three pages: a home page, /about and /contact, sharing one navigation bar. Serve it with python3 -m http.server 8765.";
+
+  it("extracts site routes and ignores filesystem paths, API endpoints and source files", () => {
+    assert.deepEqual(classifyPrompt(prompt).routes, ["/about", "/contact"]);
+    assert.deepEqual(
+      requiredRoutes(
+        "pages /compare, /batch and /docs; code in /opt/app and /Users/x/repo; call /v1/classify or /api/x; see /README.md",
+      ),
+      ["/compare", "/batch", "/docs"],
+    );
+  });
+
+  it("a passing verify_web that checked renamed pages (about.html) does not satisfy /about", () => {
+    const s = new DeliveryState();
+    s.onPrompt(classifyPrompt(prompt), prompt);
+    s.recordMutation(s.nextSeq(), { web: true });
+    s.recordCheck({
+      kind: "web",
+      seq: s.nextSeq(),
+      ok: true,
+      summary: "0 defect(s)",
+      covered: ["/", "/index.html", "/about.html", "/contact.html"],
+    });
+    const v = evaluateSettle(s, "All three pages render correctly. Done.");
+    assert.equal(v.pass, false);
+    assert.ok(v.problems.some((p) => p.includes("/about, /contact")));
+    s.recordCheck({
+      kind: "web",
+      seq: s.nextSeq(),
+      ok: true,
+      summary: "0 defect(s)",
+      covered: ["/", "/about", "/contact"],
+    });
+    assert.equal(evaluateSettle(s, "Done.").pass, true);
   });
 });

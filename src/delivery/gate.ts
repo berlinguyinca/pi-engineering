@@ -22,11 +22,13 @@ export interface CheckRecord {
   ok: boolean;
   summary: string;
   target?: string;
+  /** For web checks: paths that answered 2xx. */
+  covered?: string[];
 }
 
 export class DeliveryState {
   seq = 0;
-  delivery: DeliveryClass = { delivery: false, web: false, deploy: false, reasons: [] };
+  delivery: DeliveryClass = { delivery: false, web: false, deploy: false, reasons: [], routes: [] };
   lastMutationSeq = 0;
   lastDeploySeq = 0;
   webTouchedSeq = 0;
@@ -43,6 +45,7 @@ export class DeliveryState {
       web: this.delivery.web || cls.web,
       deploy: this.delivery.deploy || cls.deploy,
       reasons: [...new Set([...this.delivery.reasons, ...cls.reasons])],
+      routes: [...new Set([...this.delivery.routes, ...cls.routes])],
     };
     this.roundsThisTurn = 0;
     this.noteUrls(prompt);
@@ -87,7 +90,7 @@ export class DeliveryState {
 }
 
 const CLAIM_RE =
-  /(🎉|✅\s*(all|done|deployed|complete|working|passing)|\b(deployment|implementation|task|work|feature|fix)\s+(is\s+)?(complete|completed|done|finished)\b|\b(fully|successfully)\s+(deployed|implemented|completed|working|operational|functional)\b|\b(is|are|now)\s+(live|deployed|working|operational|production[- ]ready)\b|\ball (tests|checks|endpoints) (pass|passing|green|working)\b|\bproduction[- ]ready\b|\bready (for|to) (use|merge|production)\b|\b(it|everything) works\b|\bfixed\b|\b(really|all|now|fully|everything is)\s+(done|complete|finished)\b|^\W*(done|complete|completed|finished)\b)/im;
+  /(🎉|✅\s*(all|done|deployed|complete|working|passing)|\b(deployment|implementation|task|work|feature|fix)\s+(is\s+)?(complete|completed|done|finished)\b|\b(fully|successfully)\s+(deployed|implemented|completed|working|operational|functional)\b|\b(is|are|now)\s+(live|deployed|working|operational|production[- ]ready|done|complete|completed|finished)\b|(^|[.!]\s+)(done|complete|finished)[.!]\s*$|\ball (tests|checks|endpoints) (pass|passing|green|working)\b|\bproduction[- ]ready\b|\bready (for|to) (use|merge|production)\b|\b(it|everything) works\b|\bfixed\b|\b(really|all|now|fully|everything is)\s+(done|complete|finished)\b|^\W*(done|complete|completed|finished)\b)/im;
 
 const ASK_RE =
   /(would you like me to|do you want me to|shall i|should i (go ahead|proceed|continue|deploy|start)|let me know if you('d| would) like|want me to (proceed|continue|go ahead)|if you('d| would) like,? i can)[^\n]*\?*\s*$/i;
@@ -136,6 +139,15 @@ export function evaluateSettle(state: DeliveryState, finalText: string): SettleV
       } else if (!web.ok) {
         problems.push(`verify_web failed: ${web.summary}`);
         next.push("Fix every defect verify_web listed, then call verify_web again.");
+      } else {
+        const covered = new Set(web.covered ?? []);
+        const missing = state.delivery.routes.filter((r) => !covered.has(r));
+        if (missing.length > 0) {
+          problems.push(`The request names pages that were not verified to load: ${missing.join(", ")}.`);
+          next.push(
+            `Serve exactly these paths (not a renamed variant), then call verify_web again: ${missing.join(", ")}.`,
+          );
+        }
       }
     }
     if (state.lastDeploySeq > 0 || (state.delivery.deploy && /\b(deploy|live|public|production)\b/i.test(text))) {

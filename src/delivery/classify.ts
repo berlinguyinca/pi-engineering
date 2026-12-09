@@ -13,6 +13,26 @@ export interface DeliveryClass {
   web: boolean;
   deploy: boolean;
   reasons: string[];
+  /** URL paths the request names (`/about`, `/compare`): the pages that must load, decided by code, not the model. */
+  routes: string[];
+}
+
+const FS_ROOTS =
+  /^\/(opt|usr|etc|var|tmp|private|home|Users|root|srv|bin|sbin|lib|dev|proc|mnt|Volumes|System|Library|Applications|nix|snap)(\/|$)/;
+const ROUTE_RE =
+  /(?:^|[\s(,;:"'`])(\/[a-z0-9][a-z0-9._~-]*(?:\/[a-z0-9._~-]+){0,2}\/?)(?=$|[\s),;:"'`?!]|\.(?:\s|$))/gim;
+
+/** Paths in the prompt that read as site routes; filesystem paths and source files are ignored. */
+export function requiredRoutes(prompt: string): string[] {
+  const out = new Set<string>();
+  for (const m of (prompt ?? "").matchAll(ROUTE_RE)) {
+    const r = (m[1] ?? "").replace(/\/$/, "") || "/";
+    if (FS_ROOTS.test(r) || /^\/(api|v\d+)(\/|$)/i.test(r)) continue; // API endpoints are verify_deploy's job
+    if (/\.(py|ts|js|go|rs|md|json|ya?ml|toml|txt|sh|conf|cfg|ini|lock|png|jpe?g|svg)$/i.test(r)) continue;
+    if (r.length < 2) continue;
+    out.add(r);
+  }
+  return [...out].slice(0, 30);
 }
 
 /** Prompts this long are specifications, whatever their wording. */
@@ -32,5 +52,5 @@ export function classifyPrompt(prompt: string): DeliveryClass {
   if (text.length >= SPEC_LENGTH) reasons.push(`spec-length prompt (${text.length} chars)`);
   if (BUILD_RE.test(text)) reasons.push("asks to build an application or service");
   if (/\bdeploy\b/i.test(text)) reasons.push("asks to deploy");
-  return { delivery: reasons.length > 0, web, deploy, reasons };
+  return { delivery: reasons.length > 0, web, deploy, reasons, routes: web ? requiredRoutes(text) : [] };
 }

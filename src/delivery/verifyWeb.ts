@@ -206,12 +206,18 @@ export function formatWebReport(r: WebReport): string {
     lines.push(`DEFECTS (${r.defects.length}) — fix every one, then run verify_web again:`);
     r.defects.slice(0, 25).forEach((d, i) => lines.push(`${i + 1}. ${d}`));
   }
-  lines.push(
-    `Screenshots: ${join(r.outDir, "site")}/*.png${r.reference ? ` and reference: ${join(r.outDir, "reference")}/*.png` : ""}`,
-  );
+  // Exact paths, one line per page: given "dir/*.png" a small model guessed filenames (dogfood, qwen4).
+  const refByPath = new Map((r.reference?.pages ?? []).map((p) => [new URL(p.url).pathname, p] as const));
+  lines.push("Screenshots (open these exact files):");
+  for (const p of r.pages) {
+    const ref = refByPath.get(new URL(p.url).pathname);
+    const files = [p.shots.desktop, p.shots.phone, ref?.shots.desktop ? `reference: ${ref.shots.desktop}` : undefined];
+    const present = files.filter((f): f is string => typeof f === "string");
+    if (present.length > 0) lines.push(`  ${new URL(p.url).pathname}: ${present.join("  ")}`);
+  }
   lines.push(
     r.reference
-      ? "Now LOOK: open each site/X.desktop.png next to reference/X.desktop.png (read tool, or delegate to the vision model) and list every visible difference (colours, header, layout, components, results view). 'Matches the reference' needs that list empty."
+      ? "Now LOOK: open each page's screenshot next to its reference screenshot (read tool, or delegate to the vision model) and list every visible difference (colours, header, layout, components, results view). 'Matches the reference' needs that list empty."
       : "Now LOOK: open the desktop and phone screenshots (read tool, or delegate to the vision model) and say what is on screen and what is wrong.",
   );
   return lines.join("\n");
