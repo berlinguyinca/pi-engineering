@@ -278,15 +278,12 @@ export class SettleRecovery {
     // Settling only happens when the whole run ends, so a recovered failure in
     // the middle of a long run would keep spending one budget. A successful
     // assistant message is the end of the episode.
-    pi.on("message_end", ((event: { message?: { role?: string; stopReason?: string; content?: unknown } }) =>
+    pi.on("message_end", ((event: { message?: { role?: string; stopReason?: string } }) =>
       this.onMessageEnd(event.message)) as never);
   }
 
-  onMessageEnd(message: { role?: string; stopReason?: string; content?: unknown } | undefined): void {
-    // Only a turn that produced something ends the episode: an empty reply is not progress.
-    if (message?.role === "assistant" && message.stopReason !== "error" && hasVisibleOutput(message as never)) {
-      this.reset();
-    }
+  onMessageEnd(message: { role?: string; stopReason?: string } | undefined): void {
+    if (message?.role === "assistant" && message.stopReason !== "error") this.reset();
   }
 
   /** Record a decision with the injected sink; returns it as the notice's structured detail. */

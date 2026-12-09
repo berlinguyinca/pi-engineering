@@ -181,13 +181,6 @@ test("a give-up followed by agent_settled and a later retry does not restart the
   assert.equal(h.owed.length, 2);
 });
 
-test("an empty assistant message is not progress and does not end the episode", () => {
-  const h = harness({ maxAttempts: 1 });
-  h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL });
-  h.handler.onMessageEnd({ role: "assistant", stopReason: "stop", content: [] });
-  assert.equal(h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL }), undefined);
-});
-
 test("a completed turn resets the episode", () => {
   const h = harness({ maxAttempts: 2 });
   h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL });
@@ -202,7 +195,7 @@ test("a successful assistant message ends the episode, mid-run", () => {
   h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL });
   h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL });
   assert.equal(h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL }), undefined);
-  h.handler.onMessageEnd({ role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall" }] });
+  h.handler.onMessageEnd({ role: "assistant", stopReason: "toolUse" });
   assert.ok(h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL })?.continue);
   assert.equal(h.owed.at(-1)!.delayMs, 30_000);
   // A failed assistant message and a tool result are not success.
