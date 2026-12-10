@@ -472,3 +472,54 @@ test("PiWorkerExecutor accepts fallbackModelId option", async () => {
   assert.ok(executor);
   assert.equal(executor.recoveryTelemetry.abortCount, 0);
 });
+
+// ─── Sentence-less repetition (repeated_text) ───────────────────────────────
+
+/** Feed `text` in token-sized chunks; return the first aborting decision. */
+function feedChunked(guard: GenerationGuard, text: string, chunk = 4) {
+  for (let i = 0; i < text.length; i += chunk) {
+    const d = guard.feed(text.slice(i, i + chunk));
+    if (d.abort) return { decision: d, fedChars: i + chunk };
+  }
+  return { decision: { abort: false } as ReturnType<GenerationGuard["feed"]>, fedChars: text.length };
+}
+
+test("repeated_text: aborts a short repeating unit with no sentence terminators", () => {
+  const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
+  const { decision, fedChars } = feedChunked(guard, "ual".repeat(5000));
+  assert.equal(decision.abort, true);
+  assert.equal(decision.reason, "repeated_text");
+  assert.ok(fedChars < 1500, `aborted after ${fedChars} chars, expected well under the 48k no-progress backstop`);
+});
+
+test("repeated_text: aborts a digit-noise loop (period > 3)", () => {
+  const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
+  const { decision } = feedChunked(guard, "948518654330982553379".repeat(200));
+  assert.equal(decision.abort, true);
+  assert.equal(decision.reason, "repeated_text");
+});
+
+test("repeated_text: detects a loop that begins after healthy prose", () => {
+  const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
+  const prose = "Merged #209 and #210. The reviewer found a real bug in the divisor default, which I fixed. ";
+  const { decision } = feedChunked(guard, prose + "ual".repeat(2000));
+  assert.equal(decision.reason, "repeated_text");
+});
+
+test("repeated_text: does not fire on a long horizontal rule or table border", () => {
+  const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
+  const { decision } = feedChunked(guard, `${"─".repeat(120)}\n| a | b |\n${"-".repeat(120)}\n`);
+  assert.equal(decision.abort, false);
+});
+
+test("repeated_text: does not fire on varied long prose", () => {
+  const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
+  let text = "";
+  for (let i = 0; i < 400; i++) text += `Item ${i}: value ${(i * 7919) % 10007} for host-${i % 13}. `;
+  assert.equal(feedChunked(guard, text).decision.abort, false);
+});
+
+test("repeated_text: does not fire on whitespace padding", () => {
+  const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
+  assert.equal(feedChunked(guard, `x${" ".repeat(2000)}y`).decision.abort, false);
+});
