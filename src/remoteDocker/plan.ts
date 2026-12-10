@@ -81,12 +81,18 @@ export function sbatchArgs(plan: RunPlan): string[] {
   return args;
 }
 
-/** Days a run directory is kept on the cluster before a later run removes it. */
+/** Days a finished run (one with result.json) is kept on the cluster before a later run removes it. */
 export const RUN_RETENTION_DAYS = 7;
+/** Days after which any run directory goes, finished or not; longer than the longest allowed `--time` (30 days). */
+export const RUN_MAX_AGE_DAYS = 35;
 
-/** Best-effort removal of run directories older than RUN_RETENTION_DAYS under the cluster workdir. */
-export function pruneCommand(workdir: string, days = RUN_RETENTION_DAYS): string {
-  return `find ${shq(workdir)} -mindepth 1 -maxdepth 1 -type d -name 'rd-*' -mtime +${days} -exec rm -rf -- {} + 2>/dev/null || true`;
+/**
+ * Best-effort removal of stale run directories directly under the cluster workdir: a run directory that holds
+ * result.json and is older than `days`, or any `rd-*` directory older than `maxDays`. A live long job's directory
+ * (no result.json yet) is never removed before `maxDays`.
+ */
+export function pruneCommand(workdir: string, days = RUN_RETENTION_DAYS, maxDays = RUN_MAX_AGE_DAYS): string {
+  return `find ${shq(workdir)} -mindepth 1 -maxdepth 1 -type d -name 'rd-*' \\( -mtime +${maxDays} -o \\( -mtime +${days} -exec test -f '{}/result.json' \\; \\) \\) -exec rm -rf -- {} + 2>/dev/null || true`;
 }
 
 export function sbatchCommand(plan: RunPlan): string {
@@ -153,7 +159,8 @@ set -u
 RUN_DIR=${shq(plan.remoteDir)}
 RUN_ID=${shq(plan.runId)}
 SCRATCH="$(mktemp -d "\${SLURM_TMPDIR:-/tmp}/pe-rd-XXXXXX")"
-trap 'rm -rf "$SCRATCH"' EXIT
+# Rootless Docker can leave subuid-owned files that rm cannot remove: say so instead of leaking silently.
+trap 'rm -rf "$SCRATCH" 2>/dev/null; [ -e "$SCRATCH" ] && echo "[pe-remote-docker] warning: could not fully remove $SCRATCH on $(hostname) (subuid-owned files?); remove it there"' EXIT
 : > "$RUN_DIR/inner.kv"
 echo "[pe-remote-docker] run=$RUN_ID job=\${SLURM_JOB_ID:-?} node=$(hostname) scratch=$SCRATCH commit=${plan.commit}"
 J0=$(date +%s)

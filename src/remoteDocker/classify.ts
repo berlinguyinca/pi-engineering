@@ -4,11 +4,50 @@
  * with Docker. Pure; the local probe lives in guidance.ts.
  */
 
-/** `docker`, `docker-compose` or `docker compose|buildx ...` used as a command word. */
-const DOCKER_COMMAND = /(?:^|[\s;&|(`]|\$\()(?:sudo\s+)?(?:docker(?:-compose)?)(?=\s|$)/m;
+/** Split a shell line into simple-command segments at `; & | ( ) newline` outside quotes. */
+function commandSegments(command: string): string[] {
+  const segments: string[] = [];
+  let cur = "";
+  let quote: string | undefined;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i] as string;
+    if (quote) {
+      cur += ch;
+      if (ch === quote) quote = undefined;
+      else if (ch === "\\" && quote === '"') cur += command[++i] ?? "";
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+      cur += ch;
+    } else if (ch === "\\") {
+      cur += ch + (command[++i] ?? "");
+    } else if (";&|()`\n".includes(ch)) {
+      segments.push(cur);
+      cur = "";
+    } else cur += ch;
+  }
+  segments.push(cur);
+  return segments;
+}
 
+const WRAPPERS = new Set(["sudo", "env", "time", "command", "exec", "nohup", "nice"]);
+
+/**
+ * True when some simple command in the line runs the LOCAL docker client: `docker`, `docker-compose`
+ * (optionally behind sudo/env/time and VAR=x prefixes) as the command word. `ssh host docker ...`, quoted text
+ * and look-alikes (`pe-remote-docker`, `npm run docker-build`) do not count.
+ */
 export function invokesDocker(command: string): boolean {
-  return DOCKER_COMMAND.test(command);
+  for (const seg of commandSegments(command)) {
+    const words = seg.trim().split(/\s+/);
+    let i = 0;
+    while (
+      i < words.length &&
+      (/^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i] as string) || WRAPPERS.has(words[i] as string))
+    )
+      i++;
+    if (/^(?:docker|docker-compose)$/.test(words[i] ?? "")) return true;
+  }
+  return false;
 }
 
 const UNAVAILABLE_PATTERNS: RegExp[] = [
@@ -17,7 +56,6 @@ const UNAVAILABLE_PATTERNS: RegExp[] = [
   /docker(?:-compose)?: no such file or directory/i,
   /cannot connect to the docker daemon/i,
   /is the docker daemon running/i,
-  /error during connect/i,
   /failed to connect to the docker api/i,
   /colima (?:is )?not running/i,
   /docker\.sock.{0,80}(?:no such file|connection refused|permission denied)/i,

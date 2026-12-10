@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -18,7 +18,7 @@ import {
   slurmTime,
 } from "../../src/remoteDocker/plan.ts";
 import { expandRemotePath } from "../../src/remoteDocker/remote.ts";
-import { effectiveResources, parsePoll, pollCommand } from "../../src/remoteDocker/run.ts";
+import { effectiveResources, parsePoll, pollCommand, waitAndReport } from "../../src/remoteDocker/run.ts";
 import { RUN_ID_RE, newRunId } from "../../src/remoteDocker/state.ts";
 
 const whiteale = parseClustersConfig(undefined).clusters.whiteale!;
@@ -135,7 +135,10 @@ test("generated scripts are valid bash and carry the build/test commands", () =>
     job,
     /'\/mnt\/beegfs\/home\/u\/pe-remote-docker\/tools\/woodpecker-slurm\/bin\/wpci-docker-run' -- bash "\$RUN_DIR\/inner\.sh" "\$SCRATCH\/src" "\$RUN_DIR"/,
   );
-  assert.match(job, /trap 'rm -rf "\$SCRATCH"' EXIT/);
+  assert.match(
+    job,
+    /trap 'rm -rf "\$SCRATCH" 2>\/dev\/null; \[ -e "\$SCRATCH" \] && echo "\[pe-remote-docker\] warning/,
+  );
   assert.match(job, /result\.json/);
 });
 
@@ -232,11 +235,103 @@ test("remote path expansion: {user} and ~/ resolve against the remote account; w
   assert.equal(expandRemotePath("/abs/path", who), "/abs/path");
 });
 
-test("pruneCommand removes only old rd-* run directories directly under the workdir", () => {
-  const cmd = pruneCommand("/mnt/beegfs/home/wohlgemuth/pe-remote-docker/runs");
-  assert.equal(
-    cmd,
-    "find '/mnt/beegfs/home/wohlgemuth/pe-remote-docker/runs' -mindepth 1 -maxdepth 1 -type d -name 'rd-*' -mtime +7 -exec rm -rf -- {} + 2>/dev/null || true",
+test("pruneCommand (run with sh on a real tree) keeps live jobs and removes only stale directories", () => {
+  const root = mkdtempSync(join(tmpdir(), "pe-rd-prune-"));
+  const day = 86_400_000;
+  const mk = (name: string, ageDays: number, opts: { result?: boolean; dir?: boolean } = {}) => {
+    const d = join(root, name);
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, "job.log"), "x");
+    if (opts.result) writeFileSync(join(d, "result.json"), "{}");
+    const t = new Date(Date.now() - ageDays * day);
+    utimesSync(d, t, t);
+  };
+  mk("rd-fresh-done", 1, { result: true });
+  mkdirSync(join(root, "rd-old-done", "nested-rd-old"), { recursive: true });
+  mk("rd-old-done", 10, { result: true });
+  mk("rd-live-long", 20); // 20 days old, still running: no result.json
+  mk("rd-abandoned", 40); // older than the longest --time (30 d) and never finished
+  mk("rd-borderline-done", 6, { result: true });
+  mk("other-old", 90, { result: true }); // not an rd-* directory
+  writeFileSync(join(root, "rd-file-old"), "x");
+  utimesSync(join(root, "rd-file-old"), new Date(Date.now() - 90 * day), new Date(Date.now() - 90 * day));
+  const r = spawnSync("sh", ["-c", pruneCommand(root)], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  const left = readdirSync(root).sort();
+  assert.deepEqual(left, ["other-old", "rd-borderline-done", "rd-file-old", "rd-fresh-done", "rd-live-long"]);
+  assert.match(pruneCommand("/w", 3, 9), /-mtime \+9 .*-mtime \+3 /);
+  assert.match(pruneCommand("/w"), /-mtime \+35 .*-mtime \+7 /);
+});
+
+test("job.sh warns instead of silently leaking a scratch dir it cannot remove", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pe-rd-trap-"));
+  // A directory with a non-writable subdirectory holding a file: rm -rf fails as an unprivileged user.
+  const script = `set -u
+SCRATCH="$(mktemp -d ${dir}/pe-rd-XXXXXX)"; mkdir "$SCRATCH/locked"; : > "$SCRATCH/locked/f"; chmod 500 "$SCRATCH/locked"
+${jobScript(plan()).match(/^trap .*$/m)?.[0]}
+exit 0`;
+  const r = spawnSync("sh", ["-c", script], { encoding: "utf8" });
+  const isRoot = process.getuid?.() === 0;
+  if (!isRoot) assert.match(r.stdout, /warning: could not fully remove .*pe-rd-/);
+  spawnSync("chmod", ["-R", "u+w", dir]);
+});
+
+function pollOut(opts: { sq?: string; sacct?: string; result?: boolean; log?: string }): Buffer {
+  return Buffer.from(
+    `SQ:${opts.sq ?? ""}\nSQN:\nSACCT:${opts.sacct ?? ""}\nRESULT:${opts.result ? "yes" : "no"}\n---LOG\n${opts.log ?? ""}`,
   );
-  assert.match(pruneCommand("/w", 3), /-mtime \+3 /);
+}
+
+const waitRec = {
+  runId: "rd-20260101000000-abcd",
+  cluster: "c",
+  ssh: "head",
+  remoteDir: "/w/rd-20260101000000-abcd",
+  commit: "x",
+  dirty: false,
+  submittedAt: "",
+  jobId: "42",
+};
+
+test("waitAndReport gives up when the job left squeue and nothing ever reports it, even if every poll succeeds", async () => {
+  let polls = 0;
+  const calls: string[] = [];
+  const fake = async (_h: string, cmd: string) => {
+    calls.push(cmd);
+    if (cmd.startsWith("echo")) polls++;
+    return { code: 0, stdout: pollOut({}), stderr: "" };
+  };
+  await assert.rejects(
+    waitAndReport(waitRec, 5, false, { ssh: fake, sleep: async () => undefined }),
+    /left the Slurm queue.*status rd-20260101000000-abcd/,
+  );
+  assert.equal(polls, 9, "the 9th consecutive missing poll fails (limit 8)");
+});
+
+test("waitAndReport: squeue showing the job resets the missing counter; failed polls do not consume it", async () => {
+  const script: Array<Buffer | null> = [];
+  for (let i = 0; i < 6; i++) script.push(pollOut({}));
+  script.push(pollOut({ sq: "RUNNING" }));
+  for (let i = 0; i < 6; i++) script.push(pollOut({}), null); // alternate gone / ssh failure
+  script.push(pollOut({ result: true }));
+  const polls: string[] = [];
+  const fake = async (_h: string, cmd: string) => {
+    if (cmd.startsWith("scancel") || cmd.startsWith("cat") || cmd.startsWith("tail"))
+      return { code: 0, stdout: Buffer.from(cmd.startsWith("cat") ? '{"exitCode":0}' : ""), stderr: "" };
+    polls.push(cmd);
+    const next = script.shift();
+    return next === undefined
+      ? { code: 0, stdout: pollOut({ result: true }), stderr: "" }
+      : next === null
+        ? { code: 255, stdout: Buffer.alloc(0), stderr: "x" }
+        : { code: 0, stdout: next, stderr: "" };
+  };
+  const rc = await waitAndReport(waitRec, 5, false, { ssh: fake, sleep: async () => undefined });
+  assert.equal(rc, 0);
+  assert.ok(polls.length >= 19);
+});
+
+test("waitAndReport gives up after too many consecutive ssh failures", async () => {
+  const fake = async () => ({ code: 255, stdout: Buffer.alloc(0), stderr: "down" });
+  await assert.rejects(waitAndReport(waitRec, 5, false, { ssh: fake, sleep: async () => undefined }), /lost contact/);
 });

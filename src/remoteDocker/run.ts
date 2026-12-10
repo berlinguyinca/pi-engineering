@@ -165,65 +165,113 @@ export async function runCommand(opts: RunOptions): Promise<number> {
     return 0;
   }
 
-  const bundle = await createBundle(repoRoot, runId, join(stateDir, "repo.bundle"));
-  note(`${runId}: bundled ${bundle.dirty ? "HEAD + uncommitted changes" : "HEAD"} (${bundle.commit.slice(0, 12)})`);
-  const { plan, cluster } = await buildPlan(opts, repoRoot, runId, bundle.commit, bundle.ref);
-  const jobPath = join(stateDir, "job.sh");
-  const innerPath = join(stateDir, "inner.sh");
-  await writeFile(jobPath, jobScript(plan), { mode: 0o755 });
-  await writeFile(innerPath, innerScript(plan), { mode: 0o755 });
-  // Old run directories (bundle, job log, result.json) would otherwise pile up on BeeGFS.
-  await sshOk(cluster.ssh, `${pruneCommand(dirname(plan.remoteDir))}; mkdir -p ${shq(plan.remoteDir)}`);
-  await scpTo(cluster.ssh, [bundle.bundlePath, jobPath, innerPath], plan.remoteDir);
-  await rm(bundle.bundlePath, { force: true });
-  const sbatch = sbatchCommand(plan);
-  const out = (await sshOk(cluster.ssh, `cd ${shq(plan.remoteDir)} && ${sbatch}`)).trim();
-  const jobId = out.split(";")[0] ?? "";
-  if (!/^\d+$/.test(jobId)) throw new Error(`sbatch did not return a job id: ${JSON.stringify(out)}`);
-  const rec: RunRecord = {
-    runId,
-    cluster: cluster.name,
-    ssh: cluster.ssh,
-    remoteDir: plan.remoteDir,
-    commit: bundle.commit,
-    dirty: bundle.dirty,
-    submittedAt: new Date().toISOString(),
-    jobId,
-    sbatch,
-  };
-  await saveRun(rec);
-  note(`${runId}: submitted job ${jobId} on ${cluster.name} (${sbatch})`);
-  if (opts.detach) {
-    process.stdout.write(
-      `${JSON.stringify({ runId, jobId, cluster: cluster.name, state: "SUBMITTED", logPath: `${cluster.ssh}:${plan.remoteDir}/job.log` })}\n`,
-    );
-    return 0;
+  // Ctrl-C / SIGTERM at any point from here on: if a job id exists, cancel exactly that job.
+  let submitted: { ssh: string; jobId: string } | undefined;
+  const disarm = armCancelOnSignal(() => submitted);
+  try {
+    const bundle = await createBundle(repoRoot, runId, join(stateDir, "repo.bundle"));
+    note(`${runId}: bundled ${bundle.dirty ? "HEAD + uncommitted changes" : "HEAD"} (${bundle.commit.slice(0, 12)})`);
+    const { plan, cluster } = await buildPlan(opts, repoRoot, runId, bundle.commit, bundle.ref);
+    const jobPath = join(stateDir, "job.sh");
+    const innerPath = join(stateDir, "inner.sh");
+    await writeFile(jobPath, jobScript(plan), { mode: 0o755 });
+    await writeFile(innerPath, innerScript(plan), { mode: 0o755 });
+    // Old run directories (bundle, job log, result.json) would otherwise pile up on BeeGFS.
+    await sshOk(cluster.ssh, `${pruneCommand(dirname(plan.remoteDir))}; mkdir -p ${shq(plan.remoteDir)}`);
+    await scpTo(cluster.ssh, [bundle.bundlePath, jobPath, innerPath], plan.remoteDir);
+    await rm(bundle.bundlePath, { force: true });
+    const sbatch = sbatchCommand(plan);
+    const out = (await sshOk(cluster.ssh, `cd ${shq(plan.remoteDir)} && ${sbatch}`)).trim();
+    const jobId = out.split(";")[0] ?? "";
+    if (!/^\d+$/.test(jobId)) throw new Error(`sbatch did not return a job id: ${JSON.stringify(out)}`);
+    submitted = { ssh: cluster.ssh, jobId };
+    try {
+      const rec: RunRecord = {
+        runId,
+        cluster: cluster.name,
+        ssh: cluster.ssh,
+        remoteDir: plan.remoteDir,
+        commit: bundle.commit,
+        dirty: bundle.dirty,
+        submittedAt: new Date().toISOString(),
+        jobId,
+        sbatch,
+      };
+      await saveRun(rec);
+      note(`${runId}: submitted job ${jobId} on ${cluster.name} (${sbatch})`);
+      if (opts.detach) {
+        process.stdout.write(
+          `${JSON.stringify({ runId, jobId, cluster: cluster.name, state: "SUBMITTED", logPath: `${cluster.ssh}:${plan.remoteDir}/job.log` })}\n`,
+        );
+        return 0;
+      }
+      return await waitAndReport(rec, opts.tail ?? 40, true);
+    } catch (err) {
+      // The job exists but this client failed: do not leave it running unattended. Only our own job id.
+      note(`${runId}: ${(err as Error).message}; cancelling job ${jobId}`);
+      await scancelOwn(submitted);
+      throw err;
+    }
+  } finally {
+    disarm();
   }
-  return waitAndReport(rec, opts.tail ?? 40, true);
 }
 
-/** Poll until the job ends, streaming new log lines to stderr; Ctrl-C / SIGTERM scancels only this job. */
-export async function waitAndReport(rec: RunRecord, tailLines: number, stream: boolean): Promise<number> {
-  const jobId = rec.jobId as string;
-  let cancelled = false;
+/** Best-effort `scancel` of the one job this run submitted; never throws. */
+async function scancelOwn(job: { ssh: string; jobId: string }, sshFn: typeof ssh = ssh): Promise<void> {
+  await sshFn(job.ssh, `scancel ${shq(job.jobId)}`, 20_000).catch(() => undefined);
+}
+
+/** On SIGINT/SIGTERM cancel the submitted job (if any) and exit. Returns the disposer. */
+function armCancelOnSignal(current: () => { ssh: string; jobId: string } | undefined): () => void {
+  let fired = false;
   const onSignal = (sig: NodeJS.Signals) => {
-    if (cancelled) return;
-    cancelled = true;
-    note(`${sig}: cancelling job ${jobId} (only this run's job)`);
-    void ssh(rec.ssh, `scancel ${shq(jobId)}`).finally(() => process.exit(sig === "SIGINT" ? 130 : 143));
+    if (fired) return;
+    fired = true;
+    const job = current();
+    if (job) note(`${sig}: cancelling job ${job.jobId} (only this run's job)`);
+    void (job ? scancelOwn(job) : Promise.resolve()).finally(() => process.exit(sig === "SIGINT" ? 130 : 143));
   };
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
+  return () => {
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+  };
+}
+
+export interface WaitDeps {
+  ssh?: typeof ssh;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/** Consecutive failed polls tolerated, and polls with the job in neither squeue nor accounting nor result.json. */
+const MAX_LOST_POLLS = 20;
+const MAX_MISSING_POLLS = 8;
+
+/** Poll until the job ends, streaming new log lines to stderr; Ctrl-C / SIGTERM scancels only this job. */
+export async function waitAndReport(
+  rec: RunRecord,
+  tailLines: number,
+  stream: boolean,
+  deps: WaitDeps = {},
+): Promise<number> {
+  const jobId = rec.jobId as string;
+  const run = deps.ssh ?? ssh;
+  const nap = deps.sleep ?? sleep;
+  const disarm = armCancelOnSignal(() => ({ ssh: rec.ssh, jobId }));
   let offset = 0;
   let delay = 2000;
-  let lostPolls = 0;
+  let lostPolls = 0; // consecutive ssh/poll failures
+  let missingPolls = 0; // polls since squeue last showed the job, with no sacct/result evidence
   let last: PollState | undefined;
   try {
     for (;;) {
-      const r = await ssh(rec.ssh, pollCommand(jobId, rec.remoteDir, offset), 45_000).catch(() => undefined);
+      const r = await run(rec.ssh, pollCommand(jobId, rec.remoteDir, offset), 45_000).catch(() => undefined);
       if (!r || r.code !== 0) {
-        if (++lostPolls > 20) throw new Error(`lost contact with ${rec.ssh} while waiting for job ${jobId}`);
-        await sleep(delay);
+        if (++lostPolls > MAX_LOST_POLLS)
+          throw new Error(`lost contact with ${rec.ssh} while waiting for job ${jobId}`);
+        await nap(delay);
         continue;
       }
       lostPolls = 0;
@@ -237,21 +285,24 @@ export async function waitAndReport(rec: RunRecord, tailLines: number, stream: b
       const sacctState = p.sacct.split("|")[0] ?? "";
       if (p.squeueState === "") {
         if (p.hasResult || TERMINAL.test(sacctState)) break;
-        if (++lostPolls > 8) break; // job left the queue and accounting never reported it
-      }
-      await sleep(delay);
+        if (++missingPolls > MAX_MISSING_POLLS) {
+          throw new Error(
+            `job ${jobId} left the Slurm queue but neither accounting nor result.json reported an outcome (${rec.ssh}:${rec.remoteDir}); check with: pe-remote-docker status ${rec.runId}`,
+          );
+        }
+      } else missingPolls = 0;
+      await nap(delay);
     }
   } finally {
-    process.off("SIGINT", onSignal);
-    process.off("SIGTERM", onSignal);
+    disarm();
   }
-  return report(rec, last, tailLines);
+  return report(rec, last, tailLines, run);
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function fetchResult(rec: RunRecord): Promise<Record<string, unknown> | undefined> {
-  const r = await ssh(rec.ssh, `cat ${shq(`${rec.remoteDir}/result.json`)} 2>/dev/null`);
+async function fetchResult(rec: RunRecord, run: typeof ssh): Promise<Record<string, unknown> | undefined> {
+  const r = await run(rec.ssh, `cat ${shq(`${rec.remoteDir}/result.json`)} 2>/dev/null`);
   if (r.code !== 0 || r.stdout.length === 0) return undefined;
   try {
     return JSON.parse(r.stdout.toString()) as Record<string, unknown>;
@@ -262,8 +313,8 @@ async function fetchResult(rec: RunRecord): Promise<Record<string, unknown> | un
 
 const realNode = (n?: string) => (n && !/^(None assigned|\(null\)|None)$/i.test(n) ? n : null);
 
-export async function summarize(rec: RunRecord, p?: PollState): Promise<RunSummary> {
-  const result = await fetchResult(rec);
+export async function summarize(rec: RunRecord, p?: PollState, run: typeof ssh = ssh): Promise<RunSummary> {
+  const result = await fetchResult(rec, run);
   const [sacctState, sacctExit, sacctNode] = (p?.sacct ?? "").split("|");
   const num = (v: unknown) => (typeof v === "number" ? v : null);
   const str = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
@@ -285,10 +336,10 @@ export async function summarize(rec: RunRecord, p?: PollState): Promise<RunSumma
   };
 }
 
-async function report(rec: RunRecord, p: PollState | undefined, tailLines: number): Promise<number> {
-  const summary = await summarize(rec, p);
+async function report(rec: RunRecord, p: PollState | undefined, tailLines: number, run: typeof ssh): Promise<number> {
+  const summary = await summarize(rec, p, run);
   process.stdout.write(`${JSON.stringify(summary)}\n`);
-  const tail = await ssh(rec.ssh, `tail -n ${tailLines} ${shq(`${rec.remoteDir}/job.log`)} 2>/dev/null`);
+  const tail = await run(rec.ssh, `tail -n ${tailLines} ${shq(`${rec.remoteDir}/job.log`)} 2>/dev/null`);
   process.stdout.write(
     `--- last ${tailLines} log lines (full log: pe-remote-docker logs ${rec.runId}) ---\n${tail.stdout.toString()}`,
   );

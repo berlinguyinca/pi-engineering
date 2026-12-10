@@ -1,11 +1,12 @@
 /**
  * Auto-trigger for `pe-remote-docker`: guide, never block.
  *
- * - `tool_result` (bash): when the command ran docker/compose/buildx and the output shows Docker
- *   is unavailable, append a guidance block to the result. The call itself is never refused or rewritten.
+ * - `tool_result` (bash): when a failed (isError) bash command ran the local docker client and the output shows
+ *   Docker is unavailable, append a guidance block to the result. The call itself is never refused or rewritten.
  * - `before_agent_start`: when the prompt is about building/testing Docker images or containers and a
- *   once-per-session local probe (`docker info`, 3 s timeout; it only queries, it starts nothing) says Docker
- *   is unavailable, return an advisory message.
+ *   local probe (`docker info`, 3 s timeout; it only queries, it starts nothing) says Docker is definitely
+ *   unavailable, return an advisory message, at most once per session. Definite probe results are cached; a timeout
+ *   or odd failure is re-probed after 5 minutes.
  *
  * Event shapes: pi-coding-agent `dist/core/extensions/types.d.ts` (`BashToolResultEvent`, `ToolResultEventResult`,
  * `BeforeAgentStartUserEvent`, `BeforeAgentStartEventResult`).
@@ -21,63 +22,90 @@ import {
   isDockerBuildPrompt,
 } from "./classify.ts";
 
-export type DockerProbe = () => Promise<boolean>;
+/**
+ * "available" and "unavailable" are definite (cached for the session); "unknown" (timeout, hang, odd failure such
+ * as permission denied) is never trusted and is re-probed after PROBE_TTL_MS. Plain booleans are accepted from
+ * custom probes: true is "available", false "unavailable".
+ */
+export type DockerState = "available" | "unavailable" | "unknown";
+export type DockerProbe = () => Promise<DockerState | boolean>;
 
-/** True when `docker info` succeeds within the timeout. Missing binary, hang or non-zero exit all mean unavailable. */
-export function probeLocalDocker(timeoutMs = 3000, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+/** How long an "unknown" probe outcome is remembered before probing again. */
+export const PROBE_TTL_MS = 5 * 60_000;
+
+/**
+ * Run `docker info` locally (it only queries). Success is available; a missing binary or a daemon/socket that is
+ * absent is unavailable; a timeout or any other failure is unknown.
+ */
+export function probeLocalDocker(timeoutMs = 3000, env: NodeJS.ProcessEnv = process.env): Promise<DockerState> {
   return new Promise((resolve) => {
     let settled = false;
-    const done = (ok: boolean) => {
+    const done = (state: DockerState) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve(ok);
+      resolve(state);
     };
-    const child = spawn("docker", ["info"], { stdio: "ignore", env });
+    const child = spawn("docker", ["info"], { stdio: ["ignore", "ignore", "pipe"], env });
+    let stderr = "";
+    child.stderr?.on("data", (d: Buffer) => {
+      if (stderr.length < 4096) stderr += d.toString();
+    });
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
-      done(false);
+      done("unknown");
     }, timeoutMs);
-    child.on("error", () => done(false));
-    child.on("exit", (code) => done(code === 0));
+    child.on("error", (err: NodeJS.ErrnoException) => done(err.code === "ENOENT" ? "unavailable" : "unknown"));
+    child.on("close", (code) =>
+      done(code === 0 ? "available" : dockerUnavailableInOutput(stderr) ? "unavailable" : "unknown"),
+    );
   });
 }
 
 export interface RemoteDockerGuidanceOptions {
   probe?: DockerProbe;
   env?: NodeJS.ProcessEnv;
+  /** Clock for the unknown-outcome TTL (tests). */
+  now?: () => number;
 }
 
 export function registerRemoteDockerGuidance(pi: ExtensionAPI, options: RemoteDockerGuidanceOptions = {}): void {
   const env = options.env ?? process.env;
   if (/^(0|false|off|no)$/i.test(env.PI_ENG_REMOTE_DOCKER_GUIDANCE ?? "")) return;
   const probe = options.probe ?? (() => probeLocalDocker(3000, env));
-  let probed: Promise<boolean> | undefined;
-  let advised = 0;
-  const dockerAvailable = () => {
-    probed ??= probe().catch(() => false);
-    return probed;
+  const now = options.now ?? Date.now;
+  let definite: Promise<"available" | "unavailable"> | undefined;
+  let unknownAt: number | undefined;
+  let advised = false;
+  const dockerState = async (): Promise<DockerState> => {
+    if (definite) return definite;
+    if (unknownAt !== undefined && now() - unknownAt < PROBE_TTL_MS) return "unknown";
+    const raw = await probe().catch((): DockerState => "unknown");
+    const state: DockerState = raw === true ? "available" : raw === false ? "unavailable" : raw;
+    if (state === "unknown") unknownAt = now();
+    else definite = Promise.resolve(state);
+    return state;
   };
 
   pi.on("tool_result", (event) => {
-    if (event.toolName !== "bash") return;
+    if (event.toolName !== "bash" || !event.isError) return;
     const command = (event.input as { command?: unknown }).command;
     if (typeof command !== "string" || !invokesDocker(command)) return;
     const text = event.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
     if (!dockerUnavailableInOutput(text)) return;
-    // The session now knows local Docker is down; no probe needed for later prompts.
-    probed = Promise.resolve(false);
+    // Output text only decides whether to append guidance; it never changes what the probe knows.
     return { content: [...event.content, { type: "text" as const, text: `\n\n${REMOTE_DOCKER_TOOL_GUIDANCE}` }] };
   });
 
   pi.on("before_agent_start", async (event) => {
-    if (event.messageType !== "user" || !isDockerBuildPrompt(event.prompt)) return;
-    if (await dockerAvailable()) return;
+    if (advised || event.messageType !== "user" || !isDockerBuildPrompt(event.prompt)) return;
+    if ((await dockerState()) !== "unavailable") return;
+    advised = true; // once per session: later docker-ish prompts are not nagged
     return {
       message: {
         customType: "pi-engineering:remote-docker",
         content: REMOTE_DOCKER_PROMPT_GUIDANCE,
-        display: advised++ === 0,
+        display: true,
       },
     };
   });
