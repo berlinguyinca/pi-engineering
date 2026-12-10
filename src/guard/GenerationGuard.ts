@@ -88,16 +88,17 @@ export function splitCompleteSentences(text: string): string[] {
 // ─── Repeating-unit detection ────────────────────────────────────────────────
 
 /** Characters of recent text inspected for a repeating unit. */
-export const REPEAT_TAIL_CHARS = 512;
-/** Longest repeating unit detected; the tail then holds at least 8 repeats. */
+export const REPEAT_TAIL_CHARS = 1024;
+/** Longest repeating unit detected; the tail then holds at least 16 repeats. */
 export const REPEAT_MAX_PERIOD = 64;
 /** How many new characters must arrive between two tail scans. */
 const REPEAT_SCAN_STRIDE = 32;
 
 /**
  * Smallest period `p` (1..REPEAT_MAX_PERIOD) such that the whole `tail` is `p`-periodic and
- * the repeating unit holds at least two distinct non-whitespace characters, or
- * `null`. Runs of one character (rules, padding) are deliberately ignored.
+ * the repeating unit holds at least two distinct letters or digits, or `null`.
+ * Punctuation-only units (rules, `-=-=`, `─┼─`) and units with one alphanumeric
+ * (`0, 0, 0,`, padding) are deliberately ignored: they are legitimate output.
  */
 export function findRepeatingUnit(tail: string): string | null {
   if (tail.length < REPEAT_TAIL_CHARS) return null;
@@ -112,7 +113,7 @@ export function findRepeatingUnit(tail: string): string | null {
     }
     if (!periodic) continue;
     const unit = tail.slice(tail.length - p);
-    if (new Set(unit.replace(/\s/g, "")).size >= 2) return unit;
+    if (new Set(unit.match(/[\p{L}\p{N}]/gu) ?? []).size >= 2) return unit;
   }
   return null;
 }

@@ -489,7 +489,7 @@ test("repeated_text: aborts a short repeating unit with no sentence terminators"
   const { decision, fedChars } = feedChunked(guard, "ual".repeat(5000));
   assert.equal(decision.abort, true);
   assert.equal(decision.reason, "repeated_text");
-  assert.ok(fedChars < 1500, `aborted after ${fedChars} chars, expected well under the 48k no-progress backstop`);
+  assert.ok(fedChars < 2500, `aborted after ${fedChars} chars, expected well under the 48k no-progress backstop`);
 });
 
 test("repeated_text: aborts a digit-noise loop (period > 3)", () => {
@@ -506,10 +506,17 @@ test("repeated_text: detects a loop that begins after healthy prose", () => {
   assert.equal(decision.reason, "repeated_text");
 });
 
-test("repeated_text: does not fire on a long horizontal rule or table border", () => {
-  const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
-  const { decision } = feedChunked(guard, `${"─".repeat(120)}\n| a | b |\n${"-".repeat(120)}\n`);
-  assert.equal(decision.abort, false);
+test("repeated_text: does not fire on long rules, table borders or zero-filled literals", () => {
+  const cases = [
+    "─".repeat(3000),
+    "─────┼".repeat(500),
+    "-=".repeat(1500),
+    "0, ".repeat(1000),
+  ];
+  for (const text of cases) {
+    const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
+    assert.equal(feedChunked(guard, text).decision.abort, false, text.slice(0, 12));
+  }
 });
 
 test("repeated_text: does not fire on varied long prose", () => {
