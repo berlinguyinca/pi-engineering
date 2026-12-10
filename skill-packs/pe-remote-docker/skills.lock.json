@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "skills": {
+    "@pi_engineering/pe-remote-docker": {
+      "version": "0.1.0",
+      "integrity": "sha512-qD7i7ua3TgyVbON8330fofY/I28EXas/8PEPz1gsM0fQ39ZQBC7sGzfYaOZZ/VcM/k9GhOVSiorGar59F3Dx4w==",
+      "resolved": ""
+    }
+  }
+}

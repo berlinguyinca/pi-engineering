@@ -1,0 +1,15 @@
+{
+  "manifestVersion": 1,
+  "name": "pe-remote-docker-skill-pack",
+  "version": "0.1.0",
+  "files": {
+    "package.json": {
+      "sha256": "434d97f802c6ce50101d87735cf3748d2b255e608e6bda29664a5d509df81ff1",
+      "sha512": "sha512-NryUEH2pwKWrLYKImqUEa+Fuc3fNKsUd1luiM4Crvfs0jwGYcyUuaHuv+os3JMt3mrlo1LxG+NSO54VO4vkmzw=="
+    },
+    "skills/pe-remote-docker/SKILL.md": {
+      "sha256": "0e69792ca7b49adf48267bae086a79d67b8a4ca992e8a7756c8313e91faa9080",
+      "sha512": "sha512-l+6U2xuk4iOeP+kCnI/Y5LQ8v4aQGt65WnQhM3w2SNCUA3FUjKD6TWSHZWA78hJxZFhFceIC1EDB9jaXUAX9ww=="
+    }
+  }
+}
