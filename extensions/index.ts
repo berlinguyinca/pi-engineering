@@ -844,8 +844,6 @@ export default function (pi: ExtensionAPI) {
   if (typeof pi.on === "function") registerTerminalRefusalGuard(pi);
   registerModelTabs(pi);
   registerInteractiveMemory(pi);
-  // Elide old bulky history on each request (stepped, so provider prefix caches survive).
-  registerHistoryTrim(pi);
   // priorart is a required EXTERNAL dependency (see
   // docs/specs/pi-engineering/support/EXTERNAL_TOOLS_AND_OWNERSHIP.md). Ensure its
   // binary + config + mcp.json registration on every session start. Best-effort and
@@ -2821,6 +2819,12 @@ ${RECOVERY_PROMPT}`;
     },
     sessionGuardActive: inferweave !== null,
   });
+  // History trimming must run AFTER the planner's session-handoff projection:
+  // pi chains `context` handlers in registration order, and the projection drops
+  // pre-handoff messages by fingerprinting their exact bytes. A message trimmed
+  // first no longer matches, and the transcript the handoff hides would be sent
+  // again beside its summary.
+  registerHistoryTrim(pi);
 
   pi.registerCommand("mission", {
     description:

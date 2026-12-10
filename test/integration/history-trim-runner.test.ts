@@ -66,3 +66,33 @@ test("emitContext trims old history, keeps the recent window, and does not touch
     await pi.close();
   }
 });
+
+test("trimming runs after the session-handoff projection, so a handoff still hides the old transcript", async () => {
+  // Regression: trim registered before the planner's `context` handler rewrote pre-handoff
+  // messages first; the projection fingerprints exact bytes, so trimmed messages no longer
+  // matched and the hidden transcript was sent again beside the handoff summary.
+  delete process.env.PI_HISTORY_TRIM_ENABLED;
+  const pi = await startPiSession({ factories: [(api: never) => legacyFactory(api)] });
+  try {
+    const manager = (pi.session as unknown as { sessionManager: any }).sessionManager;
+    // > 40k chars of elidable content before the marker, well outside the keep window.
+    for (const message of history(30)) manager.appendMessage(message);
+    manager.appendCustomEntry("engineering-session-handoff", { rendered: "bounded handoff summary" });
+    // Enough successor work that the pre-marker region is far outside the keep window.
+    manager.appendMessage({
+      role: "user",
+      content: [{ type: "text", text: "continue after handoff" }],
+      timestamp: 900,
+    });
+    const runner = pi.session.extensionRunner as unknown as { emitContext(m: unknown[]): Promise<any[]> };
+    const out = await runner.emitContext(manager.buildSessionContext().messages);
+    const sent = JSON.stringify(out);
+    assert.match(sent, /Session handoff \(earlier transcript retained on disk\)/);
+    assert.match(sent, /bounded handoff summary/);
+    assert.doesNotMatch(sent, /src\/f0\.ts/, "a pre-handoff write leaked into the request");
+    assert.doesNotMatch(sent, /elided by pi-engineering/, "hidden messages must be dropped, not trimmed and resent");
+    assert.match(sent, /continue after handoff/);
+  } finally {
+    await pi.close();
+  }
+});
