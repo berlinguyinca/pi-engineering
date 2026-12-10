@@ -153,8 +153,8 @@ test("gives up at the horizon", () => {
   assert.ok(h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL })?.continue);
   h.advance(11 * 60_000);
   assert.equal(h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL }), undefined);
-  // The episode is over: the next failure starts a fresh one.
-  assert.ok(h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL })?.continue);
+  // Giving up is not progress: the episode stays spent until a turn produces output.
+  assert.equal(h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL }), undefined);
 });
 
 test("gives up after maxAttempts so a hard failure cannot spin", () => {
@@ -162,8 +162,30 @@ test("gives up after maxAttempts so a hard failure cannot spin", () => {
   const results = Array.from({ length: 5 }, () => h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL }));
   assert.deepEqual(
     results.map((r) => r?.continue === true),
-    [true, true, true, false, true],
+    [true, true, true, false, false],
   );
+});
+
+test("a give-up does not restart the budget on the next retry; a new session does", () => {
+  // The incident: the turn settled on the give-up, agent_settled reset the
+  // episode, and the next re-prompt got a whole new 150 attempts / 12 hours.
+  const h = harness({ maxAttempts: 2 });
+  const hooks: Record<string, () => void> = {};
+  h.handler.register({
+    on: (name: string, fn: never) => {
+      hooks[name] = fn as () => void;
+    },
+  });
+  assert.equal(hooks.agent_settled, undefined);
+  for (let i = 0; i < 2; i++) h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL });
+  assert.equal(h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL }), undefined);
+  for (let i = 0; i < 10; i++) {
+    assert.equal(h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL }), undefined);
+  }
+  assert.equal(h.owed.length, 2);
+  // A new or resumed session is a new episode.
+  hooks.session_start?.();
+  assert.ok(h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL })?.continue);
 });
 
 test("a completed turn resets the episode", () => {
@@ -190,11 +212,11 @@ test("a successful assistant message ends the episode, mid-run", () => {
   assert.equal(h.owed.at(-1)!.delayMs, 60_000);
 });
 
-test("registers the settle, settled and message_end hooks", () => {
+test("registers the settle, message_end and session_start hooks", () => {
   const h = harness();
   const seen: string[] = [];
   h.handler.register({ on: (name: string) => void seen.push(name) });
-  assert.deepEqual(seen, ["agent_before_settle", "agent_settled", "message_end"]);
+  assert.deepEqual(seen, ["agent_before_settle", "session_start", "message_end"]);
 });
 
 test("a model switch starts a fresh budget", () => {
@@ -247,6 +269,130 @@ test("the horizon follows the shared PI_GATEWAY_MAX_ELAPSED_MS window", () => {
     resolveSettleRecovery({ PI_GATEWAY_MAX_ELAPSED_MS: "600000", PI_SETTLE_RECOVERY_HORIZON_MS: "5000" }).horizonMs,
     5_000,
   );
+});
+
+// ─── Instant, empty, identical failures ────────────────────────────────────
+
+const instantFail = (errorMessage: string, durationMs = 150) => ({
+  ...fail(errorMessage),
+  usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 },
+  durationMs,
+});
+
+function instantHarness(options: Partial<ConstructorParameters<typeof SettleRecovery>[1]> = {}) {
+  const decisions: RecoveryDecision[] = [];
+  const handler = new SettleRecovery(
+    { owe: () => {}, isPaced: () => true, hasPendingWait: () => false, onDecision: (d) => decisions.push(d) },
+    { random: () => 0, ...options },
+  );
+  const run = (message: Record<string, unknown>) =>
+    handler.onBeforeSettle(
+      {
+        outcome: "error" as const,
+        entries: [] as unknown[],
+        context: { contextEntries: [{ sourceEntry: { id: "e1" }, messages: [message as never] }] },
+      },
+      { model: MODEL },
+    );
+  return { handler, decisions, run };
+}
+
+test("five identical instant empty failures are a deterministic fault: give up", () => {
+  const h = instantHarness();
+  const text = "Stream ended without finish_reason";
+  const results = Array.from({ length: 5 }, () => h.run(instantFail(text)));
+  assert.deepEqual(
+    results.map((r) => r?.continue === true),
+    [true, true, true, true, false],
+  );
+  const gave = h.decisions.filter((d) => d.action === "giveup");
+  assert.equal(gave.length, 1);
+  assert.match(gave[0]!.kind, /deterministic upstream fault/);
+  assert.equal(gave[0]!.error, text);
+});
+
+test("a different error text, a slow turn or output breaks the instant streak", () => {
+  const h = instantHarness();
+  for (let i = 0; i < 4; i++) h.run(instantFail("Stream ended without finish_reason"));
+  assert.ok(h.run(instantFail("Stream ended without finish_reason (alt)"))?.continue);
+  for (let i = 0; i < 3; i++) h.run(instantFail("Stream ended without finish_reason"));
+  assert.ok(h.run(instantFail("Stream ended without finish_reason", 30_000))?.continue);
+  for (let i = 0; i < 3; i++) h.run(instantFail("Stream ended without finish_reason"));
+  assert.ok(h.run(instantFail("Stream ended without finish_reason"))?.continue === true);
+});
+
+test("a real session entry (2026-12-08 incident) is recognised as instant and empty", () => {
+  // Verbatim shape of the assistant entry Pi wrote in ~/.pi/agent/sessions, durationMs included.
+  const entry = JSON.parse(
+    '{"role":"assistant","content":[],"api":"openai-completions","provider":"metabolomics","model":"qwen4","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"error","timestamp":1796771018378,"errorMessage":"Stream ended without finish_reason","durationMs":190,"thinkingLevel":"medium"}',
+  );
+  const h = instantHarness();
+  const results = Array.from({ length: 5 }, () => h.run(entry));
+  assert.deepEqual(
+    results.map((r) => r?.continue === true),
+    [true, true, true, true, false],
+  );
+});
+
+test("failures with no duration, or with tokens spent, are never instant", () => {
+  const text = "Stream ended without finish_reason";
+  const noDuration = instantHarness();
+  const { durationMs: _d, ...bare } = instantFail(text);
+  for (let i = 0; i < 20; i++) assert.equal(noDuration.run(bare)?.continue, true);
+  const spent = instantHarness();
+  for (let i = 0; i < 20; i++) {
+    assert.equal(spent.run({ ...instantFail(text), usage: { input: 10, output: 0, totalTokens: 10 } })?.continue, true);
+  }
+});
+
+test("genuine outages are never classed as deterministic, however fast they fail", () => {
+  for (const text of [
+    "502 <html>\r\n<head><title>502 Bad Gateway</title></head>",
+    "Connection error. ENOTFOUND llm.example.org",
+    "Request timed out.",
+    '529 {"type":"error","error":{"type":"overloaded_error"}}',
+    "522 Connection timed out",
+    "fetch failed",
+    "read ENETUNREACH",
+    "Service Unavailable",
+    ALTERNATE_MODEL_SWITCHING,
+    QUEUE_TIMEOUT,
+    ADVISED_429,
+  ]) {
+    const h = instantHarness();
+    const results = Array.from({ length: 12 }, () => h.run(instantFail(text)));
+    assert.ok(
+      results.every((r) => r?.continue === true),
+      text.slice(0, 40),
+    );
+  }
+});
+
+test("the instant-failure limit is configurable and 0 turns it off", () => {
+  const two = instantHarness({ maxInstantFailures: 2 });
+  assert.equal(two.run(instantFail("Stream ended without finish_reason"))?.continue, true);
+  assert.equal(two.run(instantFail("Stream ended without finish_reason")), undefined);
+  const off = instantHarness({ maxInstantFailures: 0 });
+  for (let i = 0; i < 20; i++) assert.equal(off.run(instantFail("Stream ended without finish_reason"))?.continue, true);
+  const o = resolveSettleRecovery({
+    PI_SETTLE_RECOVERY_INSTANT_FAILURES: "3",
+    PI_SETTLE_RECOVERY_INSTANT_MAX_MS: "500",
+  });
+  assert.equal(o.maxInstantFailures, 3);
+  assert.equal(o.instantFailureMaxMs, 500);
+  assert.equal(resolveSettleRecovery({}).maxInstantFailures, 5);
+});
+
+test("the deterministic give-up reaches the operator as a warning notice", () => {
+  const seen: Array<{ key?: string; level?: string }> = [];
+  const off = setTelemetrySink((n) => seen.push(n));
+  try {
+    const h = instantHarness({ maxInstantFailures: 1 });
+    h.run(instantFail("Stream ended without finish_reason"));
+  } finally {
+    off();
+  }
+  assert.equal(seen.find((n) => n.key === "settle-recovery:giveup")?.level, "warning");
 });
 
 test("PI_SETTLE_RECOVERY=0 turns the handler off", () => {

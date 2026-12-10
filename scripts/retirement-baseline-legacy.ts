@@ -19,7 +19,7 @@
  * Fail-closed: missing gateway env exits 2; any failed fixture exits 1.
  */
 
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import process from "node:process";
@@ -34,8 +34,18 @@ export interface LegacyFixture {
 /** Must stay byte-identical in purpose to BENCHMARK_FIXTURES in retirement-benchmark.ts. */
 export const LEGACY_FIXTURES: LegacyFixture[] = [
   { id: "trivial-hello", description: "Trivial task for smoke testing", goal: "Print hello world", risk: "low" },
-  { id: "code-generation", description: "Generate a simple function", goal: "Write a TypeScript function that adds two numbers", risk: "low" },
-  { id: "multi-step-refactor", description: "Multi-step code refactoring task", goal: "Refactor a module to use functional patterns", risk: "medium" },
+  {
+    id: "code-generation",
+    description: "Generate a simple function",
+    goal: "Write a TypeScript function that adds two numbers",
+    risk: "low",
+  },
+  {
+    id: "multi-step-refactor",
+    description: "Multi-step code refactoring task",
+    goal: "Refactor a module to use functional patterns",
+    risk: "medium",
+  },
 ];
 
 export interface LegacyRow {
@@ -120,7 +130,11 @@ async function main(): Promise<number> {
   );
   await write(
     join(agentDir, "settings.json"),
-    JSON.stringify({ defaultProvider: gateway.provider, defaultModel: gateway.modelId, enabledModels: [`${gateway.provider}/*`] }),
+    JSON.stringify({
+      defaultProvider: gateway.provider,
+      defaultModel: gateway.modelId,
+      enabledModels: [`${gateway.provider}/*`],
+    }),
     0o600,
   );
   delete process.env.PI_BENCH_GATEWAY_API_KEY;
@@ -218,7 +232,8 @@ async function main(): Promise<number> {
       row = {
         task_id: fixture.id,
         path: "mission",
-        status: outcome.exitStatus === "completed" ? "succeeded" : outcome.exitStatus === "canceled" ? "canceled" : "failed",
+        status:
+          outcome.exitStatus === "completed" ? "succeeded" : outcome.exitStatus === "canceled" ? "canceled" : "failed",
         duration_ms: Date.now() - startedAt,
         tokens_input: typeof usage.input === "number" ? usage.input : null,
         tokens_output: typeof usage.output === "number" ? usage.output : null,
@@ -247,7 +262,9 @@ async function main(): Promise<number> {
     }
     rows.push(row);
     if (row.status !== "succeeded") anyFailed = true;
-    console.log(`  ${row.status === "succeeded" ? "✓" : "✗"} ${row.status} in ${row.duration_ms}ms, tokens=${row.tokens_total ?? "n/a"}, tool_calls=${row.tool_calls ?? "n/a"}`);
+    console.log(
+      `  ${row.status === "succeeded" ? "✓" : "✗"} ${row.status} in ${row.duration_ms}ms, tokens=${row.tokens_total ?? "n/a"}, tool_calls=${row.tool_calls ?? "n/a"}`,
+    );
     if (row.error !== null) console.log(`    error: ${row.error}`);
   }
 
