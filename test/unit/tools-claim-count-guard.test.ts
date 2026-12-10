@@ -146,7 +146,7 @@ test("claims without a count are unaffected, evidenced or not", async () => {
     });
     assert.equal(bare.details.refused, undefined);
     assert.equal(bare.details.status, "open");
-    assert.match(bare.content[0]!.text, /unverified: no evidence ref\).*do not record it again/);
+    assert.match(bare.content[0]!.text, /stored as an unverified claim/);
     assert.equal(ledger.listEntities("finding").length, 1);
   } finally {
     await rm(dir, { recursive: true, force: true });

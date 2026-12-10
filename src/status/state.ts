@@ -11,6 +11,8 @@
  * throughput tracker.
  */
 
+import type { ContextMeterStatus } from "../context/composition.ts";
+
 export type ThroughputPhase = "idle" | "streaming" | "waiting" | "unavailable";
 
 export interface ThroughputState {
@@ -89,9 +91,12 @@ export interface HarnessStatusState {
   /**
    * Context window accounting for the active model: what the session occupies
    * and the window the capability layer resolved for it (never the largest
-   * window some backend happens to have). Rendered as `ctx 143k/262k 55%`.
+   * window some backend happens to have). Rendered as the context meter
+   * `▕██████░░░░▏ 55% 143k/262k`.
    */
   context?: ContextWindowStatus;
+  /** Precomputed cache rate and top token consumers, shown beside the meter. */
+  meter?: ContextMeterStatus;
   /** Live throughput telemetry. */
   throughput: ThroughputState;
 }
