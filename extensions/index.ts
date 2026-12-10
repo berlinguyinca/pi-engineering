@@ -1275,7 +1275,7 @@ export default function (pi: ExtensionAPI) {
     registerPrimaryWorktreeGuard(pi as never, () => process.cwd());
     // Delivery gate (src/delivery; docs/usage.md, "Delivery gate"): blocks stand-in code,
     // hand-patched deploys, stripped dependencies, invented git identities and report files,
-    // and refuses an unbacked "done" at settle. PI_DELIVERY_GATE=off|audit_only (default)|enforce.
+    // and refuses an unbacked "done" at settle. PI_DELIVERY_GATE=off|audit_only|guide (default; enforce is an alias).
     registerDeliveryGate(pi as never, deliveryGateFromEnv(), () => process.cwd());
     // A model the operator marked review-only must not implement (#727): while
     // this session's LIVE model is in `models.review_only`, its own mutating

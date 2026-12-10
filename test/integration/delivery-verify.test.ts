@@ -323,8 +323,41 @@ describe("registered gate: hook semantics from the review", () => {
       input: { command: "npm test" },
       isError: false,
     });
-    const v = (await host.settle("Deployment complete.")) as { entries?: Array<{ content: string }> };
-    assert.match(v?.entries?.at(-1)?.content ?? "", /after your last change/);
+  });
+
+  it("a test run called before a write is stale even when its result arrives after the write", async () => {
+    const proj = await mkdtemp(join(tmpdir(), "pe-order-"));
+    await writeFile(join(proj, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
+    const host = new Host();
+    registerDeliveryGate(host, { mode: "guide", maxRounds: 3, logPath: join(proj, "order.jsonl") }, () => proj);
+    await host.emit("before_agent_start", { prompt: "fix the parser bug in b.py" });
+    await host.emit("tool_call", { toolCallId: "t1", toolName: "bash", input: { command: "npm test" } });
+    await host.emit("tool_call", {
+      toolCallId: "w1",
+      toolName: "write",
+      input: { path: join(proj, "b.py"), content: "y=2" },
+    });
+    // The test ran against the code from before the write; its result is delivered after it.
+    await host.emit("tool_result", {
+      toolCallId: "t1",
+      toolName: "bash",
+      input: { command: "npm test" },
+      isError: false,
+    });
+    const stale = (await host.settle("Fixed.")) as { entries?: Array<{ content: string }> };
+    assert.match(stale?.entries?.at(-1)?.content ?? "", /local tests were not run after your last code change/);
+
+    // A test that is called after the write is fresh: that problem is gone.
+    await host.emit("tool_call", { toolCallId: "t2", toolName: "bash", input: { command: "npm test" } });
+    await host.emit("tool_result", {
+      toolCallId: "t2",
+      toolName: "bash",
+      input: { command: "npm test" },
+      isError: false,
+    });
+    const fresh = (await host.settle("Fixed.")) as { entries?: Array<{ content: string }> } | undefined;
+    assert.doesNotMatch(fresh?.entries?.at(-1)?.content ?? "", /local tests were not run/);
+    await rm(proj, { recursive: true, force: true });
   });
 
   it("verify_stubs fails on a missing path and refuses option-like hosts", async () => {

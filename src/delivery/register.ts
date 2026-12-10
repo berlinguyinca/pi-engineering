@@ -15,7 +15,7 @@
  *  - tools: verify_web, verify_deploy, verify_stubs, verify_ci. Only these (and real
  *    build/test runs) produce evidence; the model cannot mark anything verified by saying so.
  *
- * audit_only (the default) only records what guide would have said, and shows the operator
+ * audit_only (opt-in; guide is the default) only records what guide would have said, and shows the operator
  * a one-line notice, without changing anything the agent sees.
  */
 import { appendFile, mkdir } from "node:fs/promises";
