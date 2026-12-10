@@ -23,6 +23,7 @@ import { registerInteractiveMemory } from "../src/blackhole/interactiveMemory.ts
 import { registerAutoCompaction } from "../src/compaction/autoTune.ts";
 import { CompositionLedger, rebuildLedger, toMeterStatus } from "../src/context/composition.ts";
 import { formatCompositionReport } from "../src/context/compositionReport.ts";
+import { registerHistoryTrim } from "../src/context/historyTrimExtension.ts";
 import { type InferweaveProvider, createInferweaveProvider, inferweaveConfigFromEnv } from "../src/context/provider.ts";
 import { contextReading, planModelSwitch } from "../src/context/usage.ts";
 import { delegationAdvice } from "../src/execution/delegation.ts";
@@ -2914,6 +2915,12 @@ ${RECOVERY_PROMPT}`;
     },
     sessionGuardActive: inferweave !== null,
   });
+  // History trimming must run AFTER the planner's session-handoff projection:
+  // pi chains `context` handlers in registration order, and the projection drops
+  // pre-handoff messages by fingerprinting their exact bytes. A message trimmed
+  // first no longer matches, and the transcript the handoff hides would be sent
+  // again beside its summary.
+  registerHistoryTrim(pi);
 
   pi.registerCommand("mission", {
     description:
