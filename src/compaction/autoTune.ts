@@ -356,6 +356,44 @@ export interface AutoCompactionOptions {
   enabled?: boolean;
   /** Source of Pi's prepareCompaction; default loadPiPrepareCompaction. */
   loadPrepare?: () => Promise<PrepareCompaction | undefined>;
+  /**
+   * Running in a herdr pane (see isInHerdrPane): the session never compacts in
+   * place. No turn_end trigger; threshold and overflow compactions are
+   * cancelled so the handoff controller can move the session instead. This
+   * applies even with `enabled: false`, and a manual /compact stays allowed.
+   */
+  inHerdrPane?: boolean;
+}
+
+interface CancelContext {
+  ui?: { notify?(message: string, level?: "info" | "warning" | "error"): void };
+}
+
+/** Pi re-checks after every run while the context stays full: say it once a minute at most. */
+const CANCEL_NOTICE_INTERVAL_MS = 60_000;
+
+/** Herdr panes: cancel threshold/overflow compaction; never loops (Pi does not retry a cancelled one). */
+function registerHerdrNoCompaction(pi: AutoCompactionHost): void {
+  const lastNotice = new Map<string, number>();
+  pi.on("session_before_compact", ((event: { reason?: string }, ctx: CancelContext) => {
+    if (event.reason !== "threshold" && event.reason !== "overflow") return undefined;
+    const now = Date.now();
+    const quiet = now - (lastNotice.get(event.reason) ?? Number.NEGATIVE_INFINITY) < CANCEL_NOTICE_INTERVAL_MS;
+    if (!quiet) {
+      lastNotice.set(event.reason, now);
+      const overflow = event.reason === "overflow";
+      const text = overflow
+        ? "Context overflow: in-place compaction is disabled in a herdr pane, so this turn cannot continue here. The herdr handoff controller will move this session to a fresh pane; start a new session or hand off now."
+        : "In-place compaction is disabled in a herdr pane; the herdr handoff controller will hand this session off instead.";
+      emitTelemetry({
+        level: overflow ? "warning" : "info",
+        key: `compaction-herdr:cancelled:${event.reason}`,
+        text: `Compaction (${event.reason}) cancelled: herdr panes hand off instead of compacting.`,
+      });
+      if (overflow) ctx.ui?.notify?.(text, "warning");
+    }
+    return { cancel: true };
+  }) as never);
 }
 
 /**
@@ -415,6 +453,10 @@ const STATUS_KEY = "pi-engineering:compaction";
  * is registered, and a one-time notice says why.
  */
 export function registerAutoCompaction(pi: AutoCompactionHost, options: AutoCompactionOptions = {}): boolean {
+  if (options.inHerdrPane) {
+    registerHerdrNoCompaction(pi);
+    return true;
+  }
   if (options.enabled === false) return false;
   const piVersion = options.piVersion ?? VERSION;
   if (!versionAtLeast(piVersion, MIN_PI_VERSION)) {

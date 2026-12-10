@@ -5,6 +5,15 @@ import { chmod, lstat, mkdir, readFile, readdir, rename, rmdir, stat, unlink, wr
 import { type Server, type Socket, createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import {
+  ACTIVE_HANDOFF,
+  ASK_DEFAULT_TIMEOUT_MS,
+  ASK_MAX_TEXT_BYTES,
+  ASK_MAX_TIMEOUT_MS,
+  type ContextStatus,
+  type HandoffState,
+  type HandoffSuccessor,
+} from "../handoff/herdrHandoff.ts";
 import { redactSecrets } from "../platform/redact.ts";
 import { usableRuntimeDir } from "../platform/runtimeDir.ts";
 import {
@@ -19,6 +28,9 @@ import {
 
 const VERSION = 1;
 const MAX_REQUEST_BYTES = 8192;
+/** An `ask` carries up to ASK_MAX_TEXT_BYTES of text, which JSON escaping can double. */
+const MAX_ASK_REQUEST_BYTES = ASK_MAX_TEXT_BYTES * 3 + 1024;
+const ASK_RESULT_CACHE = 64;
 /**
  * Client-side cap on one reply. A `status` reply carries one brief per owned mission, so it grows
  * with the session; 8 MiB is far above any observed reply (>64 KiB broke live sessions) yet still
@@ -77,14 +89,26 @@ export interface SessionStatus {
   delivered?: boolean;
   runtime?: RuntimeDescription;
   maintenance?: MaintenanceReceipt;
+  context?: ContextStatus;
+  handoff?: HandoffState;
 }
 
 export type ControlRequest =
   | { version: 1; op: "ping"; nonce: string }
   | { version: 1; op: "status" }
   | { version: 1; op: "maintenance"; request: MaintenanceRequest }
-  | { version: 1; op: "note"; messageId: string; text: string };
-export type ControlReply = { version: 1; ok: true; data: SessionStatus } | { version: 1; ok: false; error: string };
+  | { version: 1; op: "note"; messageId: string; text: string }
+  | { version: 1; op: "ask"; messageId: string; text: string; timeoutMs?: number }
+  | {
+      version: 1;
+      op: "handoff";
+      messageId: string;
+      state: "handed_off" | "active";
+      successor?: HandoffSuccessor;
+    };
+export type ControlReply =
+  | { version: 1; ok: true; data: SessionStatus; answer?: string }
+  | { version: 1; ok: false; error: string };
 export interface SessionQueryResult {
   descriptor: SessionDescriptor;
   reachable: boolean;
@@ -102,6 +126,12 @@ export interface StartSessionControlOptions {
   getRuntime?: () => RuntimeDescription | undefined | Promise<RuntimeDescription | undefined>;
   maintenanceRoot?: string;
   onMaintenance?: (request: MaintenanceRequest) => Promise<MaintenanceOutcome>;
+  /** Context usage for `status.context` (herdr handoff). */
+  getContext?: () => ContextStatus | undefined | Promise<ContextStatus | undefined>;
+  /** The `ask` op: idle check plus the turn runner; rejects Error("timeout") on timeout. */
+  ask?: { isIdle: () => boolean; run: (text: string, timeoutMs: number) => Promise<string> };
+  /** Called when a `handoff` op changes the mode. */
+  onHandoff?: (state: HandoffState) => void;
 }
 
 function temporaryControlRoot(base: string): string {
@@ -298,6 +328,13 @@ export class SessionControlServer {
   private maintenance?: MaintenanceOperations;
   private getOwnedMissions?: () => Promise<MissionBrief[]>;
   private getRuntime?: () => RuntimeDescription | undefined | Promise<RuntimeDescription | undefined>;
+  private getContext?: StartSessionControlOptions["getContext"];
+  private askOptions?: StartSessionControlOptions["ask"];
+  private onHandoff?: (state: HandoffState) => void;
+  /** Current handoff mode; read by the extension's tool-result guidance. */
+  handoff: HandoffState = ACTIVE_HANDOFF;
+  private askActive = false;
+  private readonly asks = new Map<string, Promise<ControlReply>>();
 
   private constructor(
     rootDir: string,
@@ -340,6 +377,9 @@ export class SessionControlServer {
     );
     control.getOwnedMissions = options.getOwnedMissions;
     control.getRuntime = options.getRuntime;
+    control.getContext = options.getContext;
+    control.askOptions = options.ask;
+    control.onHandoff = options.onHandoff;
     if (options.onMaintenance)
       control.maintenance = new MaintenanceOperations(
         options.maintenanceRoot ?? maintenanceStateRoot(),
@@ -425,6 +465,7 @@ export class SessionControlServer {
 
   private async status(includeMissions = true): Promise<SessionStatus> {
     const runtimeDescription = await this.getRuntime?.();
+    const context = await Promise.resolve(this.getContext?.()).catch(() => undefined);
     let snapshotAt: string | null = null;
     let missions: MissionBrief[] = [];
     let missionSource: SessionStatus["missionSource"] = "none";
@@ -461,6 +502,8 @@ export class SessionControlServer {
         ? missions.slice(-MAX_STATUS_MISSIONS).map((m) => ({ ...m, tasks: m.tasks.slice(-MAX_STATUS_TASKS) }))
         : missions.filter((mission) => this.recentMissionIds.includes(mission.id)),
       ...(runtimeDescription ? { runtime: runtimeDescription } : {}),
+      ...(context ? { context } : {}),
+      handoff: this.handoff,
     };
   }
 
@@ -486,6 +529,8 @@ export class SessionControlServer {
         return failure(redactSecrets(error instanceof Error ? error.message : "maintenance_failed"));
       }
     }
+    if (request.op === "ask") return this.ask(request);
+    if (request.op === "handoff") return this.setHandoff(request);
     if (request.op !== "note") return failure("unknown_operation");
     if (typeof request.messageId !== "string" || !/^[0-9a-f-]{36}$/.test(request.messageId))
       return failure("invalid_message_id");
@@ -507,6 +552,79 @@ export class SessionControlServer {
       if (this.noteIds.size > 128) this.noteIds.delete(this.noteIds.values().next().value!);
     }
     return { version: VERSION, ok: true, data: { ...(await this.status()), delivered: true } };
+  }
+
+  private async setHandoff(request: Record<string, unknown>): Promise<ControlReply> {
+    if (typeof request.messageId !== "string" || !/^[0-9a-f-]{36}$/.test(request.messageId))
+      return failure("invalid_message_id");
+    if (request.state !== "handed_off" && request.state !== "active") return failure("invalid_state");
+    let successor: HandoffSuccessor | null = null;
+    if (request.successor !== undefined) {
+      const raw = request.successor as Record<string, unknown> | null;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return failure("invalid_successor");
+      successor = {};
+      for (const key of ["paneId", "sessionId", "handoffId"] as const) {
+        const value = raw[key];
+        if (value === undefined) continue;
+        if (typeof value !== "string" || !value || value.length > 200 || hasUnsafeTerminalControl(value))
+          return failure("invalid_successor");
+        successor[key] = value;
+      }
+    }
+    // Idempotent: repeating the same mode and successor keeps the original `since`.
+    const same =
+      this.handoff.state === request.state && JSON.stringify(this.handoff.successor) === JSON.stringify(successor);
+    if (!same) {
+      this.handoff =
+        request.state === "active"
+          ? ACTIVE_HANDOFF
+          : { state: "handed_off", successor, since: new Date().toISOString() };
+      this.onHandoff?.(this.handoff);
+    }
+    return { version: VERSION, ok: true, data: await this.status() };
+  }
+
+  private async ask(request: Record<string, unknown>): Promise<ControlReply> {
+    if (typeof request.messageId !== "string" || !/^[0-9a-f-]{36}$/.test(request.messageId))
+      return failure("invalid_message_id");
+    const text = request.text;
+    if (
+      typeof text !== "string" ||
+      !text.trim() ||
+      Buffer.byteLength(text) > ASK_MAX_TEXT_BYTES ||
+      hasUnsafeTerminalControl(text)
+    )
+      return failure("invalid_ask");
+    let timeoutMs = ASK_DEFAULT_TIMEOUT_MS;
+    if (request.timeoutMs !== undefined) {
+      if (typeof request.timeoutMs !== "number" || !Number.isFinite(request.timeoutMs) || request.timeoutMs < 1)
+        return failure("invalid_timeout");
+      timeoutMs = Math.min(Math.floor(request.timeoutMs), ASK_MAX_TIMEOUT_MS);
+    }
+    if (!this.askOptions) return failure("ask_unavailable");
+    const known = this.asks.get(request.messageId);
+    if (known) return known;
+    if (this.askActive || !this.askOptions.isIdle()) return failure("busy");
+    const id = request.messageId;
+    this.askActive = true;
+    const run = (async (): Promise<ControlReply> => {
+      try {
+        const answer = await this.askOptions!.run(text, timeoutMs);
+        return { version: VERSION, ok: true, data: await this.status(), answer };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "";
+        return failure(message === "timeout" ? "timeout" : message === "busy" ? "busy" : "ask_failed");
+      } finally {
+        this.askActive = false;
+      }
+    })();
+    this.asks.set(id, run);
+    void run.then((reply) => {
+      // A failed ask is not remembered: the caller may retry the same id.
+      if (!reply.ok) this.asks.delete(id);
+    });
+    if (this.asks.size > ASK_RESULT_CACHE) this.asks.delete(this.asks.keys().next().value!);
+    return run;
   }
 
   async waitForMaintenance(): Promise<void> {
@@ -533,7 +651,9 @@ export class SessionControlServer {
     socket.on("data", (chunk: string) => {
       if (done) return;
       body += chunk;
-      if (Buffer.byteLength(body) > MAX_REQUEST_BYTES) return respond(failure("request_too_large"));
+      const isAsk = /"op"\s*:\s*"ask"/.test(body.slice(0, 128));
+      if (Buffer.byteLength(body) > (isAsk ? MAX_ASK_REQUEST_BYTES : MAX_REQUEST_BYTES))
+        return respond(failure("request_too_large"));
       const newline = body.indexOf("\n");
       if (newline === -1) return;
       if (body.slice(newline + 1).trim()) return respond(failure("multiple_requests"));
@@ -543,6 +663,8 @@ export class SessionControlServer {
       } catch {
         return respond(failure("invalid_json"));
       }
+      // An ask legitimately outlives the short request deadline.
+      if (isAsk) clearTimeout(deadline);
       void this.reply(request).then(respond, () => respond(failure("internal_error")));
     });
   }
@@ -733,4 +855,35 @@ export async function queryAllSessions(
     }),
   );
   return results;
+}
+
+/** Ask a session a follow-up question; resolves with the reply (`answer` on success, error "busy" to retry). */
+export function askSession(
+  descriptor: SessionDescriptor,
+  text: string,
+  options: { messageId?: string; timeoutMs?: number } = {},
+): Promise<ControlReply> {
+  const timeoutMs = options.timeoutMs ?? ASK_DEFAULT_TIMEOUT_MS;
+  return requestSession(
+    descriptor,
+    { version: VERSION, op: "ask", messageId: options.messageId ?? randomUUID(), text, timeoutMs },
+    // The server answers (or times out) itself; the socket waits a little longer.
+    Math.min(timeoutMs, ASK_MAX_TIMEOUT_MS) + 10_000,
+  );
+}
+
+/** Mark a session handed off (answer-only) or active again. */
+export function setSessionHandoff(
+  descriptor: SessionDescriptor,
+  state: "handed_off" | "active",
+  successor?: HandoffSuccessor,
+  messageId: string = randomUUID(),
+): Promise<ControlReply> {
+  return requestSession(descriptor, {
+    version: VERSION,
+    op: "handoff",
+    messageId,
+    state,
+    ...(successor ? { successor } : {}),
+  });
 }

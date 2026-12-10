@@ -2380,3 +2380,38 @@ export PI_ENGINEERING_WORKER_SKILLS=1
 ```
 
 Only the listed role receives the pack, on the legacy worker and on the omp worker. `id` is a plain name (`[a-z0-9-]`), never a path. The manifest digest must equal the pin, and the pack must pass the digest manifest and lockfile check, contain no symlinks and no scripts, and is loaded from a verified private copy; nothing is fetched from the network and no pack script is run. A pack that fails any check is not loaded: the worker runs without it and the work-status activity shows `worker skill pack refused (<role>): <pack>: <reason>`. Foreign (`.claude`, `.agents`, `.codex`, `.github`) and managed skills, auto-learn and memory stay off. Cost: the pe-operator pack adds about 76 tokens (omp) or 226 tokens (legacy) to a worker's first request.
+
+## Herdr handoff instead of compaction
+
+A pi session running in a herdr pane never compacts its context in place. Before the context fills, the herdr handoff controller asks the session for a briefing, opens a successor session in a new pane, and closes the original pane only after the successor releases it. In between, the successor may ask the original session follow-up questions.
+
+Detection: the session is "in a herdr pane" when `HERDR_PANE_ID` is set, unless `PI_HERDR_HANDOFF` is `0`, `false`, `off` or `no` (opt-out; compaction then behaves as before). In a herdr pane:
+
+- The per-model auto-compaction trigger (`PI_AUTO_COMPACTION`) does not fire, even if enabled.
+- Threshold and overflow compactions are cancelled (`session_before_compact` returns `{cancel: true}`). A cancelled overflow shows a notice and a telemetry line (at most once a minute). A manual `/compact` is still yours to run.
+- The handoff point is `handoffAtTokens = max(0, min(round(window * 0.70), window - reserve - 8192))`, with the same tuned reserve the compaction tuner uses. For a 131072-token window with 32768 max output that is 90112 tokens; for a 200k window with 32k output, 140000. A one-line notice appears once when the context first reaches it.
+
+Control-socket ops (same per-session unix socket as `status`/`note`; `askSession` and `setSessionHandoff` in `src/sessionControl/SessionControl.ts` are the client helpers):
+
+`status` replies gain `data.context` and `data.handoff`:
+
+```json
+{"version":1,"ok":true,"data":{"context":{"tokens":95000,"window":131072,"handoffAtTokens":90112,"handoffDue":true,"inHerdrPane":true,"compactionSuppressed":true},"handoff":{"state":"active","successor":null,"since":null}}}
+```
+
+`ask` puts a question to the session as a user turn (prefixed so the model answers from what it knows and starts no work) and returns that turn's final assistant text. `text` is at most 8192 bytes with no control characters except newline and tab; `timeoutMs` defaults to 600000 and is capped at 1800000. The same `messageId` while pending or just answered returns the same result without asking twice. Only one ask runs at a time, and only an idle session accepts one:
+
+```json
+{"version":1,"op":"ask","messageId":"<uuid>","text":"Why did you choose the retry design?","timeoutMs":120000}
+{"version":1,"ok":true,"data":{"...":"status"},"answer":"Because ..."}
+{"version":1,"ok":false,"error":"busy"}
+{"version":1,"ok":false,"error":"timeout"}
+```
+
+`busy` means retry later. After a `timeout` the running turn is aborted so the session is free again.
+
+`handoff` records the mode. While `handed_off` the session is answer-only: a mutating tool result (write, edit, a bash command that is not plainly read-only) gets "This session has handed off to <successor>. Answer questions only; the successor owns the work now." appended. Nothing is blocked. `active` returns it to normal.
+
+```json
+{"version":1,"op":"handoff","messageId":"<uuid>","state":"handed_off","successor":{"paneId":"w1-7","sessionId":"...","handoffId":"..."}}
+```
