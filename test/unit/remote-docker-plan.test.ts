@@ -102,6 +102,10 @@ test("resources: flags beat repo config beat cluster defaults", () => {
     time: "10m",
   });
   assert.throws(() => effectiveResources(whiteale, repo, { mem: "" }), /mem/);
+  // whiteale allocates whole cores (ThreadsPerCore=2): odd requests round up, job 13603 failed on --cpus 1.
+  assert.equal(effectiveResources(whiteale, repo, { cpus: "1" }).cpus, 2);
+  assert.equal(effectiveResources(whiteale, repo, { cpus: "3" }).cpus, 4);
+  assert.equal(effectiveResources({ ...whiteale, threadsPerCore: 1 }, repo, { cpus: "3" }).cpus, 3);
 });
 
 test("shq round-trips through a real shell", () => {

@@ -46,6 +46,12 @@ export interface ClusterConfig {
   wpciDockerRun: string;
   /** Optional `--cluster-file` passed to wpci-docker-run. */
   clusterFile?: string;
+  /**
+   * Hardware threads per core on the Docker nodes. Slurm with CR_CORE allocates whole cores, so a
+   * request below a core gets the full core's cpuset and wpci-docker-run's containment check
+   * rejects it as broader than requested. CPU requests are rounded up to a multiple of this.
+   */
+  threadsPerCore: number;
   defaults: Resources;
 }
 
@@ -80,6 +86,7 @@ export function builtinClusters(): ClustersConfig {
         feature: "docker",
         workdir: "/mnt/beegfs/home/{user}/pe-remote-docker/runs",
         wpciDockerRun: "/mnt/beegfs/home/{user}/pe-remote-docker/tools/woodpecker-slurm/bin/wpci-docker-run",
+        threadsPerCore: 2, // kvm nodes: ThreadsPerCore=2 (scontrol show node, 2026-12-09)
         defaults: { ...DEFAULT_RESOURCES },
       },
       futurama: {
@@ -89,6 +96,7 @@ export function builtinClusters(): ClustersConfig {
         feature: "docker",
         workdir: "~/pe-remote-docker/runs",
         wpciDockerRun: "~/pe-remote-docker/tools/woodpecker-slurm/bin/wpci-docker-run",
+        threadsPerCore: 1,
         defaults: { ...DEFAULT_RESOURCES },
       },
     },
@@ -161,6 +169,7 @@ const CLUSTER_KEYS = [
   "workdir",
   "wpciDockerRun",
   "clusterFile",
+  "threadsPerCore",
   "defaults",
 ] as const;
 
@@ -177,6 +186,7 @@ function mergeCluster(base: ClusterConfig | undefined, name: string, raw: unknow
         feature: "docker",
         workdir: "~/pe-remote-docker/runs",
         wpciDockerRun: "",
+        threadsPerCore: 1,
         defaults: { ...DEFAULT_RESOURCES },
       };
   if (raw.enabled !== undefined) {
@@ -207,6 +217,14 @@ function mergeCluster(base: ClusterConfig | undefined, name: string, raw: unknow
       raw.clusterFile === null
         ? undefined
         : str(w, "clusterFile", raw.clusterFile, /^(~\/|\/)[^\0'"\n]*$/, "must be absolute or start with ~/");
+  }
+  if (raw.threadsPerCore !== undefined) {
+    const t = raw.threadsPerCore;
+    if (typeof t !== "number" || !Number.isInteger(t) || t < 1 || t > 8)
+      throw new RemoteDockerConfigError(
+        `${w}: \`threadsPerCore\` must be an integer from 1 to 8, got ${JSON.stringify(t)}`,
+      );
+    out.threadsPerCore = t;
   }
   if (raw.defaults !== undefined) {
     if (!isPlain(raw.defaults)) throw new RemoteDockerConfigError(`${w}: \`defaults\` must be a mapping`);

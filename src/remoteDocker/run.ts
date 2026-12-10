@@ -56,8 +56,11 @@ export function effectiveResources(
   repo: RepoConfig,
   opts: Pick<RunOptions, "cpus" | "mem" | "time">,
 ): Resources {
+  const requested = opts.cpus !== undefined ? validateCpus("--cpus", opts.cpus) : (repo.cpus ?? cluster.defaults.cpus);
+  const perCore = cluster.threadsPerCore;
   return {
-    cpus: opts.cpus !== undefined ? validateCpus("--cpus", opts.cpus) : (repo.cpus ?? cluster.defaults.cpus),
+    // Whole cores: see ClusterConfig.threadsPerCore.
+    cpus: Math.ceil(requested / perCore) * perCore,
     mem: opts.mem !== undefined ? validateMem("--mem", opts.mem) : (repo.mem ?? cluster.defaults.mem),
     time: opts.time !== undefined ? validateTime("--time", opts.time) : (repo.time ?? cluster.defaults.time),
   };
