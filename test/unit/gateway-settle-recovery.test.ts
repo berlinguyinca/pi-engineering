@@ -109,22 +109,23 @@ test("continues a failed turn, dropping the failed message, and owes a paced wai
   assert.equal(h.owed[0]!.delayMs, 3_000, "a first stream drop is retried quickly (2-5 s)");
 });
 
-test("a second consecutive stream drop ends recovery with guidance instead of looping", () => {
+test("a second consecutive stream drop warns once and continues on the normal schedule", () => {
   const h = harness();
   const notices: string[] = [];
   const stop = setTelemetrySink((n) => notices.push(`${n.level}: ${n.text}`));
   try {
-    const first = h.handler.onBeforeSettle(h.event("Stream ended without finish_reason"), { model: MODEL });
-    const second = h.handler.onBeforeSettle(h.event("Stream ended without finish_reason"), { model: MODEL });
-    assert.equal(first?.continue, true);
-    assert.equal(second, undefined);
-    assert.equal(h.owed.length, 1);
-    assert.ok(notices.some((n) => n.startsWith("warning:") && n.includes("cut twice in a row")));
-    // The episode is over: the next prompt gets its quick retry again.
-    assert.equal(
-      h.handler.onBeforeSettle(h.event("Stream ended without finish_reason"), { model: MODEL })?.continue,
-      true,
+    for (let i = 0; i < 4; i++) {
+      assert.equal(
+        h.handler.onBeforeSettle(h.event("Stream ended without finish_reason"), { model: MODEL })?.continue,
+        true,
+      );
+    }
+    assert.deepEqual(
+      h.owed.map((o) => o.delayMs),
+      [3_000, 30_000, 60_000, 120_000],
     );
+    assert.equal(notices.filter((n) => n.includes("dropping streams repeatedly")).length, 1);
+    assert.ok(notices.some((n) => n.startsWith("warning:") && n.includes("still retrying on the normal schedule")));
   } finally {
     stop();
   }

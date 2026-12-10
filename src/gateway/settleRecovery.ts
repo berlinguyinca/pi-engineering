@@ -68,9 +68,9 @@ export interface SettleRecoveryOptions {
   maxAdvertisedWaitMs: number;
   /**
    * "Stream ended without finish_reason" (a gateway cut, usually momentary):
-   * the first drop is retried once after this short wait (jittered by up to
-   * 50%, so 2-5 s at the default); a second consecutive drop stops recovery
-   * with guidance instead of looping. false keeps the generic schedule.
+   * the first drop is retried after this short wait (jittered by up to
+   * 50%, so 2-5 s at the default); a second consecutive drop warns once and
+   * then continues on the generic schedule. false keeps the generic schedule only.
    */
   streamDropGuidance: boolean;
   streamDropRetryMs: number;
@@ -91,7 +91,7 @@ export const DEFAULT_SETTLE_RECOVERY: SettleRecoveryOptions = {
 
 /** Shown when a second consecutive stream drop ends automatic recovery. */
 export const STREAM_DROP_GUIDANCE =
-  "The model stream was cut twice in a row (Stream ended without finish_reason), so I stopped retrying. Next: switch model with /model or check the gateway, then type retry; a one-line prompt is enough to resume.";
+  "Gateway dropping streams repeatedly; still retrying on the normal schedule — switch model or check the gateway if this persists.";
 
 /** One decision, for a sink that records rather than shows (the Herdr inspector). */
 export interface RecoveryDecision {
@@ -272,6 +272,7 @@ export class SettleRecovery {
   private modelKey: string | undefined;
   /** Consecutive "Stream ended without finish_reason" failures. */
   private streamDrops = 0;
+  private quickRetries = 0;
 
   constructor(deps: SettleRecoveryDeps, options: Partial<SettleRecoveryOptions> = {}) {
     this.deps = deps;
@@ -315,6 +316,7 @@ export class SettleRecovery {
     this.firstFailureAt = undefined;
     this.modelKey = undefined;
     this.streamDrops = 0;
+    this.quickRetries = 0;
   }
 
   onBeforeSettle(event: BeforeSettleEvent, ctx: SettleRecoveryContext): BoundaryResult | undefined {
@@ -393,30 +395,25 @@ export class SettleRecovery {
 
     const streamDrop = this.options.streamDropGuidance && isTruncatedStream(errorText);
     this.streamDrops = streamDrop ? this.streamDrops + 1 : 0;
-    if (streamDrop && this.streamDrops > 1) {
+    if (streamDrop && this.streamDrops === 2) {
+      // Told once; recovery keeps going on the normal schedule.
       emitTelemetry({
         level: "warning",
         key: "settle-recovery:stream-drop",
         text: STREAM_DROP_GUIDANCE,
-        detail: this.decide({
-          action: "giveup",
-          attempt: this.attempt,
-          elapsedMs: elapsed,
-          kind: recoverable.kind,
-          model: ctx.model?.id,
-          error: errorText,
-        }),
+        detail: { type: "settle-recovery", kind: recoverable.kind, model: ctx.model?.id, error: errorText },
       });
-      this.reset();
-      return undefined;
     }
+    const quickRetry = streamDrop && this.streamDrops === 1;
 
     this.attempt++;
-    const exponent = Math.min(Math.max(0, this.attempt - 1), 30);
+    if (quickRetry) this.quickRetries++;
+    // The quick retry is not part of the escalating schedule: the next drop starts it at baseMs.
+    const exponent = Math.min(Math.max(0, this.attempt - 1 - this.quickRetries + (quickRetry ? 1 : 0)), 30);
     const nominal = Math.min(this.options.capMs, this.options.baseMs * 2 ** exponent);
     const paced = Math.round(nominal + nominal * this.options.jitter * this.random());
     const advertised = Math.min(recoverable.advertisedWaitMs ?? 0, this.options.maxAdvertisedWaitMs);
-    const quick = streamDrop ? Math.round(this.options.streamDropRetryMs * (1 + 0.5 * this.random())) : undefined;
+    const quick = quickRetry ? Math.round(this.options.streamDropRetryMs * (1 + 0.5 * this.random())) : undefined;
     const delayMs = quick ?? Math.max(paced, advertised);
     this.deps.owe(ctx, delayMs, this.attempt, `Turn failed (${recoverable.kind})`);
     emitTelemetry({
