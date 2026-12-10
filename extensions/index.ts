@@ -21,6 +21,7 @@ import {
 import { hindsightBlackholeOption } from "../src/blackhole/hindsight.ts";
 import { registerInteractiveMemory } from "../src/blackhole/interactiveMemory.ts";
 import { registerAutoCompaction } from "../src/compaction/autoTune.ts";
+import { registerHistoryTrim } from "../src/context/historyTrimExtension.ts";
 import { type InferweaveProvider, createInferweaveProvider, inferweaveConfigFromEnv } from "../src/context/provider.ts";
 import { contextReading, planModelSwitch } from "../src/context/usage.ts";
 import { delegationAdvice } from "../src/execution/delegation.ts";
@@ -843,6 +844,8 @@ export default function (pi: ExtensionAPI) {
   if (typeof pi.on === "function") registerTerminalRefusalGuard(pi);
   registerModelTabs(pi);
   registerInteractiveMemory(pi);
+  // Elide old bulky history on each request (stepped, so provider prefix caches survive).
+  registerHistoryTrim(pi);
   // priorart is a required EXTERNAL dependency (see
   // docs/specs/pi-engineering/support/EXTERNAL_TOOLS_AND_OWNERSHIP.md). Ensure its
   // binary + config + mcp.json registration on every session start. Best-effort and
