@@ -106,7 +106,46 @@ test("continues a failed turn, dropping the failed message, and owes a paced wai
   assert.equal(out?.continue, true);
   assert.deepEqual(out?.entries, [{ type: "context_edit", targetId: "e1", replacement: null }]);
   assert.equal(h.owed.length, 1);
-  assert.equal(h.owed[0]!.delayMs, 30_000);
+  assert.equal(h.owed[0]!.delayMs, 3_000, "a first stream drop is retried quickly (2-5 s)");
+});
+
+test("a second consecutive stream drop warns once and continues on the normal schedule", () => {
+  const h = harness();
+  const notices: string[] = [];
+  const stop = setTelemetrySink((n) => notices.push(`${n.level}: ${n.text}`));
+  try {
+    for (let i = 0; i < 4; i++) {
+      assert.equal(
+        h.handler.onBeforeSettle(h.event("Stream ended without finish_reason"), { model: MODEL })?.continue,
+        true,
+      );
+    }
+    assert.deepEqual(
+      h.owed.map((o) => o.delayMs),
+      [3_000, 30_000, 60_000, 120_000],
+    );
+    assert.equal(notices.filter((n) => n.includes("dropping streams repeatedly")).length, 1);
+    assert.ok(notices.some((n) => n.startsWith("warning:") && n.includes("still retrying on the normal schedule")));
+  } finally {
+    stop();
+  }
+});
+
+test("a successful message between two stream drops resets the count", () => {
+  const h = harness();
+  h.handler.onBeforeSettle(h.event("Stream ended without finish_reason"), { model: MODEL });
+  h.handler.onMessageEnd({ role: "assistant", stopReason: "stop" });
+  const again = h.handler.onBeforeSettle(h.event("Stream ended without finish_reason"), { model: MODEL });
+  assert.equal(again?.continue, true);
+});
+
+test("PI_STREAM_DROP_GUIDANCE=0 keeps the generic escalating schedule for stream drops", () => {
+  const h = harness(resolveSettleRecovery({ PI_STREAM_DROP_GUIDANCE: "0" }));
+  for (let i = 0; i < 3; i++) h.handler.onBeforeSettle(h.event("Stream ended without finish_reason"), { model: MODEL });
+  assert.deepEqual(
+    h.owed.map((o) => o.delayMs),
+    [30_000, 60_000, 120_000],
+  );
 });
 
 test("escalates to the cap, then holds there", () => {

@@ -67,6 +67,7 @@ import {
 } from "../src/guard/reviewOnlyModelGuard.ts";
 import { guardFeedFor } from "../src/guard/streamText.ts";
 import { registerToolCallGuard } from "../src/guard/toolCallGuard.ts";
+import { registerUnstuckGuidance } from "../src/guard/unstuckGuidance.ts";
 import { admissionIdentityHeaders } from "../src/inference/admissionTransport.ts";
 import { loadExecutionConfig } from "../src/lifecycle/policy.ts";
 import { ModelHealthProvider } from "../src/models/health.ts";
@@ -1260,6 +1261,10 @@ export default function (pi: ExtensionAPI) {
     // Identical-tool-call loops and unbounded bash test/build runs
     // (src/guard/toolCallGuard.ts; knobs in docs/usage.md, "Tool-call guard").
     registerToolCallGuard(pi as never);
+    // Guidance (never a block) for loops seen in real sessions: docker with no
+    // local socket, foreground long ssh jobs, gh exit 8, bad flags, printed
+    // secrets (src/guard/unstuckGuidance.ts; docs/usage.md, "Getting unstuck").
+    registerUnstuckGuidance(pi as never);
     // Task Contract gate (src/taskDiscipline; off unless PI_TASK_DISCIPLINE is set).
     // Registered as its own tool_call/user_bash handlers so it never depends on
     // the lifecycle controller's mutating-tool filter or its unattended auto-allow.

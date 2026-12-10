@@ -1089,6 +1089,27 @@ on by default):
 
 `PI_TOOL_CALL_GUARD=0` turns the guard off.
 
+## Getting unstuck
+
+Each of these is guidance: it tells the model what happened and the next step,
+and never blocks or rewrites a call. `PI_UNSTUCK_GUIDANCE=0` turns off the ones
+in `src/guard/toolCallGuard.ts` (repeat note) and `src/guard/unstuckGuidance.ts`
+(everything else except the stream-drop and secrets-brief lines below).
+
+| Situation | Guidance | When |
+|---|---|---|
+| Same tool call with identical arguments, 3rd time on | "You already made this exact X call n times ... Its last result was: ... Next: ..." appended to the result. A status poll (`gh pr checks`, ...) only gets it when its output stopped changing. The call is still refused at the higher counts described under "Tool-call guard". | after the call |
+| `Stream ended without finish_reason` | One quick retry after 2-5 s (`PI_STREAM_DROP_RETRY_MS`, default 3000); a second consecutive drop warns once ("gateway dropping streams repeatedly; still retrying on the normal schedule") and recovery continues on the normal 30 s-5 min schedule. `PI_STREAM_DROP_GUIDANCE=0` restores the generic 30 s-5 min escalating schedule (`SettleRecovery`). | turn settle |
+| `docker ...` while no local docker socket exists (`DOCKER_HOST`, `/var/run/docker.sock`, Docker Desktop, Colima, Rancher paths) | Use `pe-remote-docker run --test '...'` on the Slurm cluster. Sent once per session as a steering message before the call runs. | before the call |
+| `ssh host "mvn/gradle/cargo build\|test/npm test/pytest/make ..."` without `nohup`, `tmux`, `screen` or `&` | Run it detached (`ssh host 'nohup cmd > log 2>&1 &'`) and wait on the log once. Once per session. | before the call |
+| `gh pr checks` exits 8 | exit 8 means checks are pending, not failed; wait once with `gh pr checks <n> --watch`. | after the call |
+| `invalid choice`, `unrecognized arguments`, `unknown option`, `No such option` in a failed bash call | Read `<cmd> --help` before retrying; never guess flags. | after the call |
+| A bash command prints `~/.config/herdr-engineering/secrets/*`, `~/.aws/credentials`, `~/.config/gh/hosts.yml`, `*.env` or `~/.pi/agent/models.json` | Do not print secrets; use them by name via `herdr-eng secret run`. | after the call |
+
+The harness system directive also says secrets live at
+`~/.config/herdr-engineering/secrets/<NAME>` and are used by name
+(`herdr-eng secret run --env VAR=NAME -- cmd`, `herdr-eng secret path NAME`).
+
 ### Work status row: idle-session limit
 
 The compact work status row names every session with a live run, then at most
