@@ -117,8 +117,10 @@ export function findRepeatingUnit(tail: string): string | null {
       }
     }
     if (!periodic) continue;
+    // The smallest period decides: every larger period under the cap is a
+    // multiple of it (Fine–Wilf) and has the same character set.
     const unit = tail.slice(tail.length - p);
-    if (new Set(unit.match(/[\p{L}\p{N}]/gu) ?? []).size >= 2) return unit;
+    return new Set(unit.match(/[\p{L}\p{N}]/gu) ?? []).size >= 2 ? unit : null;
   }
   return null;
 }

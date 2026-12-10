@@ -513,8 +513,8 @@ test("repeated_text: does not fire on long rules or punctuation-only borders", (
   }
 });
 
-test("repeated_text: does not fire on realistic bulk literals under the window", () => {
-  for (const text of ["0x00, ".repeat(500), "null, ".repeat(500), "1.0, ".repeat(600), "    nop\n".repeat(400)]) {
+test("repeated_text: does not fire on bulk literals shorter than the 4096-char window", () => {
+  for (const text of ["0x00, ".repeat(600), "null, ".repeat(600), "1.0, ".repeat(800), "    nop\n".repeat(500)]) {
     const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
     assert.equal(feedChunked(guard, text).decision.abort, false, text.slice(0, 12));
   }
@@ -529,7 +529,7 @@ test("repeated_text: does not fire on varied long prose", () => {
 
 test("repeated_text: does not fire on whitespace padding", () => {
   const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
-  assert.equal(feedChunked(guard, `x${" ".repeat(2000)}y`).decision.abort, false);
+  assert.equal(feedChunked(guard, `x${" ".repeat(9000)}y`).decision.abort, false);
 });
 
 test("repeated_text: detected through the snapshot feed path", () => {
@@ -549,4 +549,10 @@ test("repeated_text: a progress event resets the window, so a loop split by a to
   assert.equal(feedChunked(guard, half).decision.abort, false);
   guard.onProgress("tool_call");
   assert.equal(feedChunked(guard, half).decision.abort, false);
+});
+
+test("repeated_text: known limit — an alphanumeric literal longer than the window is treated as a loop", () => {
+  // Content cannot separate a zero-filled array from a loop; only the window length does.
+  const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
+  assert.equal(feedChunked(guard, "0x00, ".repeat(900)).decision.reason, "repeated_text");
 });
