@@ -108,6 +108,8 @@ export class ToolCallGuard {
   private readonly config: ToolCallGuardConfig;
   private lastSignature: string | undefined;
   private identicalRun = 0;
+  /** The result the last call returned, so a block can quote it back instead of only refusing. */
+  private lastResult: { signature: string; text: string } | undefined;
   /** The bash command that last timed out, the timeout it had, and other calls seen since. */
   private interrupted: { command: string; timeout: number | undefined; otherCalls: number } | undefined;
 
@@ -132,7 +134,7 @@ export class ToolCallGuard {
     if (this.identicalRun > limit) {
       return {
         block: true,
-        reason: `Blocked: identical ${toolName} call (same arguments) repeated ${this.identicalRun} times in a row. Its result will not change; inspect the previous result and change approach.`,
+        reason: `Blocked: identical ${toolName} call (same arguments) repeated ${this.identicalRun} times in a row. Its result will not change; inspect the previous result and change approach.${this.previousResultNote(signature)}`,
       };
     }
 
@@ -158,9 +160,19 @@ export class ToolCallGuard {
     return undefined;
   }
 
+  /** The previous identical call's result, quoted so the model sees it was already answered (e.g. a recorded claim id). */
+  private previousResultNote(signature: string): string {
+    if (this.lastResult?.signature !== signature) return "";
+    const text = this.lastResult.text.replace(/\s+/g, " ").trim();
+    return text ? ` That call already returned: "${text.slice(0, 240)}"` : "";
+  }
+
   /** Record how a tool call ended. */
   onToolResult(toolName: string, input: unknown, isError: boolean, text: string): void {
     if (!this.config.enabled) return;
+    // A block's own message must not replace the real result it would quote.
+    if (!text.startsWith("Blocked:"))
+      this.lastResult = { signature: `${toolName}\u0000${stableStringify(input)}`, text };
     const command = bashCommand(toolName, input);
     if (command === undefined) return;
     // Only a timeout counts: "Command aborted" is the user pressing Esc, and
