@@ -66,6 +66,14 @@ export interface SettleRecoveryOptions {
   maxAttempts: number;
   /** The longest gateway-advertised wait that is honoured as is. */
   maxAdvertisedWaitMs: number;
+  /**
+   * Give up after this many consecutive failures that are instant, empty and
+   * identical: a deterministic upstream fault (a non-SSE body, a broken proxy),
+   * not an outage. 0 turns the check off.
+   */
+  maxInstantFailures: number;
+  /** A failed turn faster than this, with zero tokens, counts as instant. */
+  instantFailureMaxMs: number;
   random?: () => number;
   now?: () => number;
 }
@@ -77,6 +85,8 @@ export const DEFAULT_SETTLE_RECOVERY: SettleRecoveryOptions = {
   horizonMs: DEFAULT_GATEWAY_MAX_ELAPSED_MS,
   maxAttempts: 150,
   maxAdvertisedWaitMs: 10 * 60_000,
+  maxInstantFailures: 5,
+  instantFailureMaxMs: 2_000,
 };
 
 /** One decision, for a sink that records rather than shows (the Herdr inspector). */
@@ -125,7 +135,8 @@ function positive(value: string | undefined): number | undefined {
 
 /**
  * Defaults, overridable with PI_SETTLE_RECOVERY_{HORIZON,BASE,CAP}_MS and
- * PI_SETTLE_RECOVERY_MAX_ATTEMPTS. PI_SETTLE_RECOVERY=0 turns the handler off.
+ * PI_SETTLE_RECOVERY_MAX_ATTEMPTS, PI_SETTLE_RECOVERY_INSTANT_FAILURES (0 = off)
+ * and PI_SETTLE_RECOVERY_INSTANT_MAX_MS. PI_SETTLE_RECOVERY=0 turns the handler off.
  */
 export function resolveSettleRecovery(env: Record<string, string | undefined> = process.env): SettleRecoveryOptions {
   return {
@@ -139,6 +150,10 @@ export function resolveSettleRecovery(env: Record<string, string | undefined> = 
     baseMs: positive(env.PI_SETTLE_RECOVERY_BASE_MS) ?? DEFAULT_SETTLE_RECOVERY.baseMs,
     capMs: positive(env.PI_SETTLE_RECOVERY_CAP_MS) ?? DEFAULT_SETTLE_RECOVERY.capMs,
     maxAttempts: Math.floor(positive(env.PI_SETTLE_RECOVERY_MAX_ATTEMPTS) ?? DEFAULT_SETTLE_RECOVERY.maxAttempts),
+    maxInstantFailures: Math.floor(
+      positive(env.PI_SETTLE_RECOVERY_INSTANT_FAILURES) ?? DEFAULT_SETTLE_RECOVERY.maxInstantFailures,
+    ),
+    instantFailureMaxMs: positive(env.PI_SETTLE_RECOVERY_INSTANT_MAX_MS) ?? DEFAULT_SETTLE_RECOVERY.instantFailureMaxMs,
   };
 }
 
@@ -157,6 +172,27 @@ interface FailedLike {
   stopReason?: string;
   errorMessage?: string;
   content?: unknown;
+  usage?: { input?: number; output?: number; totalTokens?: number };
+  durationMs?: number;
+}
+
+/** Failures that say "the network or the node is down": instant ones are still an outage. */
+const GENUINE_OUTAGE =
+  /\b(?:429|5\d\d|ENOTFOUND|ECONN\w+|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|EPIPE|ETIMEDOUT|UND_ERR\w*|fetch failed|timed? ?out|timeout|connection error|terminated|socket hang up|other side closed|service unavailable|bad gateway|gateway time-?out|overloaded)\b/i;
+
+/** Zero tokens, no output and over almost at once: the upstream answered with something that is not a stream. */
+function isInstantEmptyFailure(message: FailedLike, recoverable: RecoverableFailure, maxMs: number): boolean {
+  if (
+    recoverable.advertisedWaitMs !== undefined ||
+    recoverable.kind.startsWith("capacity") ||
+    recoverable.kind === "gateway capacity"
+  )
+    return false;
+  if (GENUINE_OUTAGE.test(message.errorMessage ?? "")) return false;
+  // durationMs is written on the assistant entry by Pi (see ~/.pi/agent/sessions); absent means unknown, so not instant.
+  const { usage, durationMs } = message;
+  if (typeof durationMs !== "number" || durationMs >= maxMs) return false;
+  return (usage?.totalTokens ?? 0) + (usage?.input ?? 0) + (usage?.output ?? 0) === 0;
 }
 
 /**
@@ -254,6 +290,8 @@ export class SettleRecovery {
   private attempt = 0;
   private firstFailureAt: number | undefined;
   private modelKey: string | undefined;
+  private instantText: string | undefined;
+  private instantCount = 0;
 
   constructor(deps: SettleRecoveryDeps, options: Partial<SettleRecoveryOptions> = {}) {
     this.deps = deps;
@@ -270,7 +308,11 @@ export class SettleRecovery {
   register(pi: { on(event: string, handler: (event: never, ctx: never) => unknown): void }): void {
     pi.on("agent_before_settle", ((event: BeforeSettleEvent, ctx: SettleRecoveryContext) =>
       this.onBeforeSettle(event, ctx)) as never);
-    pi.on("agent_settled", (() => this.reset()) as never);
+    // A new or resumed session is a new episode: the budget is not shared across sessions.
+    pi.on("session_start", (() => this.reset()) as never);
+    // Deliberately no agent_settled reset: giving up settles the turn, and a
+    // reset there handed the next failure (a retry from the operator or an
+    // automation) a fresh budget, so an unproductive loop never ended.
     // Settling only happens when the whole run ends, so a recovered failure in
     // the middle of a long run would keep spending one budget. A successful
     // assistant message is the end of the episode.
@@ -296,6 +338,8 @@ export class SettleRecovery {
     this.attempt = 0;
     this.firstFailureAt = undefined;
     this.modelKey = undefined;
+    this.instantText = undefined;
+    this.instantCount = 0;
   }
 
   onBeforeSettle(event: BeforeSettleEvent, ctx: SettleRecoveryContext): BoundaryResult | undefined {
@@ -354,21 +398,36 @@ export class SettleRecovery {
     const now = this.now();
     this.firstFailureAt ??= now;
     const elapsed = now - this.firstFailureAt;
-    if (elapsed >= this.options.horizonMs || this.attempt >= this.options.maxAttempts) {
+
+    // Instant, empty, identical failures are a deterministic fault: count the streak.
+    if (isInstantEmptyFailure(failed.message, recoverable, this.options.instantFailureMaxMs)) {
+      this.instantCount = this.instantText === errorText ? this.instantCount + 1 : 1;
+      this.instantText = errorText;
+    } else {
+      this.instantText = undefined;
+      this.instantCount = 0;
+    }
+    const deterministic = this.options.maxInstantFailures > 0 && this.instantCount >= this.options.maxInstantFailures;
+
+    if (deterministic || elapsed >= this.options.horizonMs || this.attempt >= this.options.maxAttempts) {
+      const kind = deterministic
+        ? `deterministic upstream fault: identical instant empty failures (${this.options.maxInstantFailures} in a row)`
+        : recoverable.kind;
       emitTelemetry({
         level: "warning",
         key: "settle-recovery:giveup",
-        text: `Stopped recovering after ${this.attempt} attempts over ${formatWait(elapsed)} of failures (${recoverable.kind}): ${errorText}`,
+        text: `Stopped recovering after ${this.attempt} attempts over ${formatWait(elapsed)} of failures (${kind}): ${errorText}`,
         detail: this.decide({
           action: "giveup",
           attempt: this.attempt,
           elapsedMs: elapsed,
-          kind: recoverable.kind,
+          kind,
           model: ctx.model?.id,
           error: errorText,
         }),
       });
-      this.reset();
+      // The episode is NOT reset: the turn settles on a give-up, and only output
+      // or a completed turn may hand the next failure a fresh budget.
       return undefined;
     }
 
