@@ -162,6 +162,12 @@ import { registerTaskDiscipline } from "../src/taskDiscipline/hook.ts";
 import { type TelemetryNotice, emitTelemetry, setTelemetrySink } from "../src/telemetry/sink.ts";
 import { createRepeatThrottle } from "../src/telemetry/throttle.ts";
 import { type CoreServices, buildCoreTools, notInitializedText } from "../src/tools/coreTools.ts";
+import {
+  ENGINEERING_MODEL_TOOLS,
+  applyToolProfile,
+  currentToolProfile,
+  switchToolProfile,
+} from "../src/tools/leanTools.ts";
 import { describeSkippedTools, registerToolsTolerant } from "../src/tools/registration.ts";
 import { runtimeUpdateBridge } from "../src/update/hostBridge.ts";
 import { type SelfUpdateResult, checkForUpdate, shouldCheck } from "../src/update/selfUpdate.ts";
@@ -1162,18 +1168,46 @@ export default function (pi: ExtensionAPI) {
   // The subagent delegation tool rides the same tolerant registration: an
   // operator-installed copy of the upstream example (same tool name) is
   // skipped with a notice instead of failing session load.
-  const registration = registerToolsTolerant(pi as Parameters<typeof registerToolsTolerant>[0], [
-    ...buildCoreTools(resolveServices, {
-      unavailableReason: (cwd) => runtimeOpenFailures.get(cwd) ?? null,
-    }),
-    buildSubagentTool({
-      events: pi.events,
-      // P10: the child runs with --no-extensions, so the inferweave provider
-      // (registered in code by this extension) does not exist there. Drop
-      // --model for it; the child falls back to its own default model.
-      modelAvailableToChild: (model) => !inferweave || !model.startsWith(`${inferweave.registration.name}/`),
-    }),
-  ]);
+  // Lean by default: only the tools that earn their per-request declaration cost are
+  // declared to the model; the rest are registered but inactive (src/tools/leanTools.ts).
+  const registration = registerToolsTolerant(
+    pi as Parameters<typeof registerToolsTolerant>[0],
+    applyToolProfile([
+      ...buildCoreTools(resolveServices, {
+        unavailableReason: (cwd) => runtimeOpenFailures.get(cwd) ?? null,
+      }),
+      buildSubagentTool({
+        events: pi.events,
+        // P10: the child runs with --no-extensions, so the inferweave provider
+        // (registered in code by this extension) does not exist there. Drop
+        // --model for it; the child falls back to its own default model.
+        modelAvailableToChild: (model) => !inferweave || !model.startsWith(`${inferweave.registration.name}/`),
+      }),
+    ]),
+  );
+  pi.registerCommand("engineering-tools", {
+    description: "Show or switch which engineering tools the model sees: lean (default) | all | status.",
+    getArgumentCompletions: (prefix: string) =>
+      ["lean", "all", "status"].filter((v) => v.startsWith(prefix)).map((value) => ({ value, label: value })),
+    handler: async (args, ctx) => {
+      const want = (args ?? "").trim().toLowerCase() || "status";
+      if (want !== "lean" && want !== "all" && want !== "status") {
+        ctx.ui.notify("/engineering-tools [lean|all|status]", "error");
+        return;
+      }
+      if (want !== "status") switchToolProfile(pi, want);
+      const declared = pi.getActiveTools().filter((name) => ENGINEERING_MODEL_TOOLS.includes(name));
+      const hidden = ENGINEERING_MODEL_TOOLS.filter((name) => !declared.includes(name));
+      ctx.ui.notify(
+        `Engineering tools (${currentToolProfile()}): declared ${declared.join(", ") || "none"}${
+          hidden.length > 0
+            ? `; not declared ${hidden.join(", ")} (callable from codemode, or /engineering-tools all)`
+            : ""
+        }.`,
+        "info",
+      );
+    },
+  });
   const skippedNotice = describeSkippedTools(registration.skipped);
   if (skippedNotice && typeof pi.on === "function") {
     let announced = false;
