@@ -88,7 +88,18 @@ export function splitCompleteSentences(text: string): string[] {
 // ─── Repeating-unit detection ────────────────────────────────────────────────
 
 /** Characters of recent text inspected for a repeating unit. */
-export const REPEAT_TAIL_CHARS = 1024;
+export const REPEAT_TAIL_CHARS = 2048;
+/** One literal token plus separators: `0x00, `, `null, `, `255,\n`, `nop\n`. Legitimate bulk data. */
+const SINGLE_TOKEN_UNIT = /^\W*(?:0x[0-9a-f]+|[0-9a-f]{1,8}|null|true|false|nop|none)\W*$/i;
+
+/** The unit is a rotation of the tail, so test every rotation against the token pattern. */
+function isSingleTokenUnit(unit: string): boolean {
+  for (let r = 0; r < unit.length; r++) {
+    if (SINGLE_TOKEN_UNIT.test(unit.slice(r) + unit.slice(0, r))) return true;
+  }
+  return false;
+}
+
 /** Longest repeating unit detected; the tail then holds at least 16 repeats. */
 export const REPEAT_MAX_PERIOD = 64;
 /** How many new characters must arrive between two tail scans. */
@@ -113,6 +124,7 @@ export function findRepeatingUnit(tail: string): string | null {
     }
     if (!periodic) continue;
     const unit = tail.slice(tail.length - p);
+    if (isSingleTokenUnit(unit)) continue;
     if (new Set(unit.match(/[\p{L}\p{N}]/gu) ?? []).size >= 2) return unit;
   }
   return null;

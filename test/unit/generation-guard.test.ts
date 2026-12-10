@@ -507,7 +507,15 @@ test("repeated_text: detects a loop that begins after healthy prose", () => {
 });
 
 test("repeated_text: does not fire on long rules, table borders or zero-filled literals", () => {
-  const cases = ["─".repeat(3000), "─────┼".repeat(500), "-=".repeat(1500), "0, ".repeat(1000)];
+  const cases = [
+    "─".repeat(3000),
+    "─────┼".repeat(500),
+    "-=".repeat(1500),
+    "0, ".repeat(1000),
+    "0x00, ".repeat(300),
+    "null, ".repeat(400),
+    "    nop\n".repeat(400),
+  ];
   for (const text of cases) {
     const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
     assert.equal(feedChunked(guard, text).decision.abort, false, text.slice(0, 12));
@@ -524,4 +532,23 @@ test("repeated_text: does not fire on varied long prose", () => {
 test("repeated_text: does not fire on whitespace padding", () => {
   const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
   assert.equal(feedChunked(guard, `x${" ".repeat(2000)}y`).decision.abort, false);
+});
+
+test("repeated_text: detected through the snapshot feed path", () => {
+  const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
+  let snapshot = "";
+  let decision = guard.feedSnapshot(snapshot);
+  for (let i = 0; i < 2000 && !decision.abort; i++) {
+    snapshot += "ual";
+    decision = guard.feedSnapshot(snapshot);
+  }
+  assert.equal(decision.reason, "repeated_text");
+});
+
+test("repeated_text: a progress event resets the window, so a loop split by a tool call does not abort", () => {
+  const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
+  const half = "ual".repeat(500); // 1500 chars: under the 2048-char window
+  assert.equal(feedChunked(guard, half).decision.abort, false);
+  guard.onProgress("tool_call");
+  assert.equal(feedChunked(guard, half).decision.abort, false);
 });
