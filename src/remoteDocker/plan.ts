@@ -60,12 +60,14 @@ export function sbatchArgs(plan: RunPlan): string[] {
   const c = plan.cluster;
   const args = ["--parsable", `--job-name=${plan.runId}`];
   if (c.partition) args.push(`--partition=${c.partition}`);
-  if (c.reservation) args.push(`--reservation=${c.reservation}`);
-  args.push(
-    plan.selection.kind === "constraint"
-      ? `--constraint=${plan.selection.feature}`
-      : `--nodelist=${plan.selection.nodelist}`,
-  );
+  if (plan.selection.kind === "constraint") {
+    // Nodes carrying the docker feature are general compute nodes; pinning the
+    // job to the CI reservation would hide every docker node outside it.
+    args.push(`--constraint=${plan.selection.feature}`);
+  } else {
+    if (c.reservation) args.push(`--reservation=${c.reservation}`);
+    args.push(`--nodelist=${plan.selection.nodelist}`);
+  }
   args.push(
     "--nodes=1",
     "--ntasks=1",
@@ -77,6 +79,14 @@ export function sbatchArgs(plan: RunPlan): string[] {
     `--output=${plan.remoteDir}/job.log`,
   );
   return args;
+}
+
+/** Days a run directory is kept on the cluster before a later run removes it. */
+export const RUN_RETENTION_DAYS = 7;
+
+/** Best-effort removal of run directories older than RUN_RETENTION_DAYS under the cluster workdir. */
+export function pruneCommand(workdir: string, days = RUN_RETENTION_DAYS): string {
+  return `find ${shq(workdir)} -mindepth 1 -maxdepth 1 -type d -name 'rd-*' -mtime +${days} -exec rm -rf -- {} + 2>/dev/null || true`;
 }
 
 export function sbatchCommand(plan: RunPlan): string {

@@ -10,6 +10,7 @@ import {
   type RunPlan,
   innerScript,
   jobScript,
+  pruneCommand,
   sbatchArgs,
   sbatchCommand,
   selectNodes,
@@ -81,6 +82,8 @@ test("sbatch line uses --constraint when selection says so, and always --mem", (
   const args = sbatchArgs(p);
   assert.ok(args.includes("--constraint=docker"));
   assert.ok(!args.some((a) => a.startsWith("--nodelist")));
+  // docker nodes outside the CI reservation must stay reachable
+  assert.ok(!args.some((a) => a.startsWith("--reservation")));
   assert.ok(args.includes("--mem=512M") && args.includes("--time=00:30:00"));
 });
 
@@ -227,4 +230,13 @@ test("remote path expansion: {user} and ~/ resolve against the remote account; w
   );
   assert.equal(expandRemotePath("~/x", who), "/home/wohlgemuth/x");
   assert.equal(expandRemotePath("/abs/path", who), "/abs/path");
+});
+
+test("pruneCommand removes only old rd-* run directories directly under the workdir", () => {
+  const cmd = pruneCommand("/mnt/beegfs/home/wohlgemuth/pe-remote-docker/runs");
+  assert.equal(
+    cmd,
+    "find '/mnt/beegfs/home/wohlgemuth/pe-remote-docker/runs' -mindepth 1 -maxdepth 1 -type d -name 'rd-*' -mtime +7 -exec rm -rf -- {} + 2>/dev/null || true",
+  );
+  assert.match(pruneCommand("/w", 3), /-mtime \+3 /);
 });

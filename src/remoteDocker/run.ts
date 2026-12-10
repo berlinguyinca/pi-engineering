@@ -1,6 +1,6 @@
 /** Orchestration of `pe-remote-docker run|status|logs|cancel` against a real Slurm cluster over ssh. */
 import { mkdir, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createBundle, headCommit, repoRootOf } from "./bundle.ts";
 import {
   type ClusterConfig,
@@ -15,7 +15,7 @@ import {
   validateRelPath,
   validateTime,
 } from "./config.ts";
-import { type RunPlan, innerScript, jobScript, sbatchCommand, selectNodes, shq } from "./plan.ts";
+import { type RunPlan, innerScript, jobScript, pruneCommand, sbatchCommand, selectNodes, shq } from "./plan.ts";
 import { type RemoteIdentity, expandRemotePath, scpTo, ssh, sshOk } from "./remote.ts";
 import { type RunRecord, loadRun, newRunId, runDir, saveRun } from "./state.ts";
 
@@ -172,7 +172,8 @@ export async function runCommand(opts: RunOptions): Promise<number> {
   const innerPath = join(stateDir, "inner.sh");
   await writeFile(jobPath, jobScript(plan), { mode: 0o755 });
   await writeFile(innerPath, innerScript(plan), { mode: 0o755 });
-  await sshOk(cluster.ssh, `mkdir -p ${shq(plan.remoteDir)}`);
+  // Old run directories (bundle, job log, result.json) would otherwise pile up on BeeGFS.
+  await sshOk(cluster.ssh, `${pruneCommand(dirname(plan.remoteDir))}; mkdir -p ${shq(plan.remoteDir)}`);
   await scpTo(cluster.ssh, [bundle.bundlePath, jobPath, innerPath], plan.remoteDir);
   await rm(bundle.bundlePath, { force: true });
   const sbatch = sbatchCommand(plan);
