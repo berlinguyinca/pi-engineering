@@ -182,3 +182,49 @@ test("the live extension's tool_call hook applies the guard", async () => {
   }
   assert.ok(typeof input.timeout === "number", "default timeout applied through the live hook");
 });
+
+test("from the 3rd identical call every tool gets guidance appended while the call still runs", () => {
+  const guard = new ToolCallGuard(resolveToolCallGuardConfig({}));
+  const input = { kind: "finding", claim: "X" };
+  const notes: Array<string | undefined> = [];
+  for (let i = 1; i <= 4; i++) {
+    assert.equal(guard.onToolCall("ledger_claim", { ...input }), undefined, `call ${i} runs`);
+    notes.push(guard.onToolResult("ledger_claim", { ...input }, false, "Recorded finding FINDING-1 (open)."));
+  }
+  assert.equal(notes[0], undefined);
+  assert.equal(notes[1], undefined);
+  assert.match(notes[2] ?? "", /You already made this exact ledger_claim call 3 times/);
+  assert.match(notes[2] ?? "", /Its last result was: Recorded finding FINDING-1/);
+  assert.match(notes[2] ?? "", /Next: .*already recorded/);
+  assert.match(notes[3] ?? "", /call 4 times/);
+});
+
+test("a changing status poll gets no repeat guidance; an unchanged one does", () => {
+  const guard = new ToolCallGuard(resolveToolCallGuardConfig({}));
+  const input = { command: "gh pr checks 7" };
+  for (let i = 1; i <= 4; i++) {
+    guard.onToolCall("bash", { ...input });
+    assert.equal(guard.onToolResult("bash", { ...input }, false, `pending ${i}`), undefined);
+  }
+  let note: string | undefined;
+  for (let i = 0; i < 2; i++) {
+    guard.onToolCall("bash", { ...input });
+    note = guard.onToolResult("bash", { ...input }, false, "pending 4");
+  }
+  assert.match(note ?? "", /already made this exact bash call/);
+});
+
+test("PI_UNSTUCK_GUIDANCE=0 silences the repeat guidance", () => {
+  const prev = process.env.PI_UNSTUCK_GUIDANCE;
+  process.env.PI_UNSTUCK_GUIDANCE = "0";
+  try {
+    const guard = new ToolCallGuard(resolveToolCallGuardConfig({}));
+    for (let i = 1; i <= 4; i++) {
+      guard.onToolCall("read", { path: "a" });
+      assert.equal(guard.onToolResult("read", { path: "a" }, false, "same"), undefined);
+    }
+  } finally {
+    if (prev === undefined) delete process.env.PI_UNSTUCK_GUIDANCE;
+    else process.env.PI_UNSTUCK_GUIDANCE = prev;
+  }
+});

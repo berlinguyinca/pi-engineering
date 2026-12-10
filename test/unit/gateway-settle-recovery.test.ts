@@ -106,7 +106,45 @@ test("continues a failed turn, dropping the failed message, and owes a paced wai
   assert.equal(out?.continue, true);
   assert.deepEqual(out?.entries, [{ type: "context_edit", targetId: "e1", replacement: null }]);
   assert.equal(h.owed.length, 1);
-  assert.equal(h.owed[0]!.delayMs, 30_000);
+  assert.equal(h.owed[0]!.delayMs, 3_000, "a first stream drop is retried quickly (2-5 s)");
+});
+
+test("a second consecutive stream drop ends recovery with guidance instead of looping", () => {
+  const h = harness();
+  const notices: string[] = [];
+  const stop = setTelemetrySink((n) => notices.push(`${n.level}: ${n.text}`));
+  try {
+    const first = h.handler.onBeforeSettle(h.event("Stream ended without finish_reason"), { model: MODEL });
+    const second = h.handler.onBeforeSettle(h.event("Stream ended without finish_reason"), { model: MODEL });
+    assert.equal(first?.continue, true);
+    assert.equal(second, undefined);
+    assert.equal(h.owed.length, 1);
+    assert.ok(notices.some((n) => n.startsWith("warning:") && n.includes("cut twice in a row")));
+    // The episode is over: the next prompt gets its quick retry again.
+    assert.equal(
+      h.handler.onBeforeSettle(h.event("Stream ended without finish_reason"), { model: MODEL })?.continue,
+      true,
+    );
+  } finally {
+    stop();
+  }
+});
+
+test("a successful message between two stream drops resets the count", () => {
+  const h = harness();
+  h.handler.onBeforeSettle(h.event("Stream ended without finish_reason"), { model: MODEL });
+  h.handler.onMessageEnd({ role: "assistant", stopReason: "stop" });
+  const again = h.handler.onBeforeSettle(h.event("Stream ended without finish_reason"), { model: MODEL });
+  assert.equal(again?.continue, true);
+});
+
+test("PI_STREAM_DROP_GUIDANCE=0 keeps the generic escalating schedule for stream drops", () => {
+  const h = harness(resolveSettleRecovery({ PI_STREAM_DROP_GUIDANCE: "0" }));
+  for (let i = 0; i < 3; i++) h.handler.onBeforeSettle(h.event("Stream ended without finish_reason"), { model: MODEL });
+  assert.deepEqual(
+    h.owed.map((o) => o.delayMs),
+    [30_000, 60_000, 120_000],
+  );
 });
 
 test("escalates to the cap, then holds there", () => {

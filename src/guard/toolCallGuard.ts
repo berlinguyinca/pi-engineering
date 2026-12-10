@@ -21,6 +21,12 @@
  *     the caller deliberately raises its timeout (again with a next step). A user abort (Esc) is not a
  *     timeout and never blocks, and the refusal expires after a few other calls.
  *
+ * Guidance comes earlier than refusal: from the 3rd identical call of ANY tool
+ * (REPEAT_GUIDANCE_FROM) the call still runs, and the result gets a note
+ * appended telling the model it is looping and what to do instead. Refusal
+ * stays where it was, at the higher counts above. PI_UNSTUCK_GUIDANCE=0
+ * turns the appended note off.
+ *
  * Every knob is configurable via env (docs/usage.md, "Tool-call guard"):
  * PI_TOOL_CALL_GUARD=0 disables it, PI_REPEATED_TOOL_CALL_LIMIT sets N,
  * PI_BASH_TEST_TIMEOUT_SEC sets the default test/build timeout.
@@ -46,6 +52,8 @@ export const STATUS_POLL_LIMIT_FACTOR = 10;
 export const INTERRUPTION_MEMORY_CALLS = 3;
 /** After this many refusals of the same identical call, tell the model to stop and answer. */
 export const REFUSALS_BEFORE_ESCALATION = 3;
+/** From this identical call on (3rd), the result carries a guidance note; the call still runs. */
+export const REPEAT_GUIDANCE_FROM = 3;
 /** How much of the last result is quoted back to the model. */
 const RESULT_EXCERPT_CHARS = 300;
 
@@ -105,6 +113,10 @@ function bashCommand(toolName: string, input: unknown): string | undefined {
   if (toolName !== "bash") return undefined;
   const command = (input as { command?: unknown } | undefined)?.command;
   return typeof command === "string" ? command.trim() : undefined;
+}
+
+export function unstuckGuidanceEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return !/^(0|false|off|no)$/i.test(env.PI_UNSTUCK_GUIDANCE ?? "");
 }
 
 function nextStepHint(toolName: string): string {
@@ -187,14 +199,26 @@ export class ToolCallGuard {
     return undefined;
   }
 
-  /** Record how a tool call ended. */
-  onToolResult(toolName: string, input: unknown, isError: boolean, text: string): void {
-    if (!this.config.enabled) return;
+  /**
+   * Record how a tool call ended. Returns guidance to append to the result
+   * when this call is the 3rd or later identical one that still ran.
+   */
+  onToolResult(toolName: string, input: unknown, isError: boolean, text: string): string | undefined {
+    if (!this.config.enabled) return undefined;
+    let guidance: string | undefined;
     if (!this.lastRefused && `${toolName}\u0000${stableStringify(input)}` === this.lastSignature) {
+      const previous = this.lastResult;
       this.lastResult = text;
+      const command = bashCommand(toolName, input);
+      const poll = command !== undefined && STATUS_POLL.test(command);
+      // A status poll is expected to repeat; it only loops when its answer stops changing.
+      if (this.identicalRun >= REPEAT_GUIDANCE_FROM && (!poll || previous === text) && unstuckGuidanceEnabled()) {
+        const last = text.trim() ? text.trim().slice(0, RESULT_EXCERPT_CHARS) : "empty";
+        guidance = `You already made this exact ${toolName} call ${this.identicalRun} times; repeating it returns the same thing. Its last result was: ${last}. Next: use that result and do something different — ${nextStepHint(toolName)}.`;
+      }
     }
     const command = bashCommand(toolName, input);
-    if (command === undefined) return;
+    if (command === undefined) return guidance;
     // Only a timeout counts: "Command aborted" is the user pressing Esc, and
     // re-running after that is a deliberate choice, not a loop.
     if (isError && TIMED_OUT.test(text)) {
@@ -203,6 +227,7 @@ export class ToolCallGuard {
     } else if (this.interrupted?.command === command) {
       this.interrupted = undefined;
     }
+    return guidance;
   }
 }
 
@@ -213,7 +238,12 @@ interface ToolHookHost {
   ): unknown;
   on(
     event: "tool_result",
-    handler: (event: { toolName: string; input: unknown; isError: boolean; content?: unknown[] }) => Promise<void>,
+    handler: (event: {
+      toolName: string;
+      input: unknown;
+      isError: boolean;
+      content?: unknown[];
+    }) => Promise<{ content: unknown[] } | undefined>,
   ): unknown;
 }
 
@@ -224,7 +254,8 @@ export function registerToolCallGuard(pi: ToolHookHost, guard: ToolCallGuard = n
     const text = ((event.content ?? []) as { type?: string; text?: string }[])
       .map((part) => (part?.type === "text" ? (part.text ?? "") : ""))
       .join("\n");
-    guard.onToolResult(String(event.toolName), event.input, !!event.isError, text);
+    const note = guard.onToolResult(String(event.toolName), event.input, !!event.isError, text);
+    return note ? { content: [...(event.content ?? []), { type: "text", text: `\n\n${note}` }] } : undefined;
   });
   return guard;
 }

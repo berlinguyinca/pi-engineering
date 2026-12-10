@@ -29,7 +29,7 @@
  */
 
 import { isContextOverflow } from "@earendil-works/pi-ai/compat";
-import { classifyError } from "../guard/transient.ts";
+import { classifyError, isTruncatedStream } from "../guard/transient.ts";
 import { isAutomaticReplayAllowed, parseAdmissionPayload } from "../inference/admissionContract.ts";
 import { isBodyTooLarge } from "../request/bodyBudget.ts";
 import { emitTelemetry } from "../telemetry/sink.ts";
@@ -66,6 +66,14 @@ export interface SettleRecoveryOptions {
   maxAttempts: number;
   /** The longest gateway-advertised wait that is honoured as is. */
   maxAdvertisedWaitMs: number;
+  /**
+   * "Stream ended without finish_reason" (a gateway cut, usually momentary):
+   * the first drop is retried once after this short wait (jittered by up to
+   * 50%, so 2-5 s at the default); a second consecutive drop stops recovery
+   * with guidance instead of looping. false keeps the generic schedule.
+   */
+  streamDropGuidance: boolean;
+  streamDropRetryMs: number;
   random?: () => number;
   now?: () => number;
 }
@@ -77,7 +85,13 @@ export const DEFAULT_SETTLE_RECOVERY: SettleRecoveryOptions = {
   horizonMs: DEFAULT_GATEWAY_MAX_ELAPSED_MS,
   maxAttempts: 150,
   maxAdvertisedWaitMs: 10 * 60_000,
+  streamDropGuidance: true,
+  streamDropRetryMs: 3_000,
 };
+
+/** Shown when a second consecutive stream drop ends automatic recovery. */
+export const STREAM_DROP_GUIDANCE =
+  "The model stream was cut twice in a row (Stream ended without finish_reason), so I stopped retrying. Next: switch model with /model or check the gateway, then type retry; a one-line prompt is enough to resume.";
 
 /** One decision, for a sink that records rather than shows (the Herdr inspector). */
 export interface RecoveryDecision {
@@ -139,6 +153,8 @@ export function resolveSettleRecovery(env: Record<string, string | undefined> = 
     baseMs: positive(env.PI_SETTLE_RECOVERY_BASE_MS) ?? DEFAULT_SETTLE_RECOVERY.baseMs,
     capMs: positive(env.PI_SETTLE_RECOVERY_CAP_MS) ?? DEFAULT_SETTLE_RECOVERY.capMs,
     maxAttempts: Math.floor(positive(env.PI_SETTLE_RECOVERY_MAX_ATTEMPTS) ?? DEFAULT_SETTLE_RECOVERY.maxAttempts),
+    streamDropGuidance: env.PI_STREAM_DROP_GUIDANCE !== "0",
+    streamDropRetryMs: positive(env.PI_STREAM_DROP_RETRY_MS) ?? DEFAULT_SETTLE_RECOVERY.streamDropRetryMs,
   };
 }
 
@@ -254,6 +270,8 @@ export class SettleRecovery {
   private attempt = 0;
   private firstFailureAt: number | undefined;
   private modelKey: string | undefined;
+  /** Consecutive "Stream ended without finish_reason" failures. */
+  private streamDrops = 0;
 
   constructor(deps: SettleRecoveryDeps, options: Partial<SettleRecoveryOptions> = {}) {
     this.deps = deps;
@@ -296,6 +314,7 @@ export class SettleRecovery {
     this.attempt = 0;
     this.firstFailureAt = undefined;
     this.modelKey = undefined;
+    this.streamDrops = 0;
   }
 
   onBeforeSettle(event: BeforeSettleEvent, ctx: SettleRecoveryContext): BoundaryResult | undefined {
@@ -372,12 +391,33 @@ export class SettleRecovery {
       return undefined;
     }
 
+    const streamDrop = this.options.streamDropGuidance && isTruncatedStream(errorText);
+    this.streamDrops = streamDrop ? this.streamDrops + 1 : 0;
+    if (streamDrop && this.streamDrops > 1) {
+      emitTelemetry({
+        level: "warning",
+        key: "settle-recovery:stream-drop",
+        text: STREAM_DROP_GUIDANCE,
+        detail: this.decide({
+          action: "giveup",
+          attempt: this.attempt,
+          elapsedMs: elapsed,
+          kind: recoverable.kind,
+          model: ctx.model?.id,
+          error: errorText,
+        }),
+      });
+      this.reset();
+      return undefined;
+    }
+
     this.attempt++;
     const exponent = Math.min(Math.max(0, this.attempt - 1), 30);
     const nominal = Math.min(this.options.capMs, this.options.baseMs * 2 ** exponent);
     const paced = Math.round(nominal + nominal * this.options.jitter * this.random());
     const advertised = Math.min(recoverable.advertisedWaitMs ?? 0, this.options.maxAdvertisedWaitMs);
-    const delayMs = Math.max(paced, advertised);
+    const quick = streamDrop ? Math.round(this.options.streamDropRetryMs * (1 + 0.5 * this.random())) : undefined;
+    const delayMs = quick ?? Math.max(paced, advertised);
     this.deps.owe(ctx, delayMs, this.attempt, `Turn failed (${recoverable.kind})`);
     emitTelemetry({
       level: "info",

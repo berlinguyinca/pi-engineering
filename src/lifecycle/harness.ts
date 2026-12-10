@@ -75,7 +75,8 @@ export interface HarnessOptions {
 
 const HARNESS_DIRECTIVE =
   "[engineering harness] An automatic engineering gate is active. Do not declare the task complete: when your turn ends the harness verifies, routes independent reviewers, and decides completion. " +
-  "If you cannot finish, state exactly what is missing instead of summarising success.";
+  "If you cannot finish, state exactly what is missing instead of summarising success. " +
+  "Secrets are files at ~/.config/herdr-engineering/secrets/<NAME> on every host; use them by name (`herdr-eng secret run --env VAR=NAME -- cmd` or `herdr-eng secret path NAME`); never print or paste a value.";
 
 export class LifecycleHarness {
   private policy: EngineeringPolicy | undefined;
