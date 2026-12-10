@@ -22,6 +22,7 @@ import { hindsightBlackholeOption } from "../src/blackhole/hindsight.ts";
 import { registerInteractiveMemory } from "../src/blackhole/interactiveMemory.ts";
 import {
   effectiveCompaction,
+  herdrCancelsCompaction,
   readUserCompactionValues,
   registerAutoCompaction,
   tunedCompactionTokens,
@@ -1024,7 +1025,10 @@ export default function (pi: ExtensionAPI) {
         );
       }
     });
-    pi.on("session_before_compact", () => {
+    pi.on("session_before_compact", (event: { reason?: string }) => {
+      // A herdr pane cancels threshold/overflow compaction, and a cancelled compaction fires neither
+      // session_compact nor session_compact_failed: marking it would leave the session "busy" for good.
+      if (inHerdrPane && herdrCancelsCompaction(event?.reason)) return;
       maintenanceCompacting = true;
     });
     pi.on("session_compact", () => {

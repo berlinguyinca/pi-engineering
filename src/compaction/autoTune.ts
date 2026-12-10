@@ -372,11 +372,16 @@ interface CancelContext {
 /** Pi re-checks after every run while the context stays full: say it once a minute at most. */
 const CANCEL_NOTICE_INTERVAL_MS = 60_000;
 
+/** In a herdr pane these compaction reasons are cancelled (the session hands off instead). */
+export function herdrCancelsCompaction(reason: string | undefined): reason is "threshold" | "overflow" {
+  return reason === "threshold" || reason === "overflow";
+}
+
 /** Herdr panes: cancel threshold/overflow compaction; never loops (Pi does not retry a cancelled one). */
 function registerHerdrNoCompaction(pi: AutoCompactionHost): void {
   const lastNotice = new Map<string, number>();
   pi.on("session_before_compact", ((event: { reason?: string }, ctx: CancelContext) => {
-    if (event.reason !== "threshold" && event.reason !== "overflow") return undefined;
+    if (!herdrCancelsCompaction(event.reason)) return undefined;
     const now = Date.now();
     const quiet = now - (lastNotice.get(event.reason) ?? Number.NEGATIVE_INFINITY) < CANCEL_NOTICE_INTERVAL_MS;
     if (!quiet) {
