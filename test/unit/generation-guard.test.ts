@@ -489,7 +489,7 @@ test("repeated_text: aborts a short repeating unit with no sentence terminators"
   const { decision, fedChars } = feedChunked(guard, "ual".repeat(5000));
   assert.equal(decision.abort, true);
   assert.equal(decision.reason, "repeated_text");
-  assert.ok(fedChars < 2500, `aborted after ${fedChars} chars, expected well under the 48k no-progress backstop`);
+  assert.ok(fedChars < 4800, `aborted after ${fedChars} chars, expected well under the 48k no-progress backstop`);
 });
 
 test("repeated_text: aborts a digit-noise loop (period > 3)", () => {
@@ -506,17 +506,15 @@ test("repeated_text: detects a loop that begins after healthy prose", () => {
   assert.equal(decision.reason, "repeated_text");
 });
 
-test("repeated_text: does not fire on long rules, table borders or zero-filled literals", () => {
-  const cases = [
-    "─".repeat(3000),
-    "─────┼".repeat(500),
-    "-=".repeat(1500),
-    "0, ".repeat(1000),
-    "0x00, ".repeat(300),
-    "null, ".repeat(400),
-    "    nop\n".repeat(400),
-  ];
-  for (const text of cases) {
+test("repeated_text: does not fire on long rules or punctuation-only borders", () => {
+  for (const text of ["─".repeat(6000), "─────┼".repeat(1000), "-=".repeat(3000), "0, ".repeat(2000)]) {
+    const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
+    assert.equal(feedChunked(guard, text).decision.abort, false, text.slice(0, 12));
+  }
+});
+
+test("repeated_text: does not fire on realistic bulk literals under the window", () => {
+  for (const text of ["0x00, ".repeat(500), "null, ".repeat(500), "1.0, ".repeat(600), "    nop\n".repeat(400)]) {
     const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
     assert.equal(feedChunked(guard, text).decision.abort, false, text.slice(0, 12));
   }
@@ -547,7 +545,7 @@ test("repeated_text: detected through the snapshot feed path", () => {
 
 test("repeated_text: a progress event resets the window, so a loop split by a tool call does not abort", () => {
   const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
-  const half = "ual".repeat(500); // 1500 chars: under the 2048-char window
+  const half = "ual".repeat(1000); // 3000 chars: under the 4096-char window
   assert.equal(feedChunked(guard, half).decision.abort, false);
   guard.onProgress("tool_call");
   assert.equal(feedChunked(guard, half).decision.abort, false);

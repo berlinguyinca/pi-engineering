@@ -88,19 +88,8 @@ export function splitCompleteSentences(text: string): string[] {
 // ─── Repeating-unit detection ────────────────────────────────────────────────
 
 /** Characters of recent text inspected for a repeating unit. */
-export const REPEAT_TAIL_CHARS = 2048;
-/** One literal token plus separators: `0x00, `, `null, `, `255,\n`, `nop\n`. Legitimate bulk data. */
-const SINGLE_TOKEN_UNIT = /^\W*(?:0x[0-9a-f]+|[0-9a-f]{1,8}|null|true|false|nop|none)\W*$/i;
-
-/** The unit is a rotation of the tail, so test every rotation against the token pattern. */
-function isSingleTokenUnit(unit: string): boolean {
-  for (let r = 0; r < unit.length; r++) {
-    if (SINGLE_TOKEN_UNIT.test(unit.slice(r) + unit.slice(0, r))) return true;
-  }
-  return false;
-}
-
-/** Longest repeating unit detected; the tail then holds at least 16 repeats. */
+export const REPEAT_TAIL_CHARS = 4096;
+/** Longest repeating unit detected; the tail then holds at least 64 repeats. */
 export const REPEAT_MAX_PERIOD = 64;
 /** How many new characters must arrive between two tail scans. */
 const REPEAT_SCAN_STRIDE = 32;
@@ -110,6 +99,11 @@ const REPEAT_SCAN_STRIDE = 32;
  * the repeating unit holds at least two distinct letters or digits, or `null`.
  * Punctuation-only units (rules, `-=-=`, `─┼─`) and units with one alphanumeric
  * (`0, 0, 0,`, padding) are deliberately ignored: they are legitimate output.
+ *
+ * Other exactly-periodic output (e.g. a zero-filled byte array) is not told
+ * apart from a loop by content; the 4096-char window (about 1k tokens, an order of
+ * magnitude under the no-progress backstop) is what keeps it from firing on
+ * realistic literals.
  */
 export function findRepeatingUnit(tail: string): string | null {
   if (tail.length < REPEAT_TAIL_CHARS) return null;
@@ -124,7 +118,6 @@ export function findRepeatingUnit(tail: string): string | null {
     }
     if (!periodic) continue;
     const unit = tail.slice(tail.length - p);
-    if (isSingleTokenUnit(unit)) continue;
     if (new Set(unit.match(/[\p{L}\p{N}]/gu) ?? []).size >= 2) return unit;
   }
   return null;
