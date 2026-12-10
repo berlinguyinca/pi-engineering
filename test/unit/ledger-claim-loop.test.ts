@@ -75,6 +75,26 @@ test("an identical re-submit is answered 'already recorded' with the same id and
   }
 });
 
+test("a claim whose earlier entity was resolved is recorded again, not swallowed as a duplicate", async () => {
+  // Regression (review of #787): a fixed finding that comes back must re-enter the ledger as open.
+  const { dir, ledger, claim } = await setup();
+  try {
+    const args = { kind: "finding", claim: "the cache key ignores the locale" };
+    const first = await claim(args);
+    const id = String(first.details.id);
+    await ledger.updateEntityStatus(id, "resolved" as never, null, { type: "system" } as never);
+    const again = await claim(args);
+    assert.match(again.content[0]!.text, /^Recorded finding /);
+    assert.notEqual(String(again.details.id), id);
+    assert.equal(again.details.duplicate, undefined);
+    const findings = ledger.listEntities("finding");
+    assert.equal(findings.length, 2);
+    assert.deepEqual(findings.map((f) => f.status).sort(), ["open", "resolved"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("the same claim with evidence added is recorded, not swallowed as a duplicate", async () => {
   const { dir, ledger, claim, evidence } = await setup();
   try {

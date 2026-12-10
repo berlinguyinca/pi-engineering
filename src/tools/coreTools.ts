@@ -245,12 +245,19 @@ export function buildCoreTools(
       }
       const claimText = String(params.claim);
       const evidenceRefs = machine ? [String(params.evidence)] : [];
+      const status = params.kind === "finding" || params.kind === "hypothesis" ? "open" : machine ? "verified" : "open";
       // The same claim, kind and evidence already recorded is not recorded twice. The model
       // that re-submits one is told it is stored, with its id, so it moves on instead of looping.
+      // Only while the earlier entity still has the status a fresh claim would get: once it was
+      // resolved, rejected or otherwise moved on, a recurrence is a new claim and must re-enter
+      // the ledger (e.g. a fixed finding that regressed must show up as open again).
       const workItem = services.currentWorkItemId();
       const existing = services.ledger
         .listEntities(params.kind as LedgerEntity["kind"], workItem ?? undefined)
-        .find((e) => e.claim === claimText && (e.evidence ?? []).join("\n") === evidenceRefs.join("\n"));
+        .find(
+          (e) =>
+            e.claim === claimText && e.status === status && (e.evidence ?? []).join("\n") === evidenceRefs.join("\n"),
+        );
       if (existing) {
         return {
           content: [
@@ -270,7 +277,6 @@ export function buildCoreTools(
           },
         };
       }
-      const status = params.kind === "finding" || params.kind === "hypothesis" ? "open" : machine ? "verified" : "open";
       const entity = await services.ledger.recordEntity(
         params.kind as "fact" | "hypothesis" | "finding" | "decision",
         claimText,
