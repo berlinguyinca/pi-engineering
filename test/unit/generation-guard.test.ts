@@ -507,12 +507,7 @@ test("repeated_text: detects a loop that begins after healthy prose", () => {
 });
 
 test("repeated_text: does not fire on long rules, table borders or zero-filled literals", () => {
-  const cases = [
-    "─".repeat(3000),
-    "─────┼".repeat(500),
-    "-=".repeat(1500),
-    "0, ".repeat(1000),
-  ];
+  const cases = ["─".repeat(3000), "─────┼".repeat(500), "-=".repeat(1500), "0, ".repeat(1000)];
   for (const text of cases) {
     const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
     assert.equal(feedChunked(guard, text).decision.abort, false, text.slice(0, 12));
