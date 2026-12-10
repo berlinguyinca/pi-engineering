@@ -713,33 +713,33 @@ async function runSingleAgent(
   }
 }
 
+// Parameter descriptions are kept terse on purpose: the whole declaration is resent on every
+// request while the tool is active (see src/tools/leanTools.ts).
 const TaskItem = Type.Object({
-  agent: Type.String({ description: "Name of the agent to invoke" }),
-  task: Type.String({ description: "Task to delegate to the agent" }),
-  cwd: Type.Optional(Type.String({ description: "Working directory for the agent process" })),
+  agent: Type.String(),
+  task: Type.String(),
+  cwd: Type.Optional(Type.String()),
 });
 
 const ChainItem = Type.Object({
-  agent: Type.String({ description: "Name of the agent to invoke" }),
-  task: Type.String({ description: "Task with optional {previous} placeholder for prior output" }),
-  cwd: Type.Optional(Type.String({ description: "Working directory for the agent process" })),
+  agent: Type.String(),
+  task: Type.String({ description: "May use {previous} for the prior step's output" }),
+  cwd: Type.Optional(Type.String()),
 });
 
 const AgentScopeSchema = StringEnum(["user", "project", "both"] as const, {
-  description: 'Which agent directories to use. Default: "user". Use "both" to include project-local agents.',
+  description: "Agent directories; default user",
   default: "user",
 });
 
 const SubagentParams = Type.Object({
-  agent: Type.Optional(Type.String({ description: "Name of the agent to invoke (for single mode)" })),
-  task: Type.Optional(Type.String({ description: "Task to delegate (for single mode)" })),
-  tasks: Type.Optional(Type.Array(TaskItem, { description: "Array of {agent, task} for parallel execution" })),
-  chain: Type.Optional(Type.Array(ChainItem, { description: "Array of {agent, task} for sequential execution" })),
+  agent: Type.Optional(Type.String({ description: "Single mode" })),
+  task: Type.Optional(Type.String({ description: "Single mode" })),
+  tasks: Type.Optional(Type.Array(TaskItem, { description: "Parallel mode" })),
+  chain: Type.Optional(Type.Array(ChainItem, { description: "Sequential mode" })),
   agentScope: Type.Optional(AgentScopeSchema),
-  confirmProjectAgents: Type.Optional(
-    Type.Boolean({ description: "Prompt before running project-local agents. Default: true.", default: true }),
-  ),
-  cwd: Type.Optional(Type.String({ description: "Working directory for the agent process (single mode)" })),
+  confirmProjectAgents: Type.Optional(Type.Boolean({ description: "Default true", default: true })),
+  cwd: Type.Optional(Type.String({ description: "Single mode" })),
 });
 
 // P7: upstream's extension entry point (`export default function (pi)`) is
@@ -752,12 +752,10 @@ export function createSubagentTool(deps: SubagentEngineDeps = {}): ToolDefinitio
   return defineTool({
     name: "subagent",
     label: "Subagent",
-    description: [
-      "Delegate tasks to specialized subagents with isolated context.",
-      "Modes: single (agent + task), parallel (tasks array), chain (sequential with {previous} placeholder).",
-      `Default agent scope is "user" (from ${path.join(getAgentDir(), "agents")}).`,
-      `To enable project-local agents in ${CONFIG_DIR_NAME}/agents, set agentScope: "both" (or "project").`,
-    ].join(" "),
+    // User agents live in ${getAgentDir()}/agents; project agents in ${CONFIG_DIR_NAME}/agents
+    // (agentScope "both" or "project"). Not repeated in the declaration.
+    description:
+      "Delegate to subagents with isolated context: single (agent+task), parallel (tasks), or chain (sequential, {previous}).",
     parameters: SubagentParams,
 
     async execute(_toolCallId, params, signal, onUpdate, ctx) {
