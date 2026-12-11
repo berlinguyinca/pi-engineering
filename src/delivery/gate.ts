@@ -52,6 +52,11 @@ export class DeliveryState {
   roundsThisTurn = 0;
   lastPrompt = "";
 
+  /** A new or resumed session is a new episode: nothing from the previous one carries over. */
+  reset(): void {
+    Object.assign(this, new DeliveryState());
+  }
+
   /** A new user prompt: classification is sticky (a delivery stays one), rounds reset. */
   onPrompt(cls: DeliveryClass, prompt: string): void {
     this.delivery = {

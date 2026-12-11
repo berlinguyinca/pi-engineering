@@ -360,6 +360,37 @@ describe("registered gate: hook semantics from the review", () => {
     await rm(proj, { recursive: true, force: true });
   });
 
+  it("a new session starts clean: an earlier session's push and delivery class do not carry over", async () => {
+    const proj = await mkdtemp(join(tmpdir(), "pe-reset-"));
+    await writeFile(join(proj, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
+    const host = new Host();
+    registerDeliveryGate(host, { mode: "guide", maxRounds: 3, logPath: join(proj, "reset.jsonl") }, () => proj);
+    await host.emit("before_agent_start", { prompt: "Implement a dashboard service and deploy it" });
+    await host.emit("tool_call", {
+      toolCallId: "w1",
+      toolName: "write",
+      input: { path: join(proj, "a.py"), content: "x=1" },
+    });
+    await host.emit("tool_call", {
+      toolCallId: "p1",
+      toolName: "bash",
+      input: { command: "git push origin HEAD" },
+    });
+    await host.emit("tool_result", {
+      toolCallId: "p1",
+      toolName: "bash",
+      input: { command: "git push origin HEAD" },
+      isError: false,
+    });
+    const before = (await host.settle("Deployment complete.")) as { entries?: Array<{ content: string }> };
+    assert.match(before?.entries?.at(-1)?.content ?? "", /pushed but CI was not checked/);
+
+    await host.emit("session_start", { reason: "new" });
+    await host.emit("before_agent_start", { prompt: "rename the variable foo to bar" });
+    assert.equal(await host.settle("Done."), undefined, "no claim is gated: nothing was changed in this session");
+    await rm(proj, { recursive: true, force: true });
+  });
+
   it("verify_stubs fails on a missing path and refuses option-like hosts", async () => {
     const missing = await scanStubs({ path: join(work, "no-such-dir") });
     assert.equal(missing.ok, false);

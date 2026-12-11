@@ -185,6 +185,13 @@ export function registerDeliveryGate(
   const callSeq = new Map<string, number>();
   /** Guard corrections waiting for their call's result, by toolCallId. */
   const guidance = new Map<string, string>();
+  // /new and /resume are new episodes: stale pushes, prod edits, stub findings and the sticky
+  // delivery classification of an earlier session must not steer an unrelated one.
+  pi.on("session_start", (() => {
+    state.reset();
+    callSeq.clear();
+    guidance.clear();
+  }) as never);
   const seqOf = (id: unknown): number => {
     const s = typeof id === "string" ? callSeq.get(id) : undefined;
     if (typeof id === "string") callSeq.delete(id);
