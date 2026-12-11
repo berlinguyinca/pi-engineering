@@ -32,6 +32,8 @@ skip_clone: true
 # Same hive pool as the other repos' gates.
 labels:
   cluster: hive
+  cpus: "6"
+  mem: "12G"
 
 # Each step gets a clean environment AND its own HOME, so the Playwright
 # browser cache must live at an explicit shared path or the install step's
