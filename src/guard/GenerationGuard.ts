@@ -10,6 +10,9 @@
  *   1. Exact/normalized sentence repetition (spec §7)
  *   2. No-progress token watchdog (spec §9)
  *   3. Pre-action narration budget (spec §10)
+ *   4. Sentence-less repeating-unit detection (`repeated_text`): digit noise,
+ *      "ualualual…" — degenerate output with no sentence terminators, which
+ *      rule 1 cannot see and rule 2 only catches after a very large budget.
  *
  * The guard is model-agnostic: it operates on text and progress events, not
  * on provider-specific fields.
@@ -82,6 +85,46 @@ export function splitCompleteSentences(text: string): string[] {
   return sentences;
 }
 
+// ─── Repeating-unit detection ────────────────────────────────────────────────
+
+/** Characters of recent text inspected for a repeating unit. */
+export const REPEAT_TAIL_CHARS = 4096;
+/** Longest repeating unit detected; the tail then holds at least 64 repeats. */
+export const REPEAT_MAX_PERIOD = 64;
+/** How many new characters must arrive between two tail scans. */
+const REPEAT_SCAN_STRIDE = 32;
+
+/**
+ * Smallest period `p` (1..REPEAT_MAX_PERIOD) such that the whole `tail` is `p`-periodic and
+ * the repeating unit holds at least two distinct letters or digits, or `null`.
+ * Punctuation-only units (rules, `-=-=`, `─┼─`) and units with one alphanumeric
+ * (`0, 0, 0,`, padding) are deliberately ignored: they are legitimate output.
+ *
+ * Other exactly-periodic output (e.g. a zero-filled byte array) is not told
+ * apart from a loop by content; the 4096-char window (about 1k tokens, an order of
+ * magnitude under the no-progress backstop) is what keeps it from firing on
+ * realistic literals.
+ */
+export function findRepeatingUnit(tail: string): string | null {
+  if (tail.length < REPEAT_TAIL_CHARS) return null;
+  const start = tail.length - REPEAT_TAIL_CHARS;
+  for (let p = 1; p <= REPEAT_MAX_PERIOD; p++) {
+    let periodic = true;
+    for (let i = start; i + p < tail.length; i++) {
+      if (tail.charCodeAt(i) !== tail.charCodeAt(i + p)) {
+        periodic = false;
+        break;
+      }
+    }
+    if (!periodic) continue;
+    // The smallest period decides: every larger period under the cap is a
+    // multiple of it (Fine–Wilf) and has the same character set.
+    const unit = tail.slice(tail.length - p);
+    return new Set(unit.match(/[\p{L}\p{N}]/gu) ?? []).size >= 2 ? unit : null;
+  }
+  return null;
+}
+
 // ─── Guard state ──────────────────────────────────────────────────────────────
 
 export interface GenerationGuardState {
@@ -132,6 +175,9 @@ export class GenerationGuard {
   private processedSentenceCount: number;
   /** Length of the snapshot text already consumed by `feedSnapshot`. */
   private consumedSnapshotLength: number;
+  /** Most recent text since the last progress event, for repeating-unit scans. */
+  private tail: string;
+  private charsSinceScan: number;
 
   constructor(config: GenerationGuardConfig) {
     this.config = config;
@@ -139,6 +185,8 @@ export class GenerationGuard {
     this.fullText = [];
     this.processedSentenceCount = 0;
     this.consumedSnapshotLength = 0;
+    this.tail = "";
+    this.charsSinceScan = 0;
   }
 
   /** Reset the guard for a new generation (new turn or retry). */
@@ -147,6 +195,8 @@ export class GenerationGuard {
     this.fullText.length = 0;
     this.processedSentenceCount = 0;
     this.consumedSnapshotLength = 0;
+    this.tail = "";
+    this.charsSinceScan = 0;
   }
 
   /** Set the current recovery attempt number. */
@@ -189,7 +239,13 @@ export class GenerationGuard {
       this.state.sentenceWindow = this.state.sentenceWindow.slice(-this.config.repeatedWindowSize);
     }
 
+    this.tail = (this.tail + text).slice(-REPEAT_TAIL_CHARS);
+    this.charsSinceScan += text.length;
+
     // Check detectors in priority order
+    const repeatedUnit = this.checkRepeatedText();
+    if (repeatedUnit.abort) return repeatedUnit;
+
     const repeated = this.checkRepeatedSentence();
     if (repeated.abort) return repeated;
 
@@ -250,6 +306,8 @@ export class GenerationGuard {
     // segment SINCE the last progress event, so a turn that keeps acting is
     // never charged for text it already paid for.
     this.state.sentenceWindow = [];
+    this.tail = "";
+    this.charsSinceScan = 0;
     this.processedSentenceCount = splitCompleteSentences(this.fullText.join("")).length;
   }
 
@@ -298,6 +356,27 @@ export class GenerationGuard {
       }
     }
     return { abort: false };
+  }
+
+  /**
+   * Abort when the recent text is one short unit repeated end to end. Catches
+   * degeneration that has no sentence boundaries (digit noise, "ualual…"),
+   * which `checkRepeatedSentence` cannot see.
+   */
+  private checkRepeatedText(): GuardDecision {
+    if (this.charsSinceScan < REPEAT_SCAN_STRIDE) return { abort: false };
+    this.charsSinceScan = 0;
+    const unit = findRepeatingUnit(this.tail);
+    if (unit === null) return { abort: false };
+    return {
+      abort: true,
+      reason: "repeated_text",
+      diagnostics: {
+        repeated_text: unit,
+        unit_length: unit.length,
+        tokens_since_progress: this.state.tokensSinceProgress,
+      },
+    };
   }
 
   /**
