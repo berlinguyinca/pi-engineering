@@ -15,7 +15,7 @@
  *  - tools: verify_web, verify_deploy, verify_stubs, verify_ci. Only these (and real
  *    build/test runs) produce evidence; the model cannot mark anything verified by saying so.
  *
- * audit_only (the default) only records what guide would have said, and shows the operator
+ * audit_only (opt-in; guide is the default) only records what guide would have said, and shows the operator
  * a one-line notice, without changing anything the agent sees.
  */
 import { appendFile, mkdir } from "node:fs/promises";
@@ -23,6 +23,7 @@ import { dirname, join } from "node:path";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { extractWriteTargets, stripShellData } from "../guard/shellTargets.ts";
+import { DELIVERY_VERIFY_TOOLS, applyToolProfile, currentToolProfile } from "../tools/leanTools.ts";
 import { registerToolsTolerant } from "../tools/registration.ts";
 import { classifyPrompt } from "./classify.ts";
 import type { DeliveryGateConfig } from "./config.ts";
@@ -111,6 +112,21 @@ interface PiLike {
   on(event: string, handler: (event: never, ctx: never) => unknown): unknown;
   registerTool(tool: { name: string }): void;
   getAllTools?(): Array<{ name: string }>;
+  getActiveTools?(): string[];
+  setActiveTools?(names: string[]): void;
+}
+
+/**
+ * Declare the verify_* tools once the conversation is a delivery task (lean mode registers them
+ * deferred, see leanTools.ts). Only adds: every other active tool stays, in order. Returns the
+ * names it added.
+ */
+export function activateVerifyTools(pi: PiLike, registered: ReadonlySet<string>): string[] {
+  if (!pi.getActiveTools || !pi.setActiveTools) return [];
+  const active = pi.getActiveTools();
+  const add = DELIVERY_VERIFY_TOOLS.filter((name) => registered.has(name) && !active.includes(name));
+  if (add.length > 0) pi.setActiveTools([...active, ...add]);
+  return add;
 }
 
 interface UiCtx {
@@ -150,6 +166,8 @@ export function registerDeliveryGate(
 ): DeliveryGateHandle | undefined {
   if (config.mode === "off") return undefined;
   const state = new DeliveryState();
+  /** verify_* tools that registered (registerToolsTolerant may skip one); filled below. */
+  const verifyRegistered = new Set<string>();
   const guide = config.mode === "guide";
   const log = async (record: Record<string, unknown>) => {
     try {
@@ -175,8 +193,11 @@ export function registerDeliveryGate(
         deploy: cls.deploy,
         project: state.project,
       });
-    if (guide && state.delivery.delivery)
+    if (guide && state.delivery.delivery) {
+      const added = activateVerifyTools(pi, verifyRegistered);
+      if (added.length > 0) await log({ event: "verify_tools_declared", tools: added });
       return { message: { customType: "pi-engineering:delivery-brief", content: BRIEF, display: false } };
+    }
     return undefined;
   }) as never);
 
@@ -185,6 +206,13 @@ export function registerDeliveryGate(
   const callSeq = new Map<string, number>();
   /** Guard corrections waiting for their call's result, by toolCallId. */
   const guidance = new Map<string, string>();
+  // /new and /resume are new episodes: stale pushes, prod edits, stub findings and the sticky
+  // delivery classification of an earlier session must not steer an unrelated one.
+  pi.on("session_start", (() => {
+    state.reset();
+    callSeq.clear();
+    guidance.clear();
+  }) as never);
   const seqOf = (id: unknown): number => {
     const s = typeof id === "string" ? callSeq.get(id) : undefined;
     if (typeof id === "string") callSeq.delete(id);
@@ -319,134 +347,145 @@ export function registerDeliveryGate(
   const outRoot = () => join(dirname(config.logPath), "verify", new Date().toISOString().replace(/[:.]/g, "-"));
   const text = (t: string) => ({ content: [{ type: "text" as const, text: t }], details: {} });
 
-  registerToolsTolerant(pi, [
-    defineTool({
-      name: "verify_web",
-      label: "Verify web",
-      description:
-        "Open a website in a real browser: crawl every page and the routes you name, report HTTP errors, console errors and failed API calls, and save desktop+phone screenshots (optionally next to a reference site). Use after building, changing or deploying any web UI, before saying it works.",
-      parameters: Type.Object({
-        url: Type.String({ description: "Start URL (deployed site or the local server you started)" }),
-        routes: Type.Optional(
-          Type.Array(Type.String(), { description: 'Paths the request requires, e.g. ["/compare", "/batch"]' }),
-        ),
-        reference: Type.Optional(Type.String({ description: "URL of the site this one must match" })),
-        max_pages: Type.Optional(Type.Number({ description: "Crawl limit (default 25)" })),
-      }),
-      async execute(id, params) {
-        const r = await verifyWeb({
-          url: String(params.url),
-          // The request's own paths are always checked, whatever the model passes.
-          routes: [...new Set([...((params.routes as string[] | undefined) ?? []), ...state.delivery.routes])],
-          reference: params.reference as string | undefined,
-          maxPages: params.max_pages as number | undefined,
-          outDir: outRoot(),
-        });
-        state.recordCheck({
-          kind: "web",
-          seq: callSeq.get(id) ?? state.nextSeq(),
-          ok: r.ok,
-          summary: r.error ?? `${r.defects.length} defect(s)`,
-          target: r.url,
-          covered: r.pages
-            .filter((p) => typeof p.status === "number" && p.status >= 200 && p.status < 300)
-            .map((p) => routeOf(r.url, p.url)),
-        });
-        await log({ event: "check", kind: "web", ok: r.ok, url: r.url, defects: r.defects.length });
-        return text(formatWebReport(r));
-      },
-    }),
-    defineTool({
-      name: "verify_deploy",
-      label: "Verify deploy",
-      description:
-        "Prove a deployment from outside: DNS, TLS, HTTP->HTTPS redirect, /healthz and every route, the deployed git commit, no stub self-description, and MCP initialize. Use after every deploy, before saying anything is deployed or live.",
-      parameters: Type.Object({
-        url: Type.String({ description: "Public base URL, e.g. https://svc.metabolomics.us" }),
-        routes: Type.Optional(Type.Array(Type.String(), { description: "Paths that must return 2xx" })),
-        expect_commit: Type.Optional(Type.String({ description: "Git SHA that should be live" })),
-        mcp_url: Type.Optional(Type.String({ description: "MCP endpoint, if the service has one" })),
-        health_path: Type.Optional(Type.String({ description: "Health endpoint path (default /healthz)" })),
-        internal: Type.Optional(
-          Type.Boolean({ description: "Tailnet/LAN-only service on plain http: skip the TLS and redirect checks" }),
-        ),
-      }),
-      async execute(id, params) {
-        const r = await verifyDeploy({
-          url: String(params.url),
-          routes: params.routes as string[] | undefined,
-          expectCommit: params.expect_commit as string | undefined,
-          mcpUrl: params.mcp_url as string | undefined,
-          healthPath: params.health_path as string | undefined,
-          internal: params.internal === true,
-        });
-        const failed = r.checks.filter((c) => !c.ok).map((c) => c.name);
-        state.recordCheck({
-          kind: "deploy",
-          seq: callSeq.get(id) ?? state.nextSeq(),
-          ok: r.ok,
-          summary: failed.length ? `failed: ${failed.join(", ")}` : "all checks passed",
-          target: r.url,
-          commit: r.checks.some((c) => c.name === "commit" && c.ok),
-        });
-        await log({ event: "check", kind: "deploy", ok: r.ok, url: r.url, failed });
-        return text(formatDeployReport(r));
-      },
-    }),
-    defineTool({
-      name: "verify_stubs",
-      label: "Verify no stubs",
-      description:
-        "Scan shipped code for stand-ins (stub/mock/fake modules, 'for now' hard-coding). Run it on the repository AND, with host, on the directory the deployed service runs from.",
-      parameters: Type.Object({
-        path: Type.String({ description: "Directory to scan (on the remote host when host is given)" }),
-        host: Type.Optional(Type.String({ description: "ssh host of the deployed service" })),
-      }),
-      async execute(id, params) {
-        const r = await scanStubs({ path: String(params.path), host: params.host as string | undefined });
-        state.recordCheck({
-          kind: "stubs",
-          seq: callSeq.get(id) ?? state.nextSeq(),
-          ok: r.ok,
-          summary: r.error ?? `${r.hits.length} hit(s) in ${r.where}`,
-          target: r.where,
-        });
-        await log({ event: "check", kind: "stubs", ok: r.ok, where: r.where, hits: r.hits.length });
-        return text(formatStubReport(r));
-      },
-    }),
-    defineTool({
-      name: "verify_ci",
-      label: "Verify CI",
-      description:
-        "Wait for the pull request's CI checks (Woodpecker, GitHub Actions, ...) to finish and report each one. Call it after every push: work that was pushed is not done until CI passes.",
-      parameters: Type.Object({
-        pr: Type.Optional(Type.String({ description: "PR number, URL or branch (default: the current branch's PR)" })),
-        timeout_minutes: Type.Optional(
-          Type.Number({ description: "How long to wait for pending checks (default 30)" }),
-        ),
-      }),
-      async execute(id, params, signal) {
-        const minutes = typeof params.timeout_minutes === "number" ? params.timeout_minutes : 30;
-        const r = await verifyCi({
-          cwd: cwd(),
-          pr: params.pr as string | undefined,
-          timeoutMs: Math.max(1, minutes) * 60_000,
-          signal: signal as AbortSignal | undefined,
-        });
-        const failed = r.checks.filter((c) => c.bucket !== "pass" && c.bucket !== "skipping").map((c) => c.name);
-        state.recordCheck({
-          kind: "ci",
-          seq: callSeq.get(id) ?? state.nextSeq(),
-          ok: r.ok,
-          summary:
-            r.error ?? (failed.length ? `not passing: ${failed.join(", ")}` : `${r.checks.length} check(s) passed`),
-          target: r.target,
-        });
-        await log({ event: "check", kind: "ci", ok: r.ok, target: r.target, failed });
-        return text(formatCiReport(r));
-      },
-    }),
-  ] as never);
+  // Lean mode registers these deferred: callable from codemode, declared to the model only once
+  // the conversation is a delivery task (activateVerifyTools in before_agent_start).
+  const verifyOutcome = registerToolsTolerant(
+    pi,
+    applyToolProfile(
+      [
+        defineTool({
+          name: "verify_web",
+          label: "Verify web",
+          description:
+            "Open a website in a real browser: crawl every page and the routes you name, report HTTP errors, console errors and failed API calls, and save desktop+phone screenshots (optionally next to a reference site). Use after building, changing or deploying any web UI, before saying it works.",
+          parameters: Type.Object({
+            url: Type.String({ description: "Start URL (deployed site or the local server you started)" }),
+            routes: Type.Optional(
+              Type.Array(Type.String(), { description: 'Paths the request requires, e.g. ["/compare", "/batch"]' }),
+            ),
+            reference: Type.Optional(Type.String({ description: "URL of the site this one must match" })),
+            max_pages: Type.Optional(Type.Number({ description: "Crawl limit (default 25)" })),
+          }),
+          async execute(id, params) {
+            const r = await verifyWeb({
+              url: String(params.url),
+              // The request's own paths are always checked, whatever the model passes.
+              routes: [...new Set([...((params.routes as string[] | undefined) ?? []), ...state.delivery.routes])],
+              reference: params.reference as string | undefined,
+              maxPages: params.max_pages as number | undefined,
+              outDir: outRoot(),
+            });
+            state.recordCheck({
+              kind: "web",
+              seq: callSeq.get(id) ?? state.nextSeq(),
+              ok: r.ok,
+              summary: r.error ?? `${r.defects.length} defect(s)`,
+              target: r.url,
+              covered: r.pages
+                .filter((p) => typeof p.status === "number" && p.status >= 200 && p.status < 300)
+                .map((p) => routeOf(r.url, p.url)),
+            });
+            await log({ event: "check", kind: "web", ok: r.ok, url: r.url, defects: r.defects.length });
+            return text(formatWebReport(r));
+          },
+        }),
+        defineTool({
+          name: "verify_deploy",
+          label: "Verify deploy",
+          description:
+            "Prove a deployment from outside: DNS, TLS, HTTP->HTTPS redirect, /healthz and every route, the deployed git commit, no stub self-description, and MCP initialize. Use after every deploy, before saying anything is deployed or live.",
+          parameters: Type.Object({
+            url: Type.String({ description: "Public base URL, e.g. https://svc.metabolomics.us" }),
+            routes: Type.Optional(Type.Array(Type.String(), { description: "Paths that must return 2xx" })),
+            expect_commit: Type.Optional(Type.String({ description: "Git SHA that should be live" })),
+            mcp_url: Type.Optional(Type.String({ description: "MCP endpoint, if the service has one" })),
+            health_path: Type.Optional(Type.String({ description: "Health endpoint path (default /healthz)" })),
+            internal: Type.Optional(
+              Type.Boolean({ description: "Tailnet/LAN-only service on plain http: skip the TLS and redirect checks" }),
+            ),
+          }),
+          async execute(id, params) {
+            const r = await verifyDeploy({
+              url: String(params.url),
+              routes: params.routes as string[] | undefined,
+              expectCommit: params.expect_commit as string | undefined,
+              mcpUrl: params.mcp_url as string | undefined,
+              healthPath: params.health_path as string | undefined,
+              internal: params.internal === true,
+            });
+            const failed = r.checks.filter((c) => !c.ok).map((c) => c.name);
+            state.recordCheck({
+              kind: "deploy",
+              seq: callSeq.get(id) ?? state.nextSeq(),
+              ok: r.ok,
+              summary: failed.length ? `failed: ${failed.join(", ")}` : "all checks passed",
+              target: r.url,
+              commit: r.checks.some((c) => c.name === "commit" && c.ok),
+            });
+            await log({ event: "check", kind: "deploy", ok: r.ok, url: r.url, failed });
+            return text(formatDeployReport(r));
+          },
+        }),
+        defineTool({
+          name: "verify_stubs",
+          label: "Verify no stubs",
+          description:
+            "Scan shipped code for stand-ins (stub/mock/fake modules, 'for now' hard-coding). Run it on the repository AND, with host, on the directory the deployed service runs from.",
+          parameters: Type.Object({
+            path: Type.String({ description: "Directory to scan (on the remote host when host is given)" }),
+            host: Type.Optional(Type.String({ description: "ssh host of the deployed service" })),
+          }),
+          async execute(id, params) {
+            const r = await scanStubs({ path: String(params.path), host: params.host as string | undefined });
+            state.recordCheck({
+              kind: "stubs",
+              seq: callSeq.get(id) ?? state.nextSeq(),
+              ok: r.ok,
+              summary: r.error ?? `${r.hits.length} hit(s) in ${r.where}`,
+              target: r.where,
+            });
+            await log({ event: "check", kind: "stubs", ok: r.ok, where: r.where, hits: r.hits.length });
+            return text(formatStubReport(r));
+          },
+        }),
+        defineTool({
+          name: "verify_ci",
+          label: "Verify CI",
+          description:
+            "Wait for the pull request's CI checks (Woodpecker, GitHub Actions, ...) to finish and report each one. Call it after every push: work that was pushed is not done until CI passes.",
+          parameters: Type.Object({
+            pr: Type.Optional(
+              Type.String({ description: "PR number, URL or branch (default: the current branch's PR)" }),
+            ),
+            timeout_minutes: Type.Optional(
+              Type.Number({ description: "How long to wait for pending checks (default 30)" }),
+            ),
+          }),
+          async execute(id, params, signal) {
+            const minutes = typeof params.timeout_minutes === "number" ? params.timeout_minutes : 30;
+            const r = await verifyCi({
+              cwd: cwd(),
+              pr: params.pr as string | undefined,
+              timeoutMs: Math.max(1, minutes) * 60_000,
+              signal: signal as AbortSignal | undefined,
+            });
+            const failed = r.checks.filter((c) => c.bucket !== "pass" && c.bucket !== "skipping").map((c) => c.name);
+            state.recordCheck({
+              kind: "ci",
+              seq: callSeq.get(id) ?? state.nextSeq(),
+              ok: r.ok,
+              summary:
+                r.error ?? (failed.length ? `not passing: ${failed.join(", ")}` : `${r.checks.length} check(s) passed`),
+              target: r.target,
+            });
+            await log({ event: "check", kind: "ci", ok: r.ok, target: r.target, failed });
+            return text(formatCiReport(r));
+          },
+        }),
+      ] as never,
+      currentToolProfile(),
+    ) as never,
+  );
+  for (const name of verifyOutcome.registered) verifyRegistered.add(name);
   return { state };
 }

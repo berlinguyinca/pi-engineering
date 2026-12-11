@@ -35,6 +35,15 @@ export const ENGINEERING_MODEL_TOOLS: readonly string[] = [
   "subagent",
 ];
 
+/**
+ * The delivery gate's evidence tools (src/delivery/register.ts). Their four declarations cost
+ * about 600-700 tokens on every request, and outside a delivery task nothing asks for them. In
+ * lean mode they are registered deferred (callable from codemode, findable with tool_search) and
+ * declared only once the gate classifies the conversation as a delivery task, in the same
+ * before_agent_start that injects the brief telling the model to call them.
+ */
+export const DELIVERY_VERIFY_TOOLS: readonly string[] = ["verify_web", "verify_deploy", "verify_stubs", "verify_ci"];
+
 export type ToolProfile = "lean" | "all";
 
 /** `PI_ENGINEERING_TOOLS`: `all` declares every tool; anything else (or unset) is `lean`. */
