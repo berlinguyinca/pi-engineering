@@ -17,6 +17,12 @@ export interface RuntimeIdentity {
   commit?: string | null;
 }
 
+/** The full 40-hex commit of a runtime, or null (no commit recorded, e.g. a dirty checkout). */
+export function fullRevision(runtime: RuntimeIdentity | null | undefined): string | null {
+  const commit = runtime?.commit?.trim().toLowerCase();
+  return commit && /^[0-9a-f]{40}$/.test(commit) ? commit : null;
+}
+
 /** `0.2.0-b662443f395d`, or `0.2.0` when no commit is recorded, or `unknown`. */
 export function runtimeLabel(runtime: RuntimeIdentity | null | undefined): string {
   const version = runtime?.version;
