@@ -1405,6 +1405,136 @@ profile `task-restricted-v1` with `--unshare-net` plus the
 local macOS session gets preflight gating only and must not be described as
 isolated.
 
+## Delivery gate
+
+A session that builds or deploys something must prove it before it says it is
+done. The delivery gate (`src/delivery/`) does that checking in code, so it works the same
+whatever model runs the session, including a small local one. It was built from
+an analysis of 12,940 fleet sessions. There, the costliest failure was a completion claim
+about a system nobody had observed running: a "production-ready" site whose engine had been
+replaced with a stub on the production host, reported as "DEPLOYMENT COMPLETE". The global
+rules already forbade all of it; nothing enforced them.
+
+The gate **guides, it never blocks**: the goal is autonomous work done right. A risky tool call
+still runs, and its result carries a one-line correction the model reads at that moment. A
+premature "done" sends the agent back to work with the next steps instead of ending the turn.
+
+**Done** means, after the last change:
+
+1. the project compiles (typecheck/build, when the project has one);
+2. all local tests pass (the latest run counts, not the best one);
+3. when the work was pushed, CI passes (`verify_ci`), with no code changed after the push;
+4. where they apply: the requested pages load in a browser (`verify_web`), a deployment answers
+   from outside (`verify_deploy`), and no stand-in code is left (`verify_stubs`).
+
+The project profile (`project.ts`) is read from the working directory's files, not from the model:
+- `package.json` scripts (`typecheck`/`build`/`compile`/`check`, `test`) and `tsconfig.json`;
+- `Cargo.toml`, `go.mod`, `pom.xml`, Gradle and sbt builds, which require both a build and tests;
+- for Python, pytest configuration or a `tests/` directory, which requires tests only.
+
+Docs-only and web-asset changes need no build; for them, any passing check after the change is
+enough.
+
+What it does, by hook:
+
+- **`before_agent_start`**: classifies the prompt (`classify.ts`). A spec-length prompt
+  (1,500+ characters), an imperative request to build an application/service/website ("Build a
+  dashboard …", "please implement the MCP server …"), or a request to deploy ("ok deploy please";
+  not "don't deploy yet") makes the session a *delivery*, and it stays one. Questions ("what port
+  is the server on?") are not deliveries. Paths the request names as pages ("pages /about and
+  /contact") become **required routes**: code decides them, not the model. In `guide` mode a
+  delivery gets a short brief that defines done and names the verify tools.
+- **`tool_call` / `tool_result`**: the delivery guards (`guards.ts`) flag the moves below. The call
+  runs as asked, and in `guide` mode a one-line "why, and what to do instead" is appended to its
+  result. A stand-in or a hand-edited deployed tree also stays an open item until the matching
+  check clears it (`verify_stubs`; `verify_deploy` with `expect_commit`). The moves:
+  - `DG-STUB`: shipped code that describes itself as a stand-in ("Stub denoise module",
+    `__version__ = "x-stub"`, "returns all peaks as kept", "mock … for now"), written with
+    `write`/`edit` or a heredoc in either order (`cat > f <<EOF`, `cat <<EOF > f`). Test, fixture,
+    mock/fake/stub-named and `*.stories.*` files are exempt; content containing
+    `pi-delivery: allow-stub-text` is exempt.
+  - `DG-PROD-EDIT`: inside the remote part of an `ssh host <cmd>`: `sed -i`, an editor,
+    `git stash|apply|checkout --|reset --hard`, or writing a source file (redirect, `tee`,
+    `open(…, "w")`). Local commands next to an ssh call (`sed -i … && ssh prod systemctl restart`)
+    are not affected.
+  - `DG-DEP-STRIP`: filtering a named dependency out of `requirements*.txt`, `pyproject.toml` or
+    `package.json` (`grep -v`, `grep -vi`, `sed -i '/x/d'`). Comment and blank-line filters
+    (`grep -v '^#'`) are allowed.
+  - `DG-IDENTITY`: a `git config user.email|user.name <value>` command (inventing an identity).
+    A one-off `git -c user.name=… -c user.email=…` is allowed, and so is quoted text that mentions it.
+  - `DG-REPORT-DOC`: writing `DELIVERY_SUMMARY.md`, `COMPLETION_REPORT.md`, `FULLY_DEPLOYED.md`
+    and similar status files. Files under `docs/`, `analysis/`, `reports/`, `notes/` or `specs/` are allowed.
+
+  The same hook records what each call changes (file writes, web files, deploy commands). Each
+  call gets its sequence number when it is *called*, so with parallel tool execution a test that
+  started before a write never counts as evidence for it.
+- **`tool_result`**: a bash test run counts as evidence, passing or failing. The runner (`pytest`,
+  `npm test`, `go test`, `mvn … test`, `npx playwright test`, …) must be the command word of a
+  segment. A run whose failure is masked (`|| true`, a pipe without `set -o pipefail`) does not
+  count, and neither does a listing (`--collect-only`), `pip install pytest` or `cat pytest.ini`.
+- **`agent_before_settle`**: the completion gate (`gate.ts`), for completed runs only (aborted and
+  failed runs are left to the recovery handlers). The final message is checked for a completion
+  claim: "🎉", "deployment complete", "is now live", "all tests pass", "has been fixed", a closing
+  "Done." and similar. Progress talk ("I fixed the typo, now …", "Done reading the logs", "not
+  fixed yet") is not a claim. In a delivery, the gate also flags asking again for an action the
+  operator's prompt already requested ("deploy it" … "Would you like me to deploy it?"). Choices
+  ("X or Y?") and destructive actions ("drop the production table?") are fair questions and are
+  not flagged. A claim stands only when, **after the last change**, a test or verify tool passed,
+  `verify_web` passed if web files changed and covered every required route, `verify_deploy`
+  passed if anything was deployed, and `verify_stubs` passed if stand-in code was written and
+  still present. Otherwise, in `guide` mode, the agent
+  gets a short numbered list of what to run next, and the run continues (at most
+  `PI_DELIVERY_MAX_ROUNDS` times per user turn). After that the operator sees "completion NOT
+  verified" with the open items. The gate appends to entries drafted by earlier handlers and never
+  sets `continue: false`, so it does not override another handler.
+
+Tools (registered in every mode except `off`). Only these, and real build/test runs, produce
+evidence; the model cannot mark anything verified by saying so.
+
+- `verify_web(url, routes?, reference?, max_pages?)`: headless Chromium crawl of every
+  same-origin page, each listed route and every required route from the request (deleting a
+  broken nav link does not hide the page; serving `about.html` does not satisfy `/about`). Routes
+  resolve under the start URL, so an app mounted at `/app/` is checked at `/app/about`. It checks
+  status, console errors, failed sub-requests and near-empty pages. Pages wait for `load`, then
+  briefly for network idle, so SSE and websocket apps are not reported as timeouts. It saves desktop
+  and phone screenshots next to the decision log (`~/.pi/pi-engineering/verify/<ts>/`, not inside the
+  repository) and lists each file path, so the model opens the exact file. With `reference`, every page the reference serves
+  is also visited here, and pages that work there but not here are defects. A missing browser is a
+  failed check, never a pass.
+- `verify_deploy(url, routes?, expect_commit?, mcp_url?, health_path?, internal?)`: from outside
+  the server, checks:
+  - DNS;
+  - TLS (the certificate verifies, with more than 7 days left) and the HTTP→HTTPS redirect, both
+    skipped with `internal=true` for tailnet/LAN services on plain http;
+  - the health path (default `/healthz`) and each route answer 2xx, and `/` answers 2xx or 3xx;
+  - the expected commit appears in health, `/version` or `/v1/capabilities`;
+  - no stub self-description (`"mode": "stub"`, `-stub` versions);
+  - MCP `initialize`.
+
+  Paths resolve under the base URL.
+- `verify_ci(pr?, timeout_minutes?)`: waits for the pull request's checks via `gh pr checks`
+  (Woodpecker reports there too) and lists each one. Pending checks are polled until they finish
+  (default 30 minutes), and network errors are retried in the meantime. A timeout, no PR, or no
+  checks is a failed check with the reason, never a pass.
+- `verify_stubs(path, host?)`: scans shipped code for stand-ins, locally or over `ssh` in the
+  directory the service runs from. In the incident the repository was clean and the stubs existed
+  only on the server. A missing directory is a failed check, never a clean scan. A host that
+  starts with `-` or contains anything but `[A-Za-z0-9_.@-]` is refused, so it cannot be read as
+  an ssh option.
+
+Knobs (set before starting the session):
+
+- `PI_DELIVERY_GATE`: `guide` (default when unset) | `audit_only` | `off`. `enforce` is an alias of
+  `guide`, and any other unrecognised value also means `guide`, so a typo cannot silently switch the
+  gate off. `audit_only` changes nothing the agent sees: it logs every would-guide / would-re-prompt
+  decision and shows the operator a one-line notice.
+- `PI_DELIVERY_MAX_ROUNDS`: completion re-prompts per user turn (default 3).
+- `PI_DELIVERY_LOG`: JSONL decision log (default `~/.pi/pi-engineering/delivery-gate.jsonl`).
+  Events: `classified`, `guided`/`would_guide`, `reprompt`/`would_reprompt`, `gave_up`, `check`.
+
+Guidance never blocks a call, so it is on by default. To review its decisions without the
+agent seeing them, set `PI_DELIVERY_GATE=audit_only` and read the log.
+
 ## Recovering an interactive turn after the gateway wait is spent
 
 Pi retries a failed turn three times, and the gateway wrapper waits a short transient out for about five minutes (fifteen with alternate-model advice). Before this, a turn that failed before any output after that ended and sat until the operator typed "retry".

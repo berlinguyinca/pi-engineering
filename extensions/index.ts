@@ -26,6 +26,8 @@ import { formatCompositionReport } from "../src/context/compositionReport.ts";
 import { registerHistoryTrim } from "../src/context/historyTrimExtension.ts";
 import { type InferweaveProvider, createInferweaveProvider, inferweaveConfigFromEnv } from "../src/context/provider.ts";
 import { contextReading, planModelSwitch } from "../src/context/usage.ts";
+import { deliveryGateFromEnv } from "../src/delivery/config.ts";
+import { registerDeliveryGate } from "../src/delivery/register.ts";
 import { delegationAdvice } from "../src/execution/delegation.ts";
 import { gatewayWaitLabel } from "../src/gateway/admissionNotice.ts";
 import { AdvisedModelSwitch } from "../src/gateway/advisedSwitch.ts";
@@ -1310,6 +1312,10 @@ export default function (pi: ExtensionAPI) {
     // ops sessions set PI_ENG_PRIMARY=1; PI_ENG_WORKTREE_GUARD=0 disables
     // (src/guard/primaryWorktreeGuard.ts; docs/usage.md, "Primary worktree guard").
     registerPrimaryWorktreeGuard(pi as never, () => process.cwd());
+    // Delivery gate (src/delivery; docs/usage.md, "Delivery gate"): blocks stand-in code,
+    // hand-patched deploys, stripped dependencies, invented git identities and report files,
+    // and refuses an unbacked "done" at settle. PI_DELIVERY_GATE=off|audit_only|guide (default; enforce is an alias).
+    registerDeliveryGate(pi as never, deliveryGateFromEnv(), () => process.cwd());
     // A model the operator marked review-only must not implement (#727): while
     // this session's LIVE model is in `models.review_only`, its own mutating
     // calls are blocked; reads, tests/CI and the review tools are untouched.
