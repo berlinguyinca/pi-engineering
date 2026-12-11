@@ -14,6 +14,7 @@
 
 import type { ExtensionContext, ReadonlyFooterDataProvider, Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth } from "@earendil-works/pi-tui";
+import type { ContextMeterStatus } from "../context/composition.ts";
 import type { AdmissionEvent } from "../gateway/AdmissionController.ts";
 import type { PanelState } from "../panel/PanelState.ts";
 import { renderAmbient } from "./ambient.ts";
@@ -305,6 +306,16 @@ export class FooterController {
     this.status.set({
       context: { usedTokens, windowTokens: this.contextWindowTokens, note: this.contextNote },
     });
+    this.requestRender();
+  }
+
+  /**
+   * Publish the precomputed meter data (cache rate, top consumers). Computed
+   * once per request by the caller; the render path only formats it.
+   */
+  setContextMeter(meter: ContextMeterStatus | undefined): void {
+    if (this.disposed) return;
+    this.status.set({ meter });
     this.requestRender();
   }
 

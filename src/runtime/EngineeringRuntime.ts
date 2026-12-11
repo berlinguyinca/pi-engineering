@@ -208,6 +208,8 @@ const SNAPSHOT_PUBLISH_BACKOFF_MS = 100;
 const SNAPSHOT_LOCK_BUSY_MAX_ATTEMPTS = 5;
 /** How long a publish waits for a live holder before skipping (#427). */
 const SNAPSHOT_LOCK_WAIT_MS = 250;
+/** Upper bound on how long close() waits for snapshot publication to finish. */
+const SNAPSHOT_CLOSE_DRAIN_MAX_MS = 15_000;
 /** Minimum interval between internal live-view snapshot publications; `PI_ENG_SNAPSHOT_PUBLISH_MS` retunes it. */
 /**
  * How long a scheduled snapshot publication waits for coalescing. Exported because
@@ -832,6 +834,8 @@ export class EngineeringRuntime {
   private snapshotPublishRetries = 0;
   /** Consecutive publishes skipped because another session held the publisher lock (#427). */
   private snapshotLockBusyAttempts = 0;
+  /** Set by close(): stops the background republish chain so the drain is bounded. */
+  private snapshotClosing = false;
   /**
    * FR-03/04/05 — storage-pressure wiring: the controller the snapshot
    * publisher is connected to (lazy; healthy runs never construct it).
@@ -914,6 +918,8 @@ export class EngineeringRuntime {
    */
   async publishMissionSnapshot(opts?: { force?: boolean }): Promise<MissionSnapshotFile | null> {
     if (!this.missionStore) return null;
+    // A closed runtime writes nothing more (close() drained the last publish).
+    if (this.closed) return this.lastPublishedSnapshot;
     // FR-04: while a storage incident is suspended, do not touch the disk at
     // all — the recovery probe republishes after resume. Callers still get the
     // last successfully published snapshot so live views degrade gracefully.
@@ -1027,7 +1033,9 @@ export class EngineeringRuntime {
       return latest;
     })().finally(() => {
       this.snapshotPublishPending = null;
-      if (this.snapshotPublishDirty) void this.publishMissionSnapshot();
+      // While closing, close() makes the last publish itself; restarting here would loop for as
+      // long as another live process holds the publisher lock.
+      if (this.snapshotPublishDirty && !this.snapshotClosing) void this.publishMissionSnapshot();
     });
     return this.snapshotPublishPending;
   }
@@ -2248,6 +2256,31 @@ export class EngineeringRuntime {
   }
 
   /** Release this runtime's share of its orchestration namespace. Idempotent. */
+  /**
+   * Let snapshot publication finish before close() returns. A publish that finds more changes
+   * queued used to start the next one in the background, so a write could still be running
+   * after close() returned and race whoever removed the work directory (ENOTEMPTY in CI).
+   * Bounded twice: closing stops the background restart, so at most the in-flight publish plus
+   * one final one run (each gives up after SNAPSHOT_LOCK_BUSY_MAX_ATTEMPTS on a held lock), and
+   * a deadline caps the wait even if a write itself stalls.
+   */
+  private async drainSnapshotPublication(): Promise<void> {
+    // Stays set: close() marks the runtime closed right after the drain, and nothing may
+    // publish in between.
+    this.snapshotClosing = true;
+    const drain = (async () => {
+      await this.snapshotPublishPending?.catch(() => undefined);
+      if (this.snapshotPublishDirty) await this.publishMissionSnapshot().catch(() => undefined);
+    })();
+    let timer: NodeJS.Timeout | undefined;
+    const deadline = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, SNAPSHOT_CLOSE_DRAIN_MAX_MS);
+      timer.unref?.();
+    });
+    await Promise.race([drain, deadline]);
+    clearTimeout(timer);
+  }
+
   async close(): Promise<void> {
     if (this.closed) return;
     this.externalPumpStopped = true;
@@ -2268,6 +2301,7 @@ export class EngineeringRuntime {
       await this.missionSupervisor?.shutdown();
       await this.missionStore?.flush();
       await this.missionObservability?.flush();
+      await this.drainSnapshotPublication();
     } catch (error) {
       // A failed flush has not completed shutdown. Keep the runtime and writer
       // reference live so callers can retry without losing the only durable

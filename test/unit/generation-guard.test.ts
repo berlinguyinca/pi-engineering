@@ -472,3 +472,87 @@ test("PiWorkerExecutor accepts fallbackModelId option", async () => {
   assert.ok(executor);
   assert.equal(executor.recoveryTelemetry.abortCount, 0);
 });
+
+// ─── Sentence-less repetition (repeated_text) ───────────────────────────────
+
+/** Feed `text` in token-sized chunks; return the first aborting decision. */
+function feedChunked(guard: GenerationGuard, text: string, chunk = 4) {
+  for (let i = 0; i < text.length; i += chunk) {
+    const d = guard.feed(text.slice(i, i + chunk));
+    if (d.abort) return { decision: d, fedChars: i + chunk };
+  }
+  return { decision: { abort: false } as ReturnType<GenerationGuard["feed"]>, fedChars: text.length };
+}
+
+test("repeated_text: aborts a short repeating unit with no sentence terminators", () => {
+  const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
+  const { decision, fedChars } = feedChunked(guard, "ual".repeat(5000));
+  assert.equal(decision.abort, true);
+  assert.equal(decision.reason, "repeated_text");
+  assert.ok(fedChars < 4800, `aborted after ${fedChars} chars, expected well under the 48k no-progress backstop`);
+});
+
+test("repeated_text: aborts a digit-noise loop (period > 3)", () => {
+  const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
+  const { decision } = feedChunked(guard, "948518654330982553379".repeat(200));
+  assert.equal(decision.abort, true);
+  assert.equal(decision.reason, "repeated_text");
+});
+
+test("repeated_text: detects a loop that begins after healthy prose", () => {
+  const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
+  const prose = "Merged #209 and #210. The reviewer found a real bug in the divisor default, which I fixed. ";
+  const { decision } = feedChunked(guard, prose + "ual".repeat(2000));
+  assert.equal(decision.reason, "repeated_text");
+});
+
+test("repeated_text: does not fire on long rules or punctuation-only borders", () => {
+  for (const text of ["─".repeat(6000), "─────┼".repeat(1000), "-=".repeat(3000), "0, ".repeat(2000)]) {
+    const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
+    assert.equal(feedChunked(guard, text).decision.abort, false, text.slice(0, 12));
+  }
+});
+
+test("repeated_text: does not fire on bulk literals shorter than the 4096-char window", () => {
+  for (const text of ["0x00, ".repeat(600), "null, ".repeat(600), "1.0, ".repeat(800), "    nop\n".repeat(500)]) {
+    const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
+    assert.equal(feedChunked(guard, text).decision.abort, false, text.slice(0, 12));
+  }
+});
+
+test("repeated_text: does not fire on varied long prose", () => {
+  const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
+  let text = "";
+  for (let i = 0; i < 400; i++) text += `Item ${i}: value ${(i * 7919) % 10007} for host-${i % 13}. `;
+  assert.equal(feedChunked(guard, text).decision.abort, false);
+});
+
+test("repeated_text: does not fire on whitespace padding", () => {
+  const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
+  assert.equal(feedChunked(guard, `x${" ".repeat(9000)}y`).decision.abort, false);
+});
+
+test("repeated_text: detected through the snapshot feed path", () => {
+  const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
+  let snapshot = "";
+  let decision = guard.feedSnapshot(snapshot);
+  for (let i = 0; i < 2000 && !decision.abort; i++) {
+    snapshot += "ual";
+    decision = guard.feedSnapshot(snapshot);
+  }
+  assert.equal(decision.reason, "repeated_text");
+});
+
+test("repeated_text: a progress event resets the window, so a loop split by a tool call does not abort", () => {
+  const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
+  const half = "ual".repeat(1000); // 3000 chars: under the 4096-char window
+  assert.equal(feedChunked(guard, half).decision.abort, false);
+  guard.onProgress("tool_call");
+  assert.equal(feedChunked(guard, half).decision.abort, false);
+});
+
+test("repeated_text: known limit — an alphanumeric literal longer than the window is treated as a loop", () => {
+  // Content cannot separate a zero-filled array from a loop; only the window length does.
+  const guard = new GenerationGuard(resolveGuardConfig(undefined, "interactive"));
+  assert.equal(feedChunked(guard, "0x00, ".repeat(900)).decision.reason, "repeated_text");
+});

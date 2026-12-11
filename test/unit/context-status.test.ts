@@ -32,23 +32,23 @@ test("context reading renders the compact ctx segment", () => {
   assert.equal(contextReading(Number.NaN, Number.NaN).windowTokens, 1, "never divides by zero");
 });
 
-test("the status line carries model, ctx, tps, branch and worktree", () => {
+test("the status line carries model, context meter, tps, branch and worktree", () => {
   const line = renderStatus(state(), 160, FULL_STATUS_BAR_CONFIG);
   assert.match(line, /qwen3\.8-27b/);
-  assert.match(line, /ctx 143k\/262k 55%/);
+  assert.match(line, /▕█████░░░░░▏ 55% 143k\/262k/);
   assert.match(line, /⚡ 31\.0 t\/s/);
   assert.match(line, /feature\/x/);
   assert.match(line, /wt:feat-x/);
   assert.match(line, /acme\/widgets/);
 });
 
-test("the ctx segment follows the resolved window, not a hard-coded one", () => {
+test("the context meter follows the resolved window, not a hard-coded one", () => {
   const big = renderStatus(
     state({ context: { usedTokens: 400_000, windowTokens: 1_048_576 } }),
     160,
     FULL_STATUS_BAR_CONFIG,
   );
-  assert.match(big, /ctx 400k\/1M 38%/);
+  assert.match(big, /38% 400k\/1M/);
   assert.doesNotMatch(big, /260k/, "no 260K anywhere in the status line");
 
   const small = renderStatus(
@@ -56,23 +56,23 @@ test("the ctx segment follows the resolved window, not a hard-coded one", () => 
     160,
     FULL_STATUS_BAR_CONFIG,
   );
-  assert.match(small, /ctx 20k\/33k 61%/);
+  assert.match(small, /61% 20k\/33k/);
 });
 
-test("narrow terminals drop the ctx segment before the model", () => {
+test("narrow terminals drop the context meter before the model", () => {
   const narrow = renderStatus(state(), 28, FULL_STATUS_BAR_CONFIG);
   assert.ok(visibleWidth(narrow) <= 28, `line too wide: ${narrow}`);
   assert.match(narrow, /qwen3\.8-27b/, "model is preserved");
-  assert.doesNotMatch(narrow, /ctx /, "ctx drops first");
+  assert.doesNotMatch(narrow, /▕|143k/, "the meter drops first");
 
   const mid = renderStatus(state(), 52, FULL_STATUS_BAR_CONFIG);
   assert.ok(visibleWidth(mid) <= 52, `line too wide: ${mid}`);
-  assert.match(mid, /ctx 143k\/262k 55%/);
+  assert.match(mid, /55% 143k\/262k/);
 });
 
 test("PI_STATUS_BAR_SHOW_CONTEXT=0 hides the segment", () => {
   const line = renderStatus(state(), 160, { ...FULL_STATUS_BAR_CONFIG, showContext: false });
-  assert.doesNotMatch(line, /ctx /);
+  assert.doesNotMatch(line, /▕|143k|cache/);
 });
 
 test("a stale capability window is marked, so the reading cannot be misread as truth", () => {
@@ -81,7 +81,7 @@ test("a stale capability window is marked, so the reading cannot be misread as t
     160,
     FULL_STATUS_BAR_CONFIG,
   );
-  assert.match(line, /~ctx 10k\/131k 8%/);
+  assert.match(line, /~8% 10k\/131k/);
 });
 
 test("model switch: same or larger window needs no action", () => {

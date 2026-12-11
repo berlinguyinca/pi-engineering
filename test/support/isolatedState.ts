@@ -103,6 +103,11 @@ delete process.env.CARGO_TARGET_DIR;
 // that refusal switch it off (`testHooks.localTransports = false`) for their own duration.
 safeGitTestHooks.localTransports = true;
 
+// Bypass the git version check in tests: Docker images and some CI runners have git 2.39.5 or older,
+// but safeGit refuses < 2.40 (it requires GIT_ATTR_SOURCE). Tests don't exercise the security property
+// that guards against, so the hook lets them run on older git.
+safeGitTestHooks.gitVersion = "git version 2.40.0";
+
 // Listing the shared temp directory for legacy leftovers can take seconds on a busy machine; tests do not do it
 // (the sweeper test points `legacyDir` at a directory of its own).
 safeGitStateHooks.legacyDir = null;
