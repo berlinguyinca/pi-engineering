@@ -914,6 +914,8 @@ export class EngineeringRuntime {
    */
   async publishMissionSnapshot(opts?: { force?: boolean }): Promise<MissionSnapshotFile | null> {
     if (!this.missionStore) return null;
+    // A closed runtime writes nothing more (close() drained the last publish).
+    if (this.closed) return this.lastPublishedSnapshot;
     // FR-04: while a storage incident is suspended, do not touch the disk at
     // all — the recovery probe republishes after resume. Callers still get the
     // last successfully published snapshot so live views degrade gracefully.
@@ -2268,6 +2270,11 @@ export class EngineeringRuntime {
       await this.missionSupervisor?.shutdown();
       await this.missionStore?.flush();
       await this.missionObservability?.flush();
+      // Drain snapshot publication: a publish that finds more changes queued starts the next
+      // one in the background, so a write could still be running after close() returned and
+      // race whoever removes the work directory next (ENOTEMPTY in CI). Wait until none is
+      // in flight; each pass publishes the latest state, so nothing is dropped.
+      while (this.snapshotPublishPending) await this.snapshotPublishPending.catch(() => undefined);
     } catch (error) {
       // A failed flush has not completed shutdown. Keep the runtime and writer
       // reference live so callers can retry without losing the only durable
