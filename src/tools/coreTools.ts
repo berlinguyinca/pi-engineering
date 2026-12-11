@@ -3,7 +3,7 @@ import { type ToolDefinition, defineTool } from "@earendil-works/pi-coding-agent
 import { Type } from "typebox";
 import type { ArtifactStore } from "../artifacts/ArtifactStore.ts";
 import type { ContextBroker } from "../context/ContextBroker.ts";
-import { type Actor, type Evidence, isMachineEvidence } from "../core/types.ts";
+import { type Actor, type Evidence, type LedgerEntity, isMachineEvidence } from "../core/types.ts";
 import type { Ledger } from "../ledger/Ledger.ts";
 import { countClaims, countGuardMessage, countsAreBacked, metricsFromOutput } from "../ledger/claimDiscipline.ts";
 import type { Orchestrator } from "../orchestration/orchestrator.ts";
@@ -133,17 +133,13 @@ export function buildCoreTools(
   const ledgerRead = defineTool({
     name: "ledger_read",
     label: "Ledger Read",
-    description:
-      "Query the Engineering Ledger (facts, hypotheses, findings, decisions, requirements, candidates, evidence). Returns compact entity summaries.",
+    description: "List Engineering Ledger entities as compact summaries.",
     parameters: Type.Object({
       kind: Type.Optional(
-        Type.String({
-          description:
-            "Entity kind to filter: fact, hypothesis, finding, decision, requirement, invariant, candidate, evidence",
-        }),
+        Type.String({ description: "fact|hypothesis|finding|decision|requirement|invariant|candidate|evidence" }),
       ),
-      work_item_id: Type.Optional(Type.String({ description: "Work item to scope the query" })),
-      limit: Type.Optional(Type.Number({ description: "Max entities to return" })),
+      work_item_id: Type.Optional(Type.String()),
+      limit: Type.Optional(Type.Number()),
     }),
     async execute(_id, params, _sig, _onUpdate, ctx) {
       const services = await servicesFor(ctx.cwd);
@@ -210,18 +206,19 @@ export function buildCoreTools(
   const ledgerClaim = defineTool({
     name: "ledger_claim",
     label: "Ledger Claim",
+    // Rationale (kept out of the per-request declaration): hypotheses stay open even with
+    // evidence; a heartbeat proves liveness, not progress; a cited reference does not establish
+    // a causal explanation. Those rules are enforced or stated in the result text, not here.
     description:
-      "Record an unverified hypothesis or an evidence-backed fact/finding into the Engineering Ledger. Hypotheses stay open even with evidence. Cite stored evidence for observations; a heartbeat proves liveness, not progress, and failed or unauthorized probes leave live state unknown. A reference does not establish a causal explanation. A claim that states a count (tests, commits, files, lines) must cite the machine output that produced that number — an evidence id or artifact:// whose stored output reports it — or the claim is refused.",
+      "Record a fact, hypothesis, finding or decision in the Engineering Ledger, once per claim. Cite `evidence` (an EVID- id from ledger_evidence, or an artifact:// URI) for observations; omit it for unverified claims. A claim stating a count (tests, files, lines, commits) is refused unless the cited output contains that number.",
     parameters: Type.Object({
-      kind: Type.Union([
-        Type.Literal("fact"),
-        Type.Literal("hypothesis"),
-        Type.Literal("finding"),
-        Type.Literal("decision"),
-      ]),
-      claim: Type.String({ description: "The claim text" }),
-      evidence: Type.Optional(Type.String({ description: "Evidence reference, or omit if unverified" })),
-      severity: Type.Optional(Type.String({ description: "For findings: info, low, medium, high, critical" })),
+      kind: Type.Unsafe<"fact" | "hypothesis" | "finding" | "decision">({
+        type: "string",
+        enum: ["fact", "hypothesis", "finding", "decision"],
+      }),
+      claim: Type.String(),
+      evidence: Type.Optional(Type.String({ description: "EVID- id or artifact:// URI" })),
+      severity: Type.Optional(Type.String({ description: "findings: info|low|medium|high|critical" })),
     }),
     async execute(_id, params, _sig, _onUpdate, ctx) {
       const services = await servicesFor(ctx.cwd);
@@ -246,32 +243,60 @@ export function buildCoreTools(
           };
         }
       }
+      const claimText = String(params.claim);
+      const evidenceRefs = machine ? [String(params.evidence)] : [];
       const status = params.kind === "finding" || params.kind === "hypothesis" ? "open" : machine ? "verified" : "open";
+      // The same claim, kind and evidence already recorded is not recorded twice. The model
+      // that re-submits one is told it is stored, with its id, so it moves on instead of looping.
+      // Only while the earlier entity still has the status a fresh claim would get: once it was
+      // resolved, rejected or otherwise moved on, a recurrence is a new claim and must re-enter
+      // the ledger (e.g. a fixed finding that regressed must show up as open again).
+      const workItem = services.currentWorkItemId();
+      const existing = services.ledger
+        .listEntities(params.kind as LedgerEntity["kind"], workItem ?? undefined)
+        .find(
+          (e) =>
+            e.claim === claimText && e.status === status && (e.evidence ?? []).join("\n") === evidenceRefs.join("\n"),
+        );
+      if (existing) {
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Already recorded as ${existing.id} (${existing.kind}, status ${existing.status}). Nothing more to do for this claim; do not call ledger_claim with it again.${
+                ref && !machine ? " The evidence reference you cited did not resolve to recorded evidence." : ""
+              }`,
+            },
+          ],
+          details: {
+            id: existing.id,
+            kind: existing.kind,
+            status: existing.status,
+            duplicate: true,
+            evidenceResolved: machine,
+          },
+        };
+      }
       const entity = await services.ledger.recordEntity(
         params.kind as "fact" | "hypothesis" | "finding" | "decision",
-        String(params.claim),
+        claimText,
         status as never,
         services.actor(),
-        services.currentWorkItemId(),
-        { evidence: machine ? [String(params.evidence)] : [], severity: params.severity as never },
+        workItem,
+        { evidence: evidenceRefs, severity: params.severity as never },
       );
       // Saying *how* the evidence is backed is part of the answer: an `observed`
       // record is output a caller supplied, which is inspectable but is not the
       // runtime having run the command itself.
       const trust = evidenceTrust(ref, services);
+      const evidenceNote = machine
+        ? `Evidence reference resolved${trust === "observed" ? " (trust observed: caller-supplied output; the runtime did not run the command)" : ""}; it does not by itself establish a cause.`
+        : "No evidence cited, so it is stored as an unverified claim.";
       return {
         content: [
           {
             type: "text",
-            text: `Recorded ${entity.kind} ${entity.id} (${entity.status}${machine ? "" : ", unverified: no evidence ref"}). ${
-              machine
-                ? `Evidence reference resolved; causal interpretations still require independent verification.${
-                    trust === "observed"
-                      ? " That evidence is output its recorder supplied (trust observed): inspectable and immutable, but the runtime did not run the command."
-                      : ""
-                  }`
-                : "It is saved: do not record it again. To back it, record it with evidence=<ref from a command result>; otherwise continue with your task or give your answer."
-            }`,
+            text: `Recorded ${entity.kind} ${entity.id} (status ${entity.status}). Done; do not call ledger_claim again for this claim. ${evidenceNote}`,
           },
         ],
         details: {
@@ -288,17 +313,19 @@ export function buildCoreTools(
   const ledgerEvidence = defineTool({
     name: "ledger_evidence",
     label: "Ledger Evidence",
+    // Rationale: there is deliberately no parameter for a count, status or trust level, because a
+    // number the caller asserts is not a measurement. Status derives from the exit code, metrics
+    // are parsed from the stored output, and trust is always `observed` (the runtime did not run
+    // the command; a reviewer can re-run it).
     description:
-      "Record the output of a command you ran as durable ledger evidence, so a finding or claim can cite something inspectable instead of a paraphrase. The runtime derives everything it can from what you give it: status comes from the exit code, and metrics (tests, files, lines, commits) are parsed out of the output text itself — there is no parameter for a count, a status, or a trust level, because a number the caller asserts is not a measurement. Trust is always `observed`: the runtime did not run this command, so the record is attested output that a reviewer can re-run, not proof. Returns the EVID-… id to cite in ledger_claim, and can attach the record to an existing entity.",
+      "Store the verbatim output of a command you ran as ledger evidence. Returns an EVID- id to cite in ledger_claim. Status comes from exit_code; counts are parsed from the output.",
     parameters: Type.Object({
-      command: Type.String({ description: "The exact command line that produced the output" }),
-      output: Type.String({ description: "The captured stdout+stderr of that command" }),
-      exit_code: Type.Integer({ minimum: -1, description: "The process exit code (0 is what the command reported)" }),
-      kind: Type.Optional(
-        Type.String({ description: "Evidence type: repro | verify.unit | probe.api … (default repro)" }),
-      ),
-      entity: Type.Optional(Type.String({ description: "Ledger entity id to attach the record to (FND-…, FACT-…)" })),
-      candidate: Type.Optional(Type.String({ description: "Candidate id the record certifies (CND-…)" })),
+      command: Type.String({ description: "Exact command line" }),
+      output: Type.String({ description: "Captured stdout+stderr, verbatim" }),
+      exit_code: Type.Integer({ minimum: -1 }),
+      kind: Type.Optional(Type.String({ description: "repro (default) | verify.unit | probe.api ..." })),
+      entity: Type.Optional(Type.String({ description: "Entity id to attach to (FND-..., FACT-...)" })),
+      candidate: Type.Optional(Type.String({ description: "Candidate id (CND-...)" })),
     }),
     async execute(_id, params, _sig, _onUpdate, ctx) {
       const services = await servicesFor(ctx.cwd);
@@ -414,12 +441,11 @@ export function buildCoreTools(
   const artifactRead = defineTool({
     name: "artifact_read",
     label: "Artifact Read",
-    description:
-      "Lazily read a stored artifact (log, diff, report) by its artifact:// URI. Large artifacts are returned in bounded slices; use offset to page through the rest on demand.",
+    description: "Read a stored artifact:// URI in bounded slices; page with offset.",
     parameters: Type.Object({
-      uri: Type.String({ description: "artifact:// URI to read" }),
-      offset: Type.Optional(Type.Number({ description: "Character offset to start reading from (for pagination)" })),
-      max_chars: Type.Optional(Type.Number({ description: "Cap the returned slice length" })),
+      uri: Type.String(),
+      offset: Type.Optional(Type.Number({ description: "Character offset" })),
+      max_chars: Type.Optional(Type.Number()),
     }),
     async execute(_id, params, _sig, _onUpdate, ctx) {
       const services = await servicesFor(ctx.cwd);
@@ -468,10 +494,10 @@ export function buildCoreTools(
   const repoSearch = defineTool({
     name: "repo_search",
     label: "Repo Search",
-    description: "Search the repository for symbols or text (bounded result set).",
+    description: "Search the repository for symbols or text.",
     parameters: Type.Object({
-      query: Type.String({ description: "Search term or pattern" }),
-      limit: Type.Optional(Type.Number({ description: "Max hits" })),
+      query: Type.String(),
+      limit: Type.Optional(Type.Number()),
     }),
     async execute(_id, params, _sig, _onUpdate, ctx) {
       const services = await servicesFor(ctx.cwd);
@@ -493,11 +519,11 @@ export function buildCoreTools(
   const symbol = defineTool({
     name: "symbol",
     label: "Symbol",
-    description: "Read a bounded slice of a repository file to inspect a symbol or context.",
+    description: "Read a slice of a repository file.",
     parameters: Type.Object({
-      path: Type.String({ description: "File path relative to repo root" }),
-      offset: Type.Optional(Type.Number({ description: "Starting line (0-based)" })),
-      limit: Type.Optional(Type.Number({ description: "Number of lines" })),
+      path: Type.String({ description: "Relative to repo root" }),
+      offset: Type.Optional(Type.Number({ description: "Start line, 0-based" })),
+      limit: Type.Optional(Type.Number({ description: "Line count" })),
     }),
     async execute(_id, params, _sig, _onUpdate, ctx) {
       const services = await servicesFor(ctx.cwd);
@@ -517,7 +543,7 @@ export function buildCoreTools(
   const testsFor = defineTool({
     name: "tests_for",
     label: "Tests For",
-    description: "Discover test files relevant to given symbols.",
+    description: "Find test files relevant to the given symbols.",
     parameters: Type.Object({
       symbols: Type.Array(Type.String()),
       limit: Type.Optional(Type.Number()),

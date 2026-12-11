@@ -677,6 +677,10 @@ The runtime ships a `subagent` tool for delegating work to child `pi` processes 
 - **Governance:** every child runs with `--no-extensions` and `PI_MISSION_DEPTH=1` (no nested runtime or mission custody), holds a shared gateway admission slot for its lifetime, and re-emits its tool calls as `subagents:tool_call` events for the InspectorFeed. Aborting the tool call SIGTERMs the child (SIGKILL after 5 s); aborting while the child is still queued for admission returns at once and never leaks the slot. A model from a provider this runtime registers in code (e.g. `inferweave/…`, absent in a `--no-extensions` child) is dropped from the child's `--model` flag, so the child falls back to its own default model instead of failing.
 - **Registration:** the tool goes through the same collision-tolerant core registration as everything else; if you have also installed the upstream example as a separate extension, this copy is skipped with a notice (or vice versa) instead of failing session load.
 
+## Lean tool set (`PI_ENGINEERING_TOOLS`)
+
+Every active tool's declaration (name, description, schema) is resent on every request, so the model sees only the engineering tools that earn that cost. `PI_ENGINEERING_TOOLS=lean` (default) declares `ledger_claim` and `ledger_evidence` (the claim count rule demands an `EVID-` id, and `ledger_evidence` is the only tool that mints one). `ledger_read`, `artifact_read`, `repo_search`, `symbol`, `tests_for` and `subagent` stay registered with exposure `deferred`: not declared, but callable from `codemode` scripts (`searchTools()`, `describeTool()`, `tools.<name>()`) and findable by pi's `tool_search`. `PI_ENGINEERING_TOOLS=all` declares all of them; `/engineering-tools all|lean|status` switches the running session. Only this extension's tools are ever changed; pi's own and other extensions' tools are left as they are. Mission worker sessions always get the full set.
+
 ## Concurrency caps, cooldown scope and stall detection
 
 - Scheduler caps use catalogue `active_limit` (or `x_active_limit`, else `slots`) only when the backend supplies an authoritative provider/endpoint and model route. Requested model hints and pins are not proof of the eventual route. Unknown routes, including the default production path where routing happens after dispatch, use configured limits; provider-only observations become unknown if that name has described multiple endpoints. Zero capacity blocks automatically limited model tasks, but does not block local process/validation/integration tasks. Explicit `PI_ENGINEERING_MAX_PER_ROLE` and `PI_ENGINEERING_MAX_AGENTS` settings remain authoritative. The separate process-wide admission controller retains its configured concurrency and reserved slot policy, with `PI_GATEWAY_MAX_CONCURRENCY` taking precedence over catalogue-derived capacity.
@@ -862,6 +866,7 @@ rather than a branch name that could move after verification.
 | `/engineering-mode [m]` | Show or set the execution mode (`auto`, `planner-worker`, `single`). |
 | `/engineering-status` / `-plan` / `-workers` | Planner/worker mission status, contract DAG, role/model telemetry. `-status` also shows the session's mission model (`model: X (operator pin)`). |
 | `/engineering-model [auto]` | Show the model this session's missions use; `auto` clears the operator pin set by `/model`. |
+| `/engineering-tools [lean\|all\|status]` | Show or switch which engineering tools the model sees this session (see "Lean tool set"). |
 | `/engineer G`  | Full adaptive workflow (scout → implement → verify → review). |
 | `/tournament G [n]` | Candidate tournament: n independent implementations, verify+review each, promote the deterministic winner (default 3, `--parallel` opt-in). |
 | `/plan G`      | Decompose `G` into a dependency-aware task DAG (recorded in the ledger). |
@@ -1413,7 +1418,7 @@ Pi retries a failed turn three times, and the gateway wrapper waits a short tran
 
 `SettleRecovery` (`src/gateway/settleRecovery.ts`) is the last settle-boundary handler. When a turn failed with a retryable error and nothing was written, and no earlier handler continued it, it continues the turn after a paced wait: 30 s doubling to a 5 min cap with jitter, or the gateway's own advertised wait (up to 10 min) when that is longer. The wait is taken by the gateway wrapper, so Esc stops it.
 
-It never retries a final refusal (`do_not_retry`, `fix_request`, unknown model, context overflow, oversize body, exhausted quota or spend limits) or an abort, and it does nothing for a model whose requests bypass the wrapper. A successful assistant message, a model switch, or the end of the run starts a fresh budget. It gives up after 150 attempts or the shared retry window (12 h), whichever comes first, and says so in the telemetry line. A turn cut after output has begun stays with `AfterOutputRetry`.
+It never retries a final refusal (`do_not_retry`, `fix_request`, unknown model, context overflow, oversize body, exhausted quota or spend limits) or an abort, and it does nothing for a model whose requests bypass the wrapper. A successful assistant message, a completed turn, a model switch, an abort or a new or reloaded session starts a fresh budget; giving up does not (a later failure with no successful message in between is given up on at once). A failure it does not recover (a context overflow, an oversize body, a final refusal), an operator decline or an unpaced model also ends the episode, since those are handed to someone else. It gives up after 150 attempts or the shared retry window (12 h), whichever comes first, and says so in the telemetry line. A turn cut after output has begun stays with `AfterOutputRetry`.
 
 | Variable | Effect |
 |---|---|
@@ -1421,6 +1426,8 @@ It never retries a final refusal (`do_not_retry`, `fix_request`, unknown model, 
 | `PI_SETTLE_RECOVERY_HORIZON_MS` | Give up this long after the first failure. Defaults to `PI_GATEWAY_MAX_ELAPSED_MS`. |
 | `PI_SETTLE_RECOVERY_BASE_MS`, `_CAP_MS` | First wait and the longest wait. |
 | `PI_SETTLE_RECOVERY_MAX_ATTEMPTS` | Continues per episode. |
+| `PI_SETTLE_RECOVERY_INSTANT_FAILURES` | Give up after this many consecutive failures with the same error text, zero tokens and a duration under `_INSTANT_MAX_MS` (default 5; `0` turns the check off). A deterministic upstream fault, not an outage; 429/5xx, timeouts, connection errors and gateway capacity advice are never counted. |
+| `PI_SETTLE_RECOVERY_INSTANT_MAX_MS` | What counts as an instant failure (default 2000). |
 
 ## Resuming a worker after a cut stream
 

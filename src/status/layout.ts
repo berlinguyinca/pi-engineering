@@ -5,6 +5,10 @@
  * into a single line. It NEVER executes git, network, or expensive token work —
  * the footer reads precomputed state only.
  *
+ * Three zones: left (directory/repo/worktree/branch), center (the context
+ * meter from ./meter.ts, centered in the line), right (model, throughput,
+ * task, wait). Without a context reading the line is the old left-joined form.
+ *
  * Responsive layout: segments have an explicit priority (highest first):
  * throughput, model, branch, worktree, repository, directory. At narrower
  * widths we abbreviate paths then elide segments from the lowest priority,
@@ -13,9 +17,9 @@
  */
 
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { contextReading } from "../context/usage.ts";
 import { formatWaitingFor } from "../gateway/admissionNotice.ts";
 import type { StatusBarConfig } from "./config.ts";
+import { COMPACT_LEVEL, METER_LEVELS, formatMeter } from "./meter.ts";
 import type { HarnessStatusState, TaskState, WaitState } from "./state.ts";
 
 const SEP = " │ ";
@@ -77,15 +81,6 @@ function renderUnsafe(state: HarnessStatusState, width: number, config: StatusBa
     full.push({ text: formatModel(state), priority: 5 });
     short.push({ text: state.model, priority: 5 });
   }
-  // Context reading sits right after the model because it qualifies the model:
-  // the number Pi resolved for this id, and how much of it is in use. It is
-  // dropped before the model itself when width runs out.
-  if (config.showContext && state.context) {
-    const reading = contextReading(state.context.usedTokens, state.context.windowTokens);
-    const mark = state.context.note ? `~` : "";
-    full.push({ text: `${mark}${reading.label}`, priority: 4 });
-    short.push({ text: reading.label, priority: 4 });
-  }
   if (config.showThroughput && throughputFull) {
     full.push({ text: throughputFull, priority: 6 });
     short.push({ text: throughputShort ?? throughputFull, priority: 6 });
@@ -113,37 +108,88 @@ function renderUnsafe(state: HarnessStatusState, width: number, config: StatusBa
     short.push({ text: wait, priority: 8 });
   }
 
-  // Progressive elision: try each stage until it fits.
-  const stages: RenderSegment[][] = [];
-  stages.push(full);
-  stages.push(short);
-  // Drop directory, then repository, then worktree, then branch, then the
-  // context reading.
-  stages.push(short.filter((s) => s.priority >= 1));
-  stages.push(short.filter((s) => s.priority >= 2));
-  stages.push(short.filter((s) => s.priority >= 3));
-  stages.push(short.filter((s) => s.priority >= 4));
-  // Then model, then throughput, then the task — the wait reason outlives all
-  // of them, because it is the only segment that explains an idle session.
-  stages.push(short.filter((s) => s.priority >= 5));
-  stages.push(short.filter((s) => s.priority >= 6));
-  stages.push(short.filter((s) => s.priority >= 7));
-  stages.push(short.filter((s) => s.priority >= 8));
+  // Progressive elision: try each stage until it fits. Left zone = directory,
+  // repository, worktree, branch (priorities 0-3); right zone = model onward
+  // (5+); the context meter (priority 4) sits between them, centered.
+  const meterOn = config.showContext && state.context !== undefined;
+  const levels = METER_LEVELS;
+  const stages: Stage[] = [];
+  const at = (segs: RenderSegment[], level: number | null) => stages.push({ segs, level: meterOn ? level : null });
+  at(full, 0);
+  at(short, 0);
+  if (meterOn) {
+    for (let level = 1; level <= COMPACT_LEVEL; level++) at(short, level);
+  }
+  // Drop directory, then repository, then worktree, then branch.
+  for (const min of [1, 2, 3, 4])
+    at(
+      short.filter((s) => s.priority >= min),
+      COMPACT_LEVEL,
+    );
+  if (meterOn) {
+    for (let level = COMPACT_LEVEL + 1; level < levels.length; level++) {
+      at(
+        short.filter((s) => s.priority >= 4),
+        level,
+      );
+    }
+  }
+  // Then the meter goes, then model, throughput, task — the wait reason
+  // outlives all of them, because it is the only segment that explains an idle
+  // session.
+  for (const min of [5, 6, 7, 8]) stages.push({ segs: short.filter((s) => s.priority >= min), level: null });
   if (state.task?.missionStatus) {
-    stages.push(short.filter((s) => s.priority >= 9));
-    stages.push(short.filter((s) => s.priority >= 10));
+    for (const min of [9, 10]) stages.push({ segs: short.filter((s) => s.priority >= min), level: null });
   }
 
   for (const stage of stages) {
-    const line = assemble(stage);
-    if (visibleWidth(line) <= maxWidth) return line;
+    const line = composeStage(stage, state, width, config);
+    if (line !== null && visibleWidth(line) <= maxWidth) return line;
   }
 
   // Irreducible core (the wait reason, else model + tps). Truncate as a last
   // resort so the line never wraps.
-  const core = assemble(stages[stages.length - 1]!);
+  const last = stages[stages.length - 1]!;
+  const core = assemble(last.segs);
   if (visibleWidth(core) <= maxWidth) return core;
   return truncateToWidth(core, maxWidth, "…");
+}
+
+interface Stage {
+  segs: RenderSegment[];
+  /** Index into METER_LEVELS, or null for no meter. */
+  level: number | null;
+}
+
+/** Two spaces keep the zones visibly apart. */
+const ZONE_GAP = 2;
+
+function composeStage(stage: Stage, state: HarnessStatusState, width: number, config: StatusBarConfig): string | null {
+  const context = state.context;
+  if (stage.level === null || !context) return assemble(stage.segs);
+  const center = formatMeter(context, state.meter, METER_LEVELS[stage.level]!, config);
+  const left = assemble(stage.segs.filter((s) => s.priority < 4));
+  const right = assemble(stage.segs.filter((s) => s.priority >= 4));
+  return composeZones(left, center, right, Math.max(0, width));
+}
+
+/**
+ * Lay out left / center / right on one line of `width` columns. The center is
+ * placed at the middle of the line when the neighbours leave room, otherwise
+ * as close to it as they allow. Returns null when the three cannot fit.
+ */
+export function composeZones(left: string, center: string, right: string, width: number): string | null {
+  const lw = visibleWidth(left);
+  const cw = visibleWidth(center);
+  const rw = visibleWidth(right);
+  const minStart = lw + (lw > 0 ? ZONE_GAP : 0);
+  const maxStart = width - rw - (rw > 0 ? ZONE_GAP : 0) - cw;
+  if (minStart > maxStart) return null;
+  const ideal = Math.floor((width - cw) / 2);
+  const start = Math.min(maxStart, Math.max(minStart, ideal));
+  let line = `${left}${" ".repeat(start - lw)}${center}`;
+  if (rw > 0) line += `${" ".repeat(width - rw - (start + cw))}${right}`;
+  return line;
 }
 
 function assemble(segments: RenderSegment[]): string {

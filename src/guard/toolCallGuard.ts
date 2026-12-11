@@ -158,10 +158,11 @@ export class ToolCallGuard {
           reason: `Stop calling ${toolName}. You have everything this call can give you. Write your final answer to the user now from the results you already have.`,
         };
       }
-      const last = this.lastResult?.trim() ? this.lastResult.trim().slice(0, RESULT_EXCERPT_CHARS) : "not available";
+      const excerpt = this.lastResult?.replace(/\s+/g, " ").trim().slice(0, RESULT_EXCERPT_CHARS);
+      const last = excerpt ? `That call already returned: "${excerpt}".` : "Its result is not available.";
       return {
         block: true,
-        reason: `You already made this exact ${toolName} call ${this.identicalRun - 1} times; repeating it returns the same thing. Its last result was: ${last}. Next: use that result and do something different — ${nextStepHint(toolName)}.`,
+        reason: `You already made this exact ${toolName} call ${this.identicalRun - 1} times; repeating it returns the same thing. ${last} Next: use that result and do something different — ${nextStepHint(toolName)}.`,
       };
     }
 

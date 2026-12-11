@@ -14,7 +14,12 @@ export interface StatusBarConfig {
   showWorktree: boolean;
   showBranch: boolean;
   showModel: boolean;
+  /** The context meter: progress bar, percent, used/window. */
   showContext: boolean;
+  /** Prompt-cache hit rate beside the meter. */
+  showCache: boolean;
+  /** The biggest token consumers (`top: write args 31% · bash out 18%`) beside the meter. */
+  showContextTop: boolean;
   showThroughput: boolean;
   /** Show the engineering task in flight. */
   showTask: boolean;
@@ -48,6 +53,8 @@ export const DEFAULT_STATUS_BAR_CONFIG: StatusBarConfig = {
   showBranch: true,
   showModel: true,
   showContext: true,
+  showCache: true,
+  showContextTop: true,
   showThroughput: false,
   showTask: false,
   showMissionStatus: false,
@@ -91,6 +98,8 @@ const ENV = {
   branch: "PI_STATUS_BAR_SHOW_BRANCH",
   model: "PI_STATUS_BAR_SHOW_MODEL",
   context: "PI_STATUS_BAR_SHOW_CONTEXT",
+  cache: "PI_STATUS_BAR_SHOW_CACHE",
+  contextTop: "PI_STATUS_BAR_SHOW_CONTEXT_TOP",
   throughput: "PI_STATUS_BAR_SHOW_THROUGHPUT",
   task: "PI_STATUS_BAR_SHOW_TASK",
   missionStatus: "PI_STATUS_BAR_SHOW_MISSION_STATUS",
@@ -111,6 +120,8 @@ export function resolveStatusBarConfig(env: Record<string, string | undefined> =
     showBranch: bool(env[ENV.branch], base.showBranch),
     showModel: bool(env[ENV.model], base.showModel),
     showContext: bool(env[ENV.context], base.showContext),
+    showCache: bool(env[ENV.cache], base.showCache),
+    showContextTop: bool(env[ENV.contextTop], base.showContextTop),
     showThroughput: bool(env[ENV.throughput], base.showThroughput),
     showTask: bool(env[ENV.task], base.showTask),
     showMissionStatus: bool(env[ENV.missionStatus], base.showMissionStatus),

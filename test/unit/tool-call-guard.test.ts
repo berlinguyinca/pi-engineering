@@ -27,7 +27,7 @@ test("a refused repeat quotes the last result and gives a ledger hint", () => {
   const claim = { kind: "finding", claim: "X" };
   const guard = loopedGuard("ledger_claim", claim, "Recorded finding FINDING-1 (open). It is saved.");
   const reason = guard.onToolCall("ledger_claim", { ...claim })?.reason ?? "";
-  assert.match(reason, /Its last result was: Recorded finding FINDING-1 \(open\)\. It is saved\./);
+  assert.match(reason, /That call already returned: "Recorded finding FINDING-1 \(open\)\. It is saved\./);
   assert.match(reason, /already recorded; record a different claim, or write your answer/);
   assert.doesNotMatch(reason, /^Blocked/i);
 });
@@ -42,7 +42,7 @@ test("a refused repeat of another tool gets the generic hint, and a long result 
 test("without a remembered result the message says not available", () => {
   const guard = new ToolCallGuard({ enabled: true, maxIdenticalConsecutive: 1, testCommandTimeoutSec: 900 });
   guard.onToolCall("read", { path: "a" });
-  assert.match(guard.onToolCall("read", { path: "a" })?.reason ?? "", /last result was: not available/);
+  assert.match(guard.onToolCall("read", { path: "a" })?.reason ?? "", /Its result is not available\./);
 });
 
 test("escalates to a final-answer instruction after three refusals in a row", () => {

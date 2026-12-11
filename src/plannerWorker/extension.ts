@@ -81,8 +81,22 @@ export function newMissionId(at: Date = new Date()): string {
     .toISOString()
     .replace(/[-:.TZ]/g, "")
     .slice(0, 14);
-  return `PW-${stamp}-${randomBytes(3).toString("hex")}`;
+  // A random 24-bit suffix alone collides about once in 800 draws of 200 per second (birthday
+  // bound), which CI hit. Redraw against what this process already issued for the stamp, so
+  // "never" holds within a process; across processes the suffix keeps collisions negligible.
+  if (stamp !== issuedStamp) {
+    issuedStamp = stamp;
+    issuedSuffixes.clear();
+  }
+  let suffix = randomBytes(3).toString("hex");
+  while (issuedSuffixes.has(suffix)) suffix = randomBytes(3).toString("hex");
+  issuedSuffixes.add(suffix);
+  return `PW-${stamp}-${suffix}`;
 }
+
+/** Suffixes newMissionId issued for the current stamp only, so the set stays bounded. */
+let issuedStamp = "";
+const issuedSuffixes = new Set<string>();
 
 /** This session's operator pin (Pi `/model`), read at every role resolution. */
 function currentOperatorPin(): { provider: string; id: string } | null {
