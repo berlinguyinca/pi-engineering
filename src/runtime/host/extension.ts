@@ -34,7 +34,7 @@ import { DEFAULT_CHECK_INTERVAL_MS, checkTimeoutMs, shouldCheck } from "../../up
 import { runActivation } from "../../update/transaction.ts";
 import { describeValidationBudget } from "../../update/validate.ts";
 import type { ValidationMode } from "../../update/validate.ts";
-import { reportBuildRevision } from "../herdr/paneRevision.ts";
+import { scheduleBuildRevisionReports } from "../herdr/paneRevision.ts";
 import { readStateSchema } from "../migrations/schema.ts";
 import { toAutocompleteItems } from "./completions.ts";
 import { HOST_SUPPORTED_RUNTIME_APIS, PI_ENGINEERING_RUNTIME_API } from "./contract.ts";
@@ -567,9 +567,9 @@ export class EngineeringHostExtension {
    * Installation stays off unless the operator turned `autoInstall` on.
    */
   private onSessionStart(ctx: Ctx): void {
-    // Fire and forget: reportBuildRevision never throws and gives up after ~1s.
+    // Fire and forget: never throws, each attempt gives up after ~1s; re-sent at 3s and 10s (herdr can drop an early one).
     const active = this.host?.activeGeneration()?.source;
-    void reportBuildRevision(fullRevision(active ?? { commit: this.hostCommit }));
+    scheduleBuildRevisionReports(fullRevision(active ?? { commit: this.hostCommit }));
     this.startSourceWatch(ctx);
     // An outcome another process reported waits here: telemetry alone never
     // reaches the operator (issue #484).

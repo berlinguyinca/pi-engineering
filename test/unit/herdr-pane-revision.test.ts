@@ -4,7 +4,11 @@ import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { reportBuildRevision } from "../../src/runtime/herdr/paneRevision.ts";
+import {
+  REPORT_DELAYS_MS,
+  reportBuildRevision,
+  scheduleBuildRevisionReports,
+} from "../../src/runtime/herdr/paneRevision.ts";
 import { fullRevision, runtimeLabel } from "../../src/update/reporting.ts";
 
 const REV = "0123456789abcdef0123456789abcdef01234567";
@@ -86,4 +90,29 @@ test("the reported revision is the one the status label shows", () => {
   assert.equal(runtimeLabel(runtime), `0.2.0-${(rev as string).slice(0, 12)}`);
   assert.equal(fullRevision({ version: "0.2.0", commit: null }), null);
   assert.equal(fullRevision({ version: "0.2.0", commit: "abc123" }), null);
+});
+
+test("the revision is sent at start and re-sent later, because herdr can drop an early report", async () => {
+  assert.equal(REPORT_DELAYS_MS[0], 0);
+  assert.ok(
+    REPORT_DELAYS_MS.length >= 2 && REPORT_DELAYS_MS.every((d, i) => i === 0 || d > (REPORT_DELAYS_MS[i - 1] ?? 0)),
+  );
+  await withServer(true, async (sock, lines) => {
+    scheduleBuildRevisionReports(REV, {
+      env: { HERDR_PANE_ID: "p_1", HERDR_SOCKET_PATH: sock },
+      delaysMs: [0, 60, 120],
+    });
+    const deadline = Date.now() + 2000;
+    while (lines.length < 3 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(lines.length, 3);
+    for (const l of lines) assert.equal(JSON.parse(l).params.tokens.pi_eng_rev, REV);
+  });
+});
+
+test("no revision schedules nothing", async () => {
+  await withServer(true, async (sock, lines) => {
+    scheduleBuildRevisionReports(null, { env: { HERDR_PANE_ID: "p_1", HERDR_SOCKET_PATH: sock }, delaysMs: [0, 30] });
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(lines.length, 0);
+  });
 });

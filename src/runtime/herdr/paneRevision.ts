@@ -59,3 +59,25 @@ export function reportBuildRevision(revision: string | null, opts: ReportOptions
     }
   });
 }
+
+/**
+ * herdr can drop a token reported in the first second or so after a pane's process appears (measured with herdr
+ * 0.9.5: the pane kept its previous token), so the revision is sent at session start and again a few seconds later.
+ * Re-sending the same token is idempotent. The timers are unref'd: they never keep Pi alive.
+ */
+export const REPORT_DELAYS_MS: readonly number[] = [0, 3000, 10000];
+
+export function scheduleBuildRevisionReports(
+  revision: string | null,
+  opts: ReportOptions & { delaysMs?: readonly number[] } = {},
+): void {
+  if (!revision) return;
+  for (const delay of opts.delaysMs ?? REPORT_DELAYS_MS) {
+    if (delay <= 0) {
+      void reportBuildRevision(revision, opts);
+      continue;
+    }
+    const t = setTimeout(() => void reportBuildRevision(revision, opts), delay);
+    t.unref?.();
+  }
+}
