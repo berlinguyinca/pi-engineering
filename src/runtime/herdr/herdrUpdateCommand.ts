@@ -7,9 +7,12 @@
  * The CLI is run with an argv array (never a shell) and always with `--json`: it prints exactly one JSON object on
  * stdout and exits 0 when `ok` is true, 1 otherwise. Its stderr is human progress text, streamed to the status line
  * while it runs. Everything the CLI prints is untrusted text: control characters and escape sequences are stripped
- * before display. The binary is `HERDR_ENG_BIN` when set, else `herdr-eng` on PATH.
+ * before display. The binary is `HERDR_ENG_BIN` when set, else the fleet install (`~/.venvs/herdr-engineering/bin/
+ * herdr-eng`, the release every fabric update refreshes), else `herdr-eng` on PATH (which may be a developer checkout).
  */
 import { spawn } from "node:child_process";
+import { constants, accessSync } from "node:fs";
+import { join } from "node:path";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import { toAutocompleteItems } from "../host/completions.ts";
 import { cleanForTerminal } from "./roomClient.ts";
@@ -120,6 +123,27 @@ export function parseHerdrUpdateResult(stdout: string): HerdrUpdateResult | null
   };
 }
 
+/**
+ * Which herdr-eng runs the update: `HERDR_ENG_BIN`, else the fleet install that every fabric update refreshes
+ * (`$HOME/.venvs/herdr-engineering/bin/herdr-eng`), else `herdr-eng` on PATH. PATH comes last because on a developer
+ * machine it is often a checkout's own virtualenv, on whatever branch that checkout is.
+ */
+export function resolveHerdrEng(env: NodeJS.ProcessEnv = process.env): string {
+  const explicit = env.HERDR_ENG_BIN?.trim();
+  if (explicit) return explicit;
+  const home = env.HOME?.trim();
+  if (home) {
+    const fleet = join(home, ".venvs", "herdr-engineering", "bin", "herdr-eng");
+    try {
+      accessSync(fleet, constants.X_OK);
+      return fleet;
+    } catch {
+      // no fleet install here
+    }
+  }
+  return "herdr-eng";
+}
+
 export type HerdrCommandResult = { text: string; level: "info" | "warning" | "error" };
 
 function pendingMarks(h: HerdrHostResult): string {
@@ -183,7 +207,7 @@ export function herdrCompletions(prefix: string): AutocompleteItem[] | null {
 }
 
 export interface HerdrCommandDeps {
-  /** The herdr-eng executable; default `HERDR_ENG_BIN` from `env`, else `herdr-eng` on PATH. */
+  /** The herdr-eng executable; default {@link resolveHerdrEng}. */
   bin?: string;
   env?: NodeJS.ProcessEnv;
   /** Called with each progress line (sanitized) while the CLI runs. */
@@ -300,7 +324,7 @@ export async function runHerdrUpdate(
   deps: HerdrCommandDeps = {},
 ): Promise<HerdrCommandResult> {
   const env = deps.env ?? process.env;
-  const bin = deps.bin ?? (env.HERDR_ENG_BIN?.trim() || "herdr-eng");
+  const bin = deps.bin ?? resolveHerdrEng(env);
   const out = await runCli(bin, herdrUpdateArgv(args), { ...deps, env });
   if (out.spawnError) {
     const why =
