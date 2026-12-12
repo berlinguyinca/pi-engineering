@@ -2144,8 +2144,9 @@ anything named `*_API_KEY`, `*_SECRET` or `*_PASSWORD` are removed.
 never kills a running session: on a busy host it stages the new code and leaves the disruptive steps for later.
 `--check` is a dry run that changes nothing, `--os` also updates OS packages, and `--host <host>` limits the run to
 the named hosts (repeat it for several). Unknown flags are refused with the usage line before anything runs.
-Quitting Pi or pressing Ctrl-C does not stop a running update: it moves one host at a time and is safe to
-leave running (cutting it off mid-host is not). `/pie herdr update` is the same command.
+Keep Pi open until the notification arrives: Pi reads the CLI's output, so quitting Pi can cut an update off.
+That leaves nothing broken (the update is idempotent and a later run finishes a partly updated host); run
+`/herdr update` again. `/pie herdr update` is the same command.
 
 While it runs, the CLI's progress lines appear on the status line as `herdr update · <line>`; the status is cleared
 at the end, and one notification reports the revision and a table of host, status, pending restarts and detail. It is

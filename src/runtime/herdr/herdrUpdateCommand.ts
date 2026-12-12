@@ -157,7 +157,8 @@ export function formatHerdrUpdateResult(
   } else lines.push("no hosts reported");
   if (result.error) lines.push(`error: ${cleanForTerminal(result.error, 400)}`);
   // The contract ties exit 0 to ok:true; say so when the two disagree (the table is still shown).
-  if (exitCode !== null && (exitCode === 0) !== result.ok) lines.push(`herdr-eng exited ${exitCode}`);
+  if (exitCode !== null && (exitCode === 0) !== result.ok)
+    lines.push(`herdr-eng exited ${exitCode}, which contradicts its JSON (ok: ${result.ok}); treated as not ok`);
   if (signal) lines.push(`herdr-eng was killed by ${signal}`);
   return { text: lines.join("\n"), level: ok ? "info" : "warning" };
 }
@@ -219,8 +220,9 @@ function runCli(bin: string, argv: string[], deps: HerdrCommandDeps): Promise<Ru
     };
     // Its own process group: herdr-eng starts ansible-playbook and ssh, which inherit stdout/stderr. On a timeout the
     // whole group is stopped, and the result settles on 'exit' plus a short grace, so a grandchild still holding a
-    // pipe can never leave /herdr hanging with its status line up. Deliberately, quitting Pi or Ctrl-C does NOT stop a
-    // running update: herdr-eng moves one host at a time and is safe to leave running; cutting it mid-host is not.
+    // pipe can never leave /herdr hanging with its status line up. Pi is the only reader of the CLI's output: if Pi exits
+    // mid-run the update can be cut off (broken pipe). That leaves nothing broken: herdr-eng update is idempotent and
+    // a later run finishes a partly staged host (the play's pending-restart marker); run it again.
     const child = spawn(bin, argv, {
       env: deps.env ?? process.env,
       stdio: ["ignore", "pipe", "pipe"],
