@@ -19,7 +19,7 @@ test("built-in clusters: whiteale enabled with the verified facts, futurama disa
   const w = cfg.clusters.whiteale!;
   assert.deepEqual(
     [w.enabled, w.ssh, w.partition, w.reservation, w.nodelist, w.feature],
-    [true, "woodpecker-ci", "compute", "whiteale-ci-share", "kvm-node-3", "wpci-docker"],
+    [true, "woodpecker-ci", "compute", "whiteale-ci-share", "kvm-node-3", "docker"],
   );
   assert.deepEqual(w.defaults, { cpus: 4, mem: "8G", time: "1h" });
   assert.equal(cfg.clusters.futurama!.enabled, false);

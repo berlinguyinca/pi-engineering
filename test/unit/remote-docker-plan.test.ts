@@ -43,20 +43,19 @@ test("node selection: configured nodelist when no node has the docker feature", 
   assert.deepEqual(selectNodes(whiteale, SINFO_NO_DOCKER), { kind: "nodelist", nodelist: "kvm-node-3" });
 });
 
-test("node selection: --constraint=wpci-docker as soon as any node carries the feature", () => {
-  assert.deepEqual(selectNodes(whiteale, "kvm-node-3|g7,wpci-docker\nkvm-node-4|g7\n"), {
+test("node selection: --constraint=docker as soon as any node carries the feature", () => {
+  assert.deepEqual(selectNodes(whiteale, "kvm-node-3|g7,docker\nkvm-node-4|g7\n"), {
     kind: "constraint",
-    feature: "wpci-docker",
+    feature: "docker",
   });
-  assert.deepEqual(selectNodes(whiteale, "kvm-node-4|wpci-docker*\n"), { kind: "constraint", feature: "wpci-docker" });
-  // a different feature that merely contains the word does not count (plain `docker` is not the CI feature)
-  for (const other of ["docker", "wpci-dockerless", "g7,docker"])
-    assert.deepEqual(selectNodes(whiteale, `kvm-node-4|${other}\n`), { kind: "nodelist", nodelist: "kvm-node-3" });
+  assert.deepEqual(selectNodes(whiteale, "kvm-node-4|docker*\n"), { kind: "constraint", feature: "docker" });
+  // a different feature that merely contains the word does not count
+  assert.deepEqual(selectNodes(whiteale, "kvm-node-4|dockerless\n"), { kind: "nodelist", nodelist: "kvm-node-3" });
 });
 
 test("node selection: error when neither feature nor nodelist exists (futurama defaults)", () => {
   const futurama = parseClustersConfig(undefined).clusters.futurama!;
-  assert.throws(() => selectNodes(futurama, "n1|x\n"), /no node reports Slurm feature `wpci-docker` and no `nodelist`/);
+  assert.throws(() => selectNodes(futurama, "n1|x\n"), /no node reports Slurm feature `docker` and no `nodelist`/);
 });
 
 test("sbatch line carries --mem, --cpus-per-task, --time, reservation and nodelist", () => {

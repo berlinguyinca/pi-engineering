@@ -83,7 +83,7 @@ export function builtinClusters(): ClustersConfig {
         partition: "compute",
         reservation: "whiteale-ci-share",
         nodelist: "kvm-node-3",
-        feature: "wpci-docker",
+        feature: "docker",
         workdir: "/mnt/beegfs/home/{user}/pe-remote-docker/runs",
         wpciDockerRun: "/mnt/beegfs/home/{user}/pe-remote-docker/tools/woodpecker-slurm/bin/wpci-docker-run",
         threadsPerCore: 2, // kvm nodes: ThreadsPerCore=2 (scontrol show node, 2026-12-09)
@@ -93,7 +93,7 @@ export function builtinClusters(): ClustersConfig {
         name: "futurama",
         enabled: false, // under construction
         ssh: "futurama",
-        feature: "wpci-docker",
+        feature: "docker",
         workdir: "~/pe-remote-docker/runs",
         wpciDockerRun: "~/pe-remote-docker/tools/woodpecker-slurm/bin/wpci-docker-run",
         threadsPerCore: 1,
@@ -183,7 +183,7 @@ function mergeCluster(base: ClusterConfig | undefined, name: string, raw: unknow
         name,
         enabled: true,
         ssh: "",
-        feature: "wpci-docker",
+        feature: "docker",
         workdir: "~/pe-remote-docker/runs",
         wpciDockerRun: "",
         threadsPerCore: 1,
