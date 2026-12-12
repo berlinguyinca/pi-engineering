@@ -36,7 +36,8 @@ test("SKILL.md frontmatter has the fields OMP requires and no executable payload
 test("nothing in Pi Engineering loads the pack by default", () => {
   const pkg = json(join(ROOT, "package.json"));
   assert.deepEqual(pkg.pi.extensions, ["./src/runtime/host/entry.ts"]);
-  assert.equal(pkg.pi.skills, undefined);
+  // Only the pe-remote-docker pack is wired into the main session (pi.skills); pe-operator stays opt-in.
+  assert.deepEqual(pkg.pi.skills, ["./skill-packs/pe-remote-docker/skills"]);
   assert.equal(pkg.omp, undefined);
   const worker = readFileSync(join(ROOT, "src", "workers", "PiWorkerExecutor.ts"), "utf8");
   assert.match(worker, /getSkills:\s*\(\)\s*=>\s*\(\{\s*skills:\s*\[\]/, "worker sessions stay skill-less");

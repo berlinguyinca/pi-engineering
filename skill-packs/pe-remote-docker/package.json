@@ -1,0 +1,7 @@
+{
+  "name": "pe-remote-docker-skill-pack",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pi Engineering remote Docker skill pack. Teaches the main session to build and test Docker images on the Slurm cluster with pe-remote-docker when local Docker is unavailable. Wired into the main session through the root package.json pi.skills key.",
+  "license": "MIT"
+}

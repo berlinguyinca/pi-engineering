@@ -107,6 +107,7 @@ import { PanelRefreshLoop } from "../src/panel/refreshLoop.ts";
 import { registerPlannerWorker } from "../src/plannerWorker/extension.ts";
 import { ensurePriorart } from "../src/platform/priorartDependency.ts";
 import { redactSecrets } from "../src/platform/redact.ts";
+import { registerRemoteDockerGuidance } from "../src/remoteDocker/guidance.ts";
 import { resolveRequestBodyBudgetConfig } from "../src/request/bodyBudget.ts";
 import {
   type ThinkingContext,
@@ -1310,6 +1311,9 @@ export default function (pi: ExtensionAPI) {
     // ops sessions set PI_ENG_PRIMARY=1; PI_ENG_WORKTREE_GUARD=0 disables
     // (src/guard/primaryWorktreeGuard.ts; docs/usage.md, "Primary worktree guard").
     registerPrimaryWorktreeGuard(pi as never, () => process.cwd());
+    // Local Docker unavailable: guide (never block) toward `pe-remote-docker`
+    // (src/remoteDocker/guidance.ts; skill-packs/pe-remote-docker).
+    registerRemoteDockerGuidance(pi);
     // A model the operator marked review-only must not implement (#727): while
     // this session's LIVE model is in `models.review_only`, its own mutating
     // calls are blocked; reads, tests/CI and the review tools are untouched.
