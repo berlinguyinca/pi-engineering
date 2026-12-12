@@ -862,6 +862,7 @@ rather than a branch name that could move after verification.
 | `/mission pause <id>` | Pause one named mission (no live turn needed). Esc pauses the turn on screen; this pauses the mission you name. Its work is kept and only `/mission resume <id>` continues it. |
 | `/mission G`   | Orchestration mission pipeline (intent → plan → execute → validate → review → complete). Esc pauses it; `/mission resume <id>` continues it and `/mission cancel <id>` ends it. |
 | `/mission-status` | Show orchestration mission/task/execution status.          |
+| `/herdr update [--check] [--os] [--host <host>]...` | Update every herdr fabric system (this machine and every enabled `herdr machine list` machine) without interrupting running sessions, by running the herdr-engineering CLI `herdr-eng update --json` (`HERDR_ENG_BIN`, else `herdr-eng` on PATH). Progress goes on the status line; one notification ends it with a per-host table. `--check` changes nothing, `--os` adds OS packages, `--host` narrows (repeatable). See "`/herdr update`" below. |
 | `/room [say <text> \| assign <agent> <text> \| rooms \| log [simple\|activity\|expert] [--after <sequence>]]` | Thin client over Herdr's room API (needs the `herdr:` block): project tree, current agents, attention inbox and a link to the full graph; post a message or assign work; `log` prints the room's events (simple = chat and finished or blocked tasks, activity adds every task change, expert adds sequence and event id) with terminal escapes stripped. No local state; closing Pi cancels nothing. |
 | `/engineering-mode [m]` | Show or set the execution mode (`auto`, `planner-worker`, `single`). |
 | `/engineering-status` / `-plan` / `-workers` | Planner/worker mission status, contract DAG, role/model telemetry. `-status` also shows the session's mission model (`model: X (operator pin)`). |
@@ -2133,6 +2134,34 @@ Absent block means Pi does not talk to Herdr at all. The key is read from the fi
 in the environment of anything Pi starts. Commands whose text a worker can author (the verifier's check commands,
 CAV test runs) run with a scrubbed environment: every `HERDR_*` variable, GitHub tokens, `SSH_AUTH_SOCK` and
 anything named `*_API_KEY`, `*_SECRET` or `*_PASSWORD` are removed.
+
+### `/herdr update`
+
+`/herdr update [--check] [--os] [--host <host>]...` is a thin front end for the herdr-engineering CLI. It runs
+`herdr-eng update ... --json` with an argument list (never a shell); the binary is `HERDR_ENG_BIN` when set, else
+`herdr-eng` on PATH. It does not use the `herdr:` block above. The CLI updates this machine and every enabled
+`herdr machine list` machine (ansible over SSH, so it can take several minutes; Pi stops it after 30 minutes) and
+never kills a running session: on a busy host it stages the new code and leaves the disruptive steps for later.
+`--check` is a dry run that changes nothing, `--os` also updates OS packages, and `--host <host>` limits the run to
+the named hosts (repeat it for several). Unknown flags are refused with the usage line before anything runs.
+`/pie herdr update` is the same command.
+
+While it runs, the CLI's progress lines appear on the status line as `herdr update · <line>`; the status is cleared
+at the end, and one notification reports the revision and a table of host, status, pending restarts and detail. It is
+`info` when the CLI reports `ok`, `warning` when it does not (exit 1), and `error` when the CLI is missing, timed out
+or printed no valid JSON (the message quotes the first stderr lines). Host statuses:
+
+| Status | Meaning |
+| --- | --- |
+| `updated` | The host was updated. |
+| `staged` | The host was busy: the new code is staged and the disruptive steps wait until it is idle. |
+| `deferred` | The update for this host was put off; nothing was changed yet. |
+| `unreachable` | The host could not be reached (SSH). |
+| `failed` | The update on this host failed; the detail says where. |
+| `unchanged` | The host was already current. |
+| `planned` | Check mode: what would happen; nothing was changed. |
+
+The `pending` column marks `restart` (a host restart is pending) and `herdr` (a herdr restart is pending).
 
 ### `/room` and context thresholds
 
