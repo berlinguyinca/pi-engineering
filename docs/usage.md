@@ -1078,6 +1078,15 @@ on by default):
   read-only status query (`gh pr checks`, `gh run view`, `git status`,
   `squeue`, …, optionally after `sleep N &&`) is polling and gets ten times
   that limit.
+- When a blocked identical call is regenerated again anyway, after
+  `PI_TOOL_CALL_TERMINATE_AFTER_REPEATED_BLOCKS` consecutive blocks (default 3)
+  the block also sets `terminate`, which stops the agent loop after the current
+  tool batch instead of giving the model another turn to repeat it. A session
+  regenerated one blocked call ~600 times, burning a turn per attempt; the
+  termination ends that. Any other tool call in between resets the counter.
+  Set the knob to `0` to keep the historical block-only behaviour. The
+  timeout-refusal block (below) never terminates: it is a course-correction
+  hint, not a hard stop.
 - A bash test/build command (`npm test`, `cargo build`, `make`, … at command
   position) with no explicit `timeout` gets `PI_BASH_TEST_TIMEOUT_SEC`
   (default 3600). This is a wall-clock limit: the hook cannot observe output
@@ -1087,6 +1096,9 @@ on by default):
   calls. A user abort (Esc) never blocks a re-run.
 
 `PI_TOOL_CALL_GUARD=0` turns the guard off.
+
+Env knobs: `PI_TOOL_CALL_GUARD`, `PI_REPEATED_TOOL_CALL_LIMIT`,
+`PI_BASH_TEST_TIMEOUT_SEC`, `PI_TOOL_CALL_TERMINATE_AFTER_REPEATED_BLOCKS`.
 
 ### Work status row: idle-session limit
 

@@ -113,7 +113,12 @@ test("the same claim with evidence added is recorded, not swallowed as a duplica
 test("replay: after the guard limit, the refusal quotes the recorded id instead of only refusing", async () => {
   const { dir, claim } = await setup();
   try {
-    const guard = new ToolCallGuard({ enabled: true, maxIdenticalConsecutive: 3, testCommandTimeoutSec: 60 });
+    const guard = new ToolCallGuard({
+      enabled: true,
+      maxIdenticalConsecutive: 3,
+      testCommandTimeoutSec: 60,
+      terminateAfterRepeatedBlocks: 0,
+    });
     const args = { kind: "finding", claim: "stale lock file blocks the second run" };
     let recordedId = "";
     let blocked: string | undefined;
