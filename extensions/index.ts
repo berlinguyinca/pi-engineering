@@ -20,7 +20,13 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { hindsightBlackholeOption } from "../src/blackhole/hindsight.ts";
 import { registerInteractiveMemory } from "../src/blackhole/interactiveMemory.ts";
-import { registerAutoCompaction } from "../src/compaction/autoTune.ts";
+import {
+  effectiveCompaction,
+  herdrCancelsCompaction,
+  readUserCompactionValues,
+  registerAutoCompaction,
+  tunedCompactionTokens,
+} from "../src/compaction/autoTune.ts";
 import { CompositionLedger, rebuildLedger, toMeterStatus } from "../src/context/composition.ts";
 import { formatCompositionReport } from "../src/context/compositionReport.ts";
 import { registerHistoryTrim } from "../src/context/historyTrimExtension.ts";
@@ -70,6 +76,13 @@ import {
 } from "../src/guard/reviewOnlyModelGuard.ts";
 import { guardFeedFor } from "../src/guard/streamText.ts";
 import { registerToolCallGuard } from "../src/guard/toolCallGuard.ts";
+import {
+  type ContextStatus,
+  contextStatus,
+  createAskBridge,
+  isInHerdrPane,
+  registerHandoffGuidance,
+} from "../src/handoff/herdrHandoff.ts";
 import { admissionIdentityHeaders } from "../src/inference/admissionTransport.ts";
 import { loadExecutionConfig } from "../src/lifecycle/policy.ts";
 import { ModelHealthProvider } from "../src/models/health.ts";
@@ -980,8 +993,53 @@ export default function (pi: ExtensionAPI) {
   // session's transcript or writes its event store to ask for status.
   let activeControl: SessionControlServer | null = null;
   let maintenanceCompacting = false;
+  // Herdr handoff instead of compaction (src/handoff/herdrHandoff.ts).
+  const inHerdrPane = isInHerdrPane();
+  let handoffNoticed = false;
+  let sessionCtx: ExtensionContext | undefined;
+  const contextNow = (ctx: ExtensionContext): ContextStatus => {
+    const usage = ctx.getContextUsage?.();
+    const model = ctx.model;
+    const window = usage?.contextWindow ?? model?.contextWindow;
+    let reserve: number | undefined;
+    if (model && window) {
+      try {
+        reserve = effectiveCompaction(
+          model,
+          readUserCompactionValues({ cwd: ctx.cwd, projectTrusted: ctx.isProjectTrusted(), model }),
+        ).reserveTokens;
+      } catch {
+        reserve = tunedCompactionTokens(model)?.reserveTokens;
+      }
+    }
+    return contextStatus({ tokens: usage?.tokens, window, reserveTokens: reserve, inHerdrPane });
+  };
   if (typeof pi.on === "function") {
-    pi.on("session_before_compact", () => {
+    const askBridge = createAskBridge(pi as never, { onTimeout: () => sessionCtx?.abort?.() });
+    registerHandoffGuidance(pi as never, () => activeControl?.handoff);
+    // One line, once, when the handoff point is first crossed in a herdr pane.
+    pi.on("turn_end", (_event, ctx) => {
+      if (!inHerdrPane) return;
+      const status = contextNow(ctx);
+      if (!status.handoffDue) {
+        handoffNoticed = false;
+        return;
+      }
+      if (handoffNoticed || activeControl?.handoff.state === "handed_off") return;
+      handoffNoticed = true;
+      if (ctx.hasUI) {
+        const percent =
+          status.window && status.tokens !== null ? Math.round((status.tokens / status.window) * 100) : "?";
+        ctx.ui.notify(
+          `Context at ${percent}% — handoff due; the herdr handoff controller will move this session to a fresh pane.`,
+          "info",
+        );
+      }
+    });
+    pi.on("session_before_compact", (event: { reason?: string }) => {
+      // A herdr pane cancels threshold/overflow compaction, and a cancelled compaction fires neither
+      // session_compact nor session_compact_failed: marking it would leave the session "busy" for good.
+      if (inHerdrPane && herdrCancelsCompaction(event?.reason)) return;
       maintenanceCompacting = true;
     });
     pi.on("session_compact", () => {
@@ -994,6 +1052,8 @@ export default function (pi: ExtensionAPI) {
       await activeControl?.close();
       activeControl = null;
       maintenanceCompacting = false;
+      sessionCtx = ctx;
+      handoffNoticed = false;
       const sessionId = ctx.sessionManager?.getSessionId?.();
       if (!sessionId) return;
       try {
@@ -1061,6 +1121,8 @@ export default function (pi: ExtensionAPI) {
         activeControl = await startSessionControl({
           cwd: ctx.cwd,
           sessionId,
+          getContext: () => contextNow(ctx),
+          ask: { isIdle: isInteractiveIdle, run: (text, timeoutMs) => askBridge.ask(text, timeoutMs) },
           getOwnedMissions: ownedMissions,
           getRuntime: async () => {
             const host = getHostMaintenance();
@@ -2018,6 +2080,8 @@ ${RECOVERY_PROMPT}`;
   if (typeof pi.on === "function") {
     registerAutoCompaction(pi as never, {
       enabled: !/^(0|false|off|no)$/i.test(process.env.PI_AUTO_COMPACTION ?? ""),
+      // In a herdr pane nothing compacts in place: the handoff controller moves the session.
+      inHerdrPane,
     });
   }
 
