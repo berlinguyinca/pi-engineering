@@ -128,8 +128,12 @@ function pendingMarks(h: HerdrHostResult): string {
 }
 
 /** One notification: header (revision, mode), a compact per-host table, the error if any. */
-export function formatHerdrUpdateResult(result: HerdrUpdateResult, exitCode: number | null = null): HerdrCommandResult {
-  const ok = result.ok && (exitCode === null || exitCode === 0);
+export function formatHerdrUpdateResult(
+  result: HerdrUpdateResult,
+  exitCode: number | null = null,
+  signal: NodeJS.Signals | null = null,
+): HerdrCommandResult {
+  const ok = result.ok && signal === null && (exitCode === null || exitCode === 0);
   const rev = result.revision ? cleanForTerminal(result.revision, 40) : "";
   const revision = /^[0-9a-f]{40}$/i.test(rev) ? rev.slice(0, 12) : rev || "unknown";
   const head = result.check
@@ -154,6 +158,7 @@ export function formatHerdrUpdateResult(result: HerdrUpdateResult, exitCode: num
   if (result.error) lines.push(`error: ${cleanForTerminal(result.error, 400)}`);
   // The contract ties exit 0 to ok:true; say so when the two disagree (the table is still shown).
   if (exitCode !== null && (exitCode === 0) !== result.ok) lines.push(`herdr-eng exited ${exitCode}`);
+  if (signal) lines.push(`herdr-eng was killed by ${signal}`);
   return { text: lines.join("\n"), level: ok ? "info" : "warning" };
 }
 
@@ -162,7 +167,7 @@ export function formatHerdrUpdateResult(result: HerdrUpdateResult, exitCode: num
  * the chosen value, so every value is the full line: `update`, then `update --check` and so on.
  */
 export function herdrCompletions(prefix: string): AutocompleteItem[] | null {
-  const text = prefix ?? "";
+  const text = (prefix ?? "").trimStart();
   const words = text.split(/\s+/);
   if (words.length <= 1) return toAutocompleteItems(["update"].filter((v) => v.startsWith(text.trimStart())));
   if (words[0] !== "update") return null;
@@ -210,15 +215,40 @@ function runCli(bin: string, argv: string[], deps: HerdrCommandDeps): Promise<Ru
         // A stale ctx cannot show a status; the final notification still says it.
       }
     };
+    // Its own process group: herdr-eng starts ansible-playbook and ssh, which inherit stdout/stderr. On a timeout the
+    // whole group is stopped, and the result settles on 'exit' plus a short grace, so a grandchild still holding a
+    // pipe can never leave /herdr hanging with its status line up.
     const child = spawn(bin, argv, {
       env: deps.env ?? process.env,
       stdio: ["ignore", "pipe", "pipe"],
       shell: false,
+      detached: true,
     });
+    const killGroup = (sig: NodeJS.Signals) => {
+      try {
+        if (child.pid) process.kill(-child.pid, sig);
+      } catch {
+        try {
+          child.kill(sig);
+        } catch {
+          // already gone
+        }
+      }
+    };
+    let settled = false;
+    const settle = (code: number | null, signal: NodeJS.Signals | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (pending) status(pending);
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      resolve({ code, signal, stdout, stderrHead, spawnError, timedOut });
+    };
     const timer = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGTERM");
-      setTimeout(() => child.kill("SIGKILL"), 5_000).unref();
+      killGroup("SIGTERM");
+      setTimeout(() => killGroup("SIGKILL"), 5_000).unref();
     }, timeoutMs);
     timer.unref();
     child.stdout?.setEncoding("utf8");
@@ -234,11 +264,12 @@ function runCli(bin: string, argv: string[], deps: HerdrCommandDeps): Promise<Ru
     });
     child.on("error", (error: NodeJS.ErrnoException) => {
       spawnError = error;
+      if (!child.pid) settle(null, null); // never started: no 'exit' will come
     });
-    child.on("close", (code, signal) => {
-      clearTimeout(timer);
-      if (pending) status(pending);
-      resolve({ code, signal, stdout, stderrHead, spawnError, timedOut });
+    child.on("close", (code, signal) => settle(code, signal));
+    child.on("exit", (code, signal) => {
+      // 'close' waits for every pipe; a leftover grandchild may hold one. Give the pipes a moment to drain, then settle.
+      setTimeout(() => settle(code, signal), 2_000).unref();
     });
   });
 }
@@ -278,7 +309,7 @@ export async function runHerdrUpdate(
       text: `/herdr update: herdr-eng (${exit}) did not print a JSON result${sample ? ` (stdout: ${sample})` : " (stdout empty)"}${stderrTail(out.stderrHead)}`,
     };
   }
-  return formatHerdrUpdateResult(result, out.code);
+  return formatHerdrUpdateResult(result, out.code, out.signal);
 }
 
 /** Run one `/herdr` command line. Never throws. Unknown flags are refused before anything runs. */

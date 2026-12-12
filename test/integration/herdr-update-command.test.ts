@@ -229,3 +229,63 @@ test("/herdr completions inside a real Pi session are items Pi's matcher can rea
     await pi.close();
   }
 });
+
+/** A real executable that is not the happy path: `body` is the node source run after the argv is recorded. */
+function writeRawStub(name: string, body: string): string {
+  const bin = join(dir, name);
+  writeFileSync(bin, `#!/usr/bin/env node\n${body}\n`);
+  chmodSync(bin, 0o755);
+  return bin;
+}
+
+test("a timed-out herdr-eng whose grandchild still holds stdout is stopped as a group and never hangs /herdr", async () => {
+  const pidFile = join(dir, "grandchild.pid");
+  const bin = writeRawStub(
+    "hang",
+    `const { spawn } = require("node:child_process");
+const { writeFileSync } = require("node:fs");
+// like ansible-playbook/ssh: a grandchild that inherits stdout/stderr and outlives a killed parent
+const g = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "inherit", "inherit"] });
+writeFileSync(${JSON.stringify(pidFile)}, String(g.pid));
+process.stderr.write("TASK [stage] beast\\n");
+process.on("SIGTERM", () => {});   // the parent ignores SIGTERM: only the group SIGKILL ends it
+setInterval(() => {}, 1000);`,
+  );
+  const { runHerdrCommand } = await import("../../src/runtime/herdr/herdrUpdateCommand.ts");
+  const started = Date.now();
+  const out = await runHerdrCommand("update", { bin, timeoutMs: 300 });
+  const took = Date.now() - started;
+  assert.equal(out.level, "error");
+  assert.match(out.text, /did not finish within/);
+  assert.ok(took < 15_000, `settled in ${took} ms`);
+  const gpid = Number(readFileSync(pidFile, "utf8"));
+  let alive = true;
+  for (let i = 0; i < 50 && alive; i++) {
+    try {
+      process.kill(gpid, 0);
+      await new Promise((r) => setTimeout(r, 100));
+    } catch {
+      alive = false;
+    }
+  }
+  assert.equal(alive, false, "the grandchild was stopped with its group");
+});
+
+test("a run killed by a signal after printing ok:true is reported as not ok", async () => {
+  const ok = JSON.stringify({ ok: true, check: false, revision: SHA, error: null, hosts: [] });
+  const bin = writeRawStub(
+    "killed",
+    `process.stdout.write(${JSON.stringify(ok)}, () => process.kill(process.pid, "SIGTERM"));`,
+  );
+  const { runHerdrCommand } = await import("../../src/runtime/herdr/herdrUpdateCommand.ts");
+  const out = await runHerdrCommand("update", { bin });
+  assert.equal(out.level, "warning");
+  assert.match(out.text, /NOT ok/);
+  assert.match(out.text, /killed by SIGTERM/);
+});
+
+test("completion ignores leading whitespace", async () => {
+  const { herdrCompletions } = await import("../../src/runtime/herdr/herdrUpdateCommand.ts");
+  const items = herdrCompletions("  update --ch") as Array<{ value: string }> | null;
+  assert.ok(items?.some((i) => i.value.endsWith("--check")));
+});
