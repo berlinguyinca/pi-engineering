@@ -6,15 +6,19 @@
  * session ran the same append command 153 times. This guard sits on the
  * `tool_call` hook and:
  *
- *   - blocks a tool call identical to the previous N consecutive calls
+ *   - stops a tool call identical to the previous N consecutive calls
  *     (read-only status polling such as `gh pr checks` / `git status` gets a
- *     much higher cap, STATUS_POLL_LIMIT_FACTOR x N);
+ *     much higher cap, STATUS_POLL_LIMIT_FACTOR x N). The call cannot run, but
+ *     the reason is guidance, never a bare "blocked": it says what happened,
+ *     quotes the call's last result, and names the next step (a hint per tool
+ *     family). After REFUSALS_BEFORE_ESCALATION refusals in a row it tells the
+ *     model to stop calling the tool and write its final answer;
  *   - gives bash test/build commands a default timeout when none was set, so a
  *     hung suite cannot hold the session indefinitely. The hook can only set
  *     the bash tool's wall-clock `timeout` (it has no view of output
  *     activity), so the default is generous (1 h) for large builds;
- *   - refuses to immediately re-run a bash command that just timed out, unless
- *     the caller deliberately raises its timeout. A user abort (Esc) is not a
+ *   - declines to immediately re-run a bash command that just timed out, unless
+ *     the caller deliberately raises its timeout (again with a next step). A user abort (Esc) is not a
  *     timeout and never blocks, and the refusal expires after a few other calls.
  *
  * Every knob is configurable via env (docs/usage.md, "Tool-call guard"):
@@ -40,6 +44,10 @@ export const DEFAULT_TOOL_CALL_GUARD_CONFIG: ToolCallGuardConfig = {
 export const STATUS_POLL_LIMIT_FACTOR = 10;
 /** A timed-out command stays blocked for this many other tool calls. */
 export const INTERRUPTION_MEMORY_CALLS = 3;
+/** After this many refusals of the same identical call, tell the model to stop and answer. */
+export const REFUSALS_BEFORE_ESCALATION = 3;
+/** How much of the last result is quoted back to the model. */
+const RESULT_EXCERPT_CHARS = 300;
 
 function positiveInt(value: string | undefined, fallback: number): number {
   const n = value === undefined ? Number.NaN : Number.parseInt(value, 10);
@@ -99,6 +107,12 @@ function bashCommand(toolName: string, input: unknown): string | undefined {
   return typeof command === "string" ? command.trim() : undefined;
 }
 
+function nextStepHint(toolName: string): string {
+  return toolName.startsWith("ledger_")
+    ? "it is already recorded; record a different claim, or write your answer"
+    : "change the arguments, use a different tool, or, if you have what you need, write your answer";
+}
+
 export interface ToolCallVerdict {
   block: true;
   reason: string;
@@ -108,8 +122,9 @@ export class ToolCallGuard {
   private readonly config: ToolCallGuardConfig;
   private lastSignature: string | undefined;
   private identicalRun = 0;
-  /** The result the last call returned, so a block can quote it back instead of only refusing. */
-  private lastResult: { signature: string; text: string } | undefined;
+  /** Result text of the last call with `lastSignature`; refused calls never overwrite it. */
+  private lastResult: string | undefined;
+  private lastRefused = false;
   /** The bash command that last timed out, the timeout it had, and other calls seen since. */
   private interrupted: { command: string; timeout: number | undefined; otherCalls: number } | undefined;
 
@@ -124,17 +139,30 @@ export class ToolCallGuard {
   onToolCall(toolName: string, input: unknown): ToolCallVerdict | undefined {
     if (!this.config.enabled) return undefined;
     const signature = `${toolName}\u0000${stableStringify(input)}`;
-    this.identicalRun = signature === this.lastSignature ? this.identicalRun + 1 : 1;
+    const repeated = signature === this.lastSignature;
+    this.identicalRun = repeated ? this.identicalRun + 1 : 1;
+    if (!repeated) this.lastResult = undefined;
     this.lastSignature = signature;
+    this.lastRefused = false;
     const command = bashCommand(toolName, input);
     const limit =
       command !== undefined && STATUS_POLL.test(command)
         ? this.config.maxIdenticalConsecutive * STATUS_POLL_LIMIT_FACTOR
         : this.config.maxIdenticalConsecutive;
     if (this.identicalRun > limit) {
+      this.lastRefused = true;
+      const refusals = this.identicalRun - limit;
+      if (refusals > REFUSALS_BEFORE_ESCALATION) {
+        return {
+          block: true,
+          reason: `Stop calling ${toolName}. You have everything this call can give you. Write your final answer to the user now from the results you already have.`,
+        };
+      }
+      const excerpt = this.lastResult?.replace(/\s+/g, " ").trim().slice(0, RESULT_EXCERPT_CHARS);
+      const last = excerpt ? `That call already returned: "${excerpt}".` : "Its result is not available.";
       return {
         block: true,
-        reason: `Blocked: identical ${toolName} call (same arguments) repeated ${this.identicalRun} times in a row. Its result will not change; inspect the previous result and change approach.${this.previousResultNote(signature)}`,
+        reason: `You already made this exact ${toolName} call ${this.identicalRun - 1} times; repeating it returns the same thing. ${last} Next: use that result and do something different — ${nextStepHint(toolName)}.`,
       };
     }
 
@@ -151,7 +179,7 @@ export class ToolCallGuard {
       if (!raised) {
         return {
           block: true,
-          reason: `Blocked: \`${command.slice(0, 120)}\` just timed out. Re-running it unchanged will do the same; narrow it (e.g. a single test file) or pass a larger explicit timeout.`,
+          reason: `\`${command.slice(0, 120)}\` just timed out, and re-running it unchanged would do the same. Next: narrow it (e.g. a single test file), or re-run it with a larger explicit timeout.`,
         };
       }
       this.interrupted = undefined;
@@ -160,19 +188,12 @@ export class ToolCallGuard {
     return undefined;
   }
 
-  /** The previous identical call's result, quoted so the model sees it was already answered (e.g. a recorded claim id). */
-  private previousResultNote(signature: string): string {
-    if (this.lastResult?.signature !== signature) return "";
-    const text = this.lastResult.text.replace(/\s+/g, " ").trim();
-    return text ? ` That call already returned: "${text.slice(0, 240)}"` : "";
-  }
-
   /** Record how a tool call ended. */
   onToolResult(toolName: string, input: unknown, isError: boolean, text: string): void {
     if (!this.config.enabled) return;
-    // A block's own message must not replace the real result it would quote.
-    if (!text.startsWith("Blocked:"))
-      this.lastResult = { signature: `${toolName}\u0000${stableStringify(input)}`, text };
+    if (!this.lastRefused && `${toolName}\u0000${stableStringify(input)}` === this.lastSignature) {
+      this.lastResult = text;
+    }
     const command = bashCommand(toolName, input);
     if (command === undefined) return;
     // Only a timeout counts: "Command aborted" is the user pressing Esc, and
