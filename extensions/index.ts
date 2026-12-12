@@ -6,6 +6,12 @@ import { MissionAttentionReporter } from "../src/runtime/herdr/MissionAttentionR
 import { resolveAttentionIngest } from "../src/runtime/herdr/attentionIngest.ts";
 import { createGraphReader, formatTaskGraph } from "../src/runtime/herdr/graphClient.ts";
 import { loadHerdrConnection } from "../src/runtime/herdr/herdrConnection.ts";
+import {
+  clearHerdrStatus,
+  herdrCompletions,
+  herdrStatusReporter,
+  runHerdrCommand,
+} from "../src/runtime/herdr/herdrUpdateCommand.ts";
 import { runRoomCommand } from "../src/runtime/herdr/roomClient.ts";
 import { formatMissionActivity } from "../src/status/missionActivity.ts";
 import { formatMissionInspection, missionActivityAge } from "../src/tools/missionReport.ts";
@@ -3176,6 +3182,23 @@ ${RECOVERY_PROMPT}`;
     handler: async (args, ctx) => {
       const out = await runRoomCommand(args, { agentDir: getAgentDir() });
       ctx.ui.notify(out.text, out.level);
+    },
+  });
+
+  // Thin front end for the herdr-engineering CLI (src/runtime/herdr/herdrUpdateCommand.ts): `herdr-eng update --json`
+  // updates every herdr fabric system without killing running sessions. A generation command, so `/pie herdr update`
+  // reaches it too.
+  pi.registerCommand("herdr", {
+    description:
+      "Herdr fabric: /herdr update [--check] [--os] [--host <host>]... updates this machine and every enabled herdr machine without interrupting running sessions (runs herdr-eng; --check changes nothing).",
+    getArgumentCompletions: (prefix: string) => herdrCompletions(prefix),
+    handler: async (args, ctx) => {
+      try {
+        const out = await runHerdrCommand(args, { onStatus: herdrStatusReporter(ctx.ui) });
+        ctx.ui.notify(out.text, out.level);
+      } finally {
+        clearHerdrStatus(ctx.ui);
+      }
     },
   });
 
