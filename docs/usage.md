@@ -862,7 +862,7 @@ rather than a branch name that could move after verification.
 | `/mission pause <id>` | Pause one named mission (no live turn needed). Esc pauses the turn on screen; this pauses the mission you name. Its work is kept and only `/mission resume <id>` continues it. |
 | `/mission G`   | Orchestration mission pipeline (intent → plan → execute → validate → review → complete). Esc pauses it; `/mission resume <id>` continues it and `/mission cancel <id>` ends it. |
 | `/mission-status` | Show orchestration mission/task/execution status.          |
-| `/herdr update [--check] [--os] [--host <host>]...` | Update every herdr fabric system (this machine and every enabled `herdr machine list` machine) without interrupting running sessions, by running the herdr-engineering CLI `herdr-eng update --json` (`HERDR_ENG_BIN`, else `herdr-eng` on PATH). Progress goes on the status line; one notification ends it with a per-host table. `--check` changes nothing, `--os` adds OS packages, `--host` narrows (repeatable). See "`/herdr update`" below. |
+| `/herdr update [--check] [--os] [--host <host>]...` | Update every herdr fabric system (this machine and every enabled `herdr machine list` machine) without interrupting running sessions, by running the herdr-engineering CLI `herdr-eng update --json` (`HERDR_ENG_BIN`, else the fleet install `~/.venvs/herdr-engineering/bin/herdr-eng`, else `herdr-eng` on PATH). Progress goes on the status line; one notification ends it with a per-host table. `--check` changes nothing, `--os` adds OS packages, `--host` narrows (repeatable). See "`/herdr update`" below. |
 | `/room [say <text> \| assign <agent> <text> \| rooms \| log [simple\|activity\|expert] [--after <sequence>]]` | Thin client over Herdr's room API (needs the `herdr:` block): project tree, current agents, attention inbox and a link to the full graph; post a message or assign work; `log` prints the room's events (simple = chat and finished or blocked tasks, activity adds every task change, expert adds sequence and event id) with terminal escapes stripped. No local state; closing Pi cancels nothing. |
 | `/engineering-mode [m]` | Show or set the execution mode (`auto`, `planner-worker`, `single`). |
 | `/engineering-status` / `-plan` / `-workers` | Planner/worker mission status, contract DAG, role/model telemetry. `-status` also shows the session's mission model (`model: X (operator pin)`). |
@@ -2139,7 +2139,8 @@ anything named `*_API_KEY`, `*_SECRET` or `*_PASSWORD` are removed.
 
 `/herdr update [--check] [--os] [--host <host>]...` is a thin front end for the herdr-engineering CLI. It runs
 `herdr-eng update ... --json` with an argument list (never a shell); the binary is `HERDR_ENG_BIN` when set, else
-`herdr-eng` on PATH. It does not use the `herdr:` block above. The CLI updates this machine and every enabled
+the fleet install `~/.venvs/herdr-engineering/bin/herdr-eng` (the release every fabric update refreshes), else
+`herdr-eng` on PATH (last, because on a developer machine that is often a checkout's own virtualenv). It does not use the `herdr:` block above. The CLI updates this machine and every enabled
 `herdr machine list` machine (ansible over SSH, so it can take several minutes; Pi stops it after 30 minutes) and
 never kills a running session: on a busy host it stages the new code and leaves the disruptive steps for later.
 `--check` is a dry run that changes nothing, `--os` also updates OS packages, and `--host <host>` limits the run to

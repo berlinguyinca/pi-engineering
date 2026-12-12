@@ -157,3 +157,24 @@ test("runHerdrCommand: a missing binary is an error that says so", async () => {
   assert.equal(out.level, "error");
   assert.match(out.text, /not found .*HERDR_ENG_BIN/);
 });
+
+test("resolveHerdrEng: HERDR_ENG_BIN, else the fleet install that updates refresh, else PATH", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { resolveHerdrEng } = await import("../../src/runtime/herdr/herdrUpdateCommand.ts");
+  const home = mkdtempSync(join(tmpdir(), "herdr-home-"));
+  try {
+    assert.equal(resolveHerdrEng({ HOME: home }), "herdr-eng"); // no fleet install: PATH
+    const bin = join(home, ".venvs", "herdr-engineering", "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "herdr-eng"), "#!/bin/sh\n");
+    assert.equal(resolveHerdrEng({ HOME: home }), "herdr-eng"); // present but not executable: PATH
+    chmodSync(join(bin, "herdr-eng"), 0o755);
+    assert.equal(resolveHerdrEng({ HOME: home }), join(bin, "herdr-eng")); // the fleet install beats PATH
+    assert.equal(resolveHerdrEng({ HOME: home, HERDR_ENG_BIN: "/x/herdr-eng" }), "/x/herdr-eng"); // explicit wins
+    assert.equal(resolveHerdrEng({}), "herdr-eng");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
