@@ -287,5 +287,5 @@ test("a run killed by a signal after printing ok:true is reported as not ok", as
 test("completion ignores leading whitespace", async () => {
   const { herdrCompletions } = await import("../../src/runtime/herdr/herdrUpdateCommand.ts");
   const items = herdrCompletions("  update --ch") as Array<{ value: string }> | null;
-  assert.ok(items?.some((i) => i.value.endsWith("--check")));
+  assert.ok(items?.some((i) => i.value === "  update --check")); // starts with the raw prefix, as Pi matches it
 });

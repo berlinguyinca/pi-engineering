@@ -167,16 +167,18 @@ export function formatHerdrUpdateResult(
  * the chosen value, so every value is the full line: `update`, then `update --check` and so on.
  */
 export function herdrCompletions(prefix: string): AutocompleteItem[] | null {
-  const text = (prefix ?? "").trimStart();
+  const raw = prefix ?? "";
+  const lead = raw.slice(0, raw.length - raw.trimStart().length); // kept: Pi matches values against the raw prefix
+  const text = raw.trimStart();
   const words = text.split(/\s+/);
-  if (words.length <= 1) return toAutocompleteItems(["update"].filter((v) => v.startsWith(text.trimStart())));
+  if (words.length <= 1) return toAutocompleteItems(["update"].filter((v) => v.startsWith(text)).map((v) => lead + v));
   if (words[0] !== "update") return null;
   const last = words[words.length - 1] ?? "";
   if (words[words.length - 2] === "--host") return null; // a host name goes here
   const before = text.slice(0, text.length - last.length);
   const used = new Set(words.slice(1, -1));
   const flags = HERDR_UPDATE_FLAGS.filter((f) => f.startsWith(last) && (f === "--host" || !used.has(f)));
-  return toAutocompleteItems(flags.map((f) => `${before}${f}`));
+  return toAutocompleteItems(flags.map((f) => `${lead}${before}${f}`));
 }
 
 export interface HerdrCommandDeps {
@@ -217,7 +219,8 @@ function runCli(bin: string, argv: string[], deps: HerdrCommandDeps): Promise<Ru
     };
     // Its own process group: herdr-eng starts ansible-playbook and ssh, which inherit stdout/stderr. On a timeout the
     // whole group is stopped, and the result settles on 'exit' plus a short grace, so a grandchild still holding a
-    // pipe can never leave /herdr hanging with its status line up.
+    // pipe can never leave /herdr hanging with its status line up. Deliberately, quitting Pi or Ctrl-C does NOT stop a
+    // running update: herdr-eng moves one host at a time and is safe to leave running; cutting it mid-host is not.
     const child = spawn(bin, argv, {
       env: deps.env ?? process.env,
       stdio: ["ignore", "pipe", "pipe"],
@@ -240,15 +243,26 @@ function runCli(bin: string, argv: string[], deps: HerdrCommandDeps): Promise<Ru
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (hardKill) {
+        // Cancel the pending group SIGKILL only once the whole group is gone, so it can never hit a reused group id;
+        // while any member lives it still needs that SIGKILL.
+        try {
+          if (child.pid) process.kill(-child.pid, 0);
+        } catch {
+          clearTimeout(hardKill);
+        }
+      }
       if (pending) status(pending);
       child.stdout?.destroy();
       child.stderr?.destroy();
       resolve({ code, signal, stdout, stderrHead, spawnError, timedOut });
     };
+    let hardKill: NodeJS.Timeout | undefined;
     const timer = setTimeout(() => {
       timedOut = true;
       killGroup("SIGTERM");
-      setTimeout(() => killGroup("SIGKILL"), 5_000).unref();
+      hardKill = setTimeout(() => killGroup("SIGKILL"), 5_000);
+      hardKill.unref();
     }, timeoutMs);
     timer.unref();
     child.stdout?.setEncoding("utf8");
