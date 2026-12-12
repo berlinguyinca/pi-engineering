@@ -8,7 +8,11 @@
  *
  *   - blocks a tool call identical to the previous N consecutive calls
  *     (read-only status polling such as `gh pr checks` / `git status` gets a
- *     much higher cap, STATUS_POLL_LIMIT_FACTOR x N);
+ *     much higher cap, STATUS_POLL_LIMIT_FACTOR x N); when the model keeps
+ *     regenerating the same blocked call anyway, after
+ *     terminateAfterRepeatedBlocks consecutive blocks the verdict also sets
+ *     `terminate`, which stops the agent loop instead of feeding it another
+ *     turn (a session regenerated one blocked call ~600 times);
  *   - gives bash test/build commands a default timeout when none was set, so a
  *     hung suite cannot hold the session indefinitely. The hook can only set
  *     the bash tool's wall-clock `timeout` (it has no view of output
@@ -19,7 +23,9 @@
  *
  * Every knob is configurable via env (docs/usage.md, "Tool-call guard"):
  * PI_TOOL_CALL_GUARD=0 disables it, PI_REPEATED_TOOL_CALL_LIMIT sets N,
- * PI_BASH_TEST_TIMEOUT_SEC sets the default test/build timeout.
+ * PI_BASH_TEST_TIMEOUT_SEC sets the default test/build timeout, and
+ * PI_TOOL_CALL_TERMINATE_AFTER_REPEATED_BLOCKS sets the escalation threshold
+ * (0 disables termination).
  */
 
 export interface ToolCallGuardConfig {
@@ -28,12 +34,19 @@ export interface ToolCallGuardConfig {
   maxIdenticalConsecutive: number;
   /** Default timeout (seconds) applied to bash test/build commands with none set. */
   testCommandTimeoutSec: number;
+  /**
+   * Consecutive blocks of the same identical call after which the block also
+   * terminates the agent. 0 disables termination (block-only, the historical
+   * behaviour).
+   */
+  terminateAfterRepeatedBlocks: number;
 }
 
 export const DEFAULT_TOOL_CALL_GUARD_CONFIG: ToolCallGuardConfig = {
   enabled: true,
   maxIdenticalConsecutive: 8,
   testCommandTimeoutSec: 3600,
+  terminateAfterRepeatedBlocks: 3,
 };
 
 /** Read-only status polls may repeat this many times the identical-call limit. */
@@ -46,6 +59,13 @@ function positiveInt(value: string | undefined, fallback: number): number {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
+/** Non-negative ints for knobs where 0 is a meaningful setting (disable). */
+function nonNegativeInt(value: string | undefined, fallback: number): number {
+  if (value === undefined) return fallback;
+  const n = Number.parseInt(value, 10);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
+
 export function resolveToolCallGuardConfig(env: NodeJS.ProcessEnv = process.env): ToolCallGuardConfig {
   return {
     enabled: !/^(0|false|off|no)$/i.test(env.PI_TOOL_CALL_GUARD ?? ""),
@@ -56,6 +76,10 @@ export function resolveToolCallGuardConfig(env: NodeJS.ProcessEnv = process.env)
     testCommandTimeoutSec: positiveInt(
       env.PI_BASH_TEST_TIMEOUT_SEC,
       DEFAULT_TOOL_CALL_GUARD_CONFIG.testCommandTimeoutSec,
+    ),
+    terminateAfterRepeatedBlocks: nonNegativeInt(
+      env.PI_TOOL_CALL_TERMINATE_AFTER_REPEATED_BLOCKS,
+      DEFAULT_TOOL_CALL_GUARD_CONFIG.terminateAfterRepeatedBlocks,
     ),
   };
 }
@@ -102,12 +126,19 @@ function bashCommand(toolName: string, input: unknown): string | undefined {
 export interface ToolCallVerdict {
   block: true;
   reason: string;
+  /**
+   * Set when the block should also stop the agent loop: the model has kept
+   * regenerating the same blocked call and another turn would only repeat it.
+   */
+  terminate?: boolean;
 }
 
 export class ToolCallGuard {
   private readonly config: ToolCallGuardConfig;
   private lastSignature: string | undefined;
   private identicalRun = 0;
+  /** Consecutive blocks of the current identical-call signature, for termination escalation. */
+  private consecutiveBlocks = 0;
   /** The result the last call returned, so a block can quote it back instead of only refusing. */
   private lastResult: { signature: string; text: string } | undefined;
   /** The bash command that last timed out, the timeout it had, and other calls seen since. */
@@ -126,15 +157,28 @@ export class ToolCallGuard {
     const signature = `${toolName}\u0000${stableStringify(input)}`;
     this.identicalRun = signature === this.lastSignature ? this.identicalRun + 1 : 1;
     this.lastSignature = signature;
+    if (this.identicalRun === 1) this.consecutiveBlocks = 0;
     const command = bashCommand(toolName, input);
     const limit =
       command !== undefined && STATUS_POLL.test(command)
         ? this.config.maxIdenticalConsecutive * STATUS_POLL_LIMIT_FACTOR
         : this.config.maxIdenticalConsecutive;
     if (this.identicalRun > limit) {
+      // The model kept regenerating the same blocked call (one session did it
+      // ~600 times, burning a turn per attempt). After enough consecutive
+      // blocks, stop the agent instead of feeding the loop another turn.
+      this.consecutiveBlocks += 1;
+      const escalate =
+        this.config.terminateAfterRepeatedBlocks > 0 &&
+        this.consecutiveBlocks >= this.config.terminateAfterRepeatedBlocks;
       return {
         block: true,
-        reason: `Blocked: identical ${toolName} call (same arguments) repeated ${this.identicalRun} times in a row. Its result will not change; inspect the previous result and change approach.${this.previousResultNote(signature)}`,
+        reason: `Blocked: identical ${toolName} call (same arguments) repeated ${this.identicalRun} times in a row. Its result will not change; inspect the previous result and change approach.${this.previousResultNote(signature)}${
+          escalate
+            ? " This call has been blocked repeatedly with no change, so the agent is being stopped. Summarise what happened and what you were trying to do, then stop."
+            : ""
+        }`,
+        ...(escalate ? { terminate: true } : {}),
       };
     }
 

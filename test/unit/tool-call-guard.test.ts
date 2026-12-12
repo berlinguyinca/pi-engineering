@@ -1,12 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import extension from "../../extensions/index.ts";
-import { ToolCallGuard, resolveToolCallGuardConfig } from "../../src/guard/toolCallGuard.ts";
+import { ToolCallGuard, type ToolCallGuardConfig, resolveToolCallGuardConfig } from "../../src/guard/toolCallGuard.ts";
 
 const append = { command: "echo '- item' >> notes.md" };
 
+const guardConfig = (overrides: Partial<ToolCallGuardConfig> = {}): ToolCallGuardConfig => ({
+  enabled: true,
+  maxIdenticalConsecutive: 5,
+  testCommandTimeoutSec: 900,
+  terminateAfterRepeatedBlocks: 3,
+  ...overrides,
+});
+
 test("blocks the Nth identical consecutive tool call (session review: an append ran 153 times)", () => {
-  const guard = new ToolCallGuard({ enabled: true, maxIdenticalConsecutive: 5, testCommandTimeoutSec: 900 });
+  const guard = new ToolCallGuard(guardConfig({ maxIdenticalConsecutive: 5, testCommandTimeoutSec: 900 }));
   for (let i = 1; i <= 5; i++) assert.equal(guard.onToolCall("bash", { ...append }), undefined, `call ${i} allowed`);
   const blocked = guard.onToolCall("bash", { ...append });
   assert.equal(blocked?.block, true);
@@ -14,14 +22,64 @@ test("blocks the Nth identical consecutive tool call (session review: an append 
 });
 
 test("a different call in between resets the identical-call run", () => {
-  const guard = new ToolCallGuard({ enabled: true, maxIdenticalConsecutive: 3, testCommandTimeoutSec: 900 });
+  const guard = new ToolCallGuard(guardConfig({ maxIdenticalConsecutive: 3 }));
   for (let i = 0; i < 3; i++) guard.onToolCall("bash", { ...append });
   guard.onToolCall("read", { path: "notes.md" });
   assert.equal(guard.onToolCall("bash", { ...append }), undefined);
 });
 
+test("an identical call kept regenerating after blocks escalates to terminate (the ~600-retry loop session)", () => {
+  const guard = new ToolCallGuard(guardConfig());
+  for (let i = 1; i <= 5; i++) assert.equal(guard.onToolCall("bash", { ...append }), undefined, `call ${i} allowed`);
+  // The model ignores the block and regenerates the same call; after
+  // terminateAfterRepeatedBlocks consecutive blocks the verdict terminates.
+  for (let i = 1; i <= 2; i++) {
+    const blocked = guard.onToolCall("bash", { ...append });
+    assert.equal(blocked?.block, true, `block ${i}`);
+    assert.notEqual(blocked?.terminate, true, `block ${i} is not yet terminating`);
+  }
+  const escalated = guard.onToolCall("bash", { ...append });
+  assert.equal(escalated?.block, true);
+  assert.equal(escalated?.terminate, true, "the repeated block terminates the agent");
+  assert.match(escalated?.reason ?? "", /identical.*8 times/i);
+  assert.match(escalated?.reason ?? "", /terminate|stopped/i);
+});
+
+test("terminate escalation is configurable and off at 0", () => {
+  const off = new ToolCallGuard(guardConfig({ terminateAfterRepeatedBlocks: 0 }));
+  for (let i = 0; i < 5; i++) off.onToolCall("bash", { ...append });
+  for (let i = 0; i < 10; i++) {
+    const blocked = off.onToolCall("bash", { ...append });
+    assert.equal(blocked?.block, true);
+    assert.notEqual(blocked?.terminate, true, "0 disables termination");
+  }
+  assert.equal(resolveToolCallGuardConfig({}).terminateAfterRepeatedBlocks, 3);
+  assert.equal(
+    resolveToolCallGuardConfig({ PI_TOOL_CALL_TERMINATE_AFTER_REPEATED_BLOCKS: "5" }).terminateAfterRepeatedBlocks,
+    5,
+  );
+  assert.equal(
+    resolveToolCallGuardConfig({ PI_TOOL_CALL_TERMINATE_AFTER_REPEATED_BLOCKS: "0" }).terminateAfterRepeatedBlocks,
+    0,
+  );
+  assert.equal(
+    resolveToolCallGuardConfig({ PI_TOOL_CALL_TERMINATE_AFTER_REPEATED_BLOCKS: "junk" }).terminateAfterRepeatedBlocks,
+    3,
+  );
+});
+
+test("a different call resets the repeated-block counter", () => {
+  const guard = new ToolCallGuard(guardConfig());
+  for (let i = 0; i < 5; i++) guard.onToolCall("bash", { ...append });
+  guard.onToolCall("bash", { ...append }); // block 1
+  guard.onToolCall("bash", { ...append }); // block 2
+  guard.onToolCall("read", { path: "notes.md" }); // the model tried something else
+  guard.onToolCall("bash", { ...append }); // back to block 1
+  assert.notEqual(guard.onToolCall("bash", { ...append })?.terminate, true, "the run restarted, no termination");
+});
+
 test("adds a default timeout to bash test/build commands, leaving explicit timeouts and other commands alone", () => {
-  const guard = new ToolCallGuard({ enabled: true, maxIdenticalConsecutive: 8, testCommandTimeoutSec: 600 });
+  const guard = new ToolCallGuard(guardConfig({ maxIdenticalConsecutive: 8, testCommandTimeoutSec: 600 }));
   for (const command of ["npm test", "npm run build", "npx tsc --noEmit", "cargo test", "go test ./...", "pytest -q"]) {
     const input: Record<string, unknown> = { command };
     guard.onToolCall("bash", input);
@@ -36,7 +94,7 @@ test("adds a default timeout to bash test/build commands, leaving explicit timeo
 });
 
 test("refuses to immediately re-run a command that just timed out", () => {
-  const guard = new ToolCallGuard({ enabled: true, maxIdenticalConsecutive: 8, testCommandTimeoutSec: 600 });
+  const guard = new ToolCallGuard(guardConfig({ maxIdenticalConsecutive: 8, testCommandTimeoutSec: 600 }));
   const input = { command: "npm test" };
   guard.onToolCall("bash", { ...input });
   guard.onToolResult("bash", { ...input }, true, "...output...\n\nCommand timed out after 600 seconds");
@@ -113,6 +171,18 @@ test("config is conservative by default and can be turned off", () => {
   assert.equal(resolveToolCallGuardConfig({ PI_BASH_TEST_TIMEOUT_SEC: "120" }).testCommandTimeoutSec, 120);
   const off = new ToolCallGuard({ ...defaults, enabled: false });
   for (let i = 0; i < 50; i++) assert.equal(off.onToolCall("bash", { ...append }), undefined);
+});
+
+test("the timeout-refusal block never terminates", () => {
+  const guard = new ToolCallGuard(guardConfig({ maxIdenticalConsecutive: 8 }));
+  const input = { command: "npm test" };
+  guard.onToolCall("bash", { ...input });
+  guard.onToolResult("bash", { ...input }, true, "Command timed out after 900 seconds");
+  for (let i = 0; i < 5; i++) {
+    const blocked = guard.onToolCall("bash", { ...input });
+    assert.equal(blocked?.block, true);
+    assert.notEqual(blocked?.terminate, true, "a timeout refusal is a course-correction hint, not a hard stop");
+  }
 });
 
 test("the live extension's tool_call hook applies the guard", async () => {
