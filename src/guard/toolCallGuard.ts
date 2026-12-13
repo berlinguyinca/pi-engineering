@@ -40,6 +40,13 @@ export interface ToolCallGuardConfig {
    * behaviour).
    */
   terminateAfterRepeatedBlocks: number;
+  /**
+   * After this many consecutive identical calls whose results are also
+   * byte-identical, the next call is blocked even below the count limit:
+   * identical output proves the call cannot change anything. 0 disables this
+   * early block (the count limit alone decides). Status polling is exempt.
+   */
+  identicalResultBlockAfter: number;
 }
 
 export const DEFAULT_TOOL_CALL_GUARD_CONFIG: ToolCallGuardConfig = {
@@ -47,6 +54,7 @@ export const DEFAULT_TOOL_CALL_GUARD_CONFIG: ToolCallGuardConfig = {
   maxIdenticalConsecutive: 8,
   testCommandTimeoutSec: 3600,
   terminateAfterRepeatedBlocks: 3,
+  identicalResultBlockAfter: 3,
 };
 
 /** Read-only status polls may repeat this many times the identical-call limit. */
@@ -80,6 +88,10 @@ export function resolveToolCallGuardConfig(env: NodeJS.ProcessEnv = process.env)
     terminateAfterRepeatedBlocks: nonNegativeInt(
       env.PI_TOOL_CALL_TERMINATE_AFTER_REPEATED_BLOCKS,
       DEFAULT_TOOL_CALL_GUARD_CONFIG.terminateAfterRepeatedBlocks,
+    ),
+    identicalResultBlockAfter: nonNegativeInt(
+      env.PI_TOOL_CALL_IDENTICAL_RESULT_BLOCK,
+      DEFAULT_TOOL_CALL_GUARD_CONFIG.identicalResultBlockAfter,
     ),
   };
 }
@@ -141,6 +153,14 @@ export class ToolCallGuard {
   private consecutiveBlocks = 0;
   /** The result the last call returned, so a block can quote it back instead of only refusing. */
   private lastResult: { signature: string; text: string } | undefined;
+  /**
+   * Consecutive identical calls whose results were also byte-identical. A
+   * session re-ran one grep 6 times with byte-identical output; the count
+   * limit (8) never fired. Identical output is proof the call is pointless,
+   * so this streak blocks earlier than the count limit (status polling
+   * exempt: its result legitimately changes).
+   */
+  private identicalResultRun = 0;
   /** The bash command that last timed out, the timeout it had, and other calls seen since. */
   private interrupted: { command: string; timeout: number | undefined; otherCalls: number } | undefined;
 
@@ -159,11 +179,16 @@ export class ToolCallGuard {
     this.lastSignature = signature;
     if (this.identicalRun === 1) this.consecutiveBlocks = 0;
     const command = bashCommand(toolName, input);
-    const limit =
-      command !== undefined && STATUS_POLL.test(command)
-        ? this.config.maxIdenticalConsecutive * STATUS_POLL_LIMIT_FACTOR
-        : this.config.maxIdenticalConsecutive;
-    if (this.identicalRun > limit) {
+    const polling = command !== undefined && STATUS_POLL.test(command);
+    const limit = polling
+      ? this.config.maxIdenticalConsecutive * STATUS_POLL_LIMIT_FACTOR
+      : this.config.maxIdenticalConsecutive;
+    const identicalResultEarly =
+      !polling &&
+      this.config.identicalResultBlockAfter > 0 &&
+      this.identicalRun > 1 &&
+      this.identicalResultRun + 1 >= this.config.identicalResultBlockAfter;
+    if (this.identicalRun > limit || identicalResultEarly) {
       // The model kept regenerating the same blocked call (one session did it
       // ~600 times, burning a turn per attempt). After enough consecutive
       // blocks, stop the agent instead of feeding the loop another turn.
@@ -173,7 +198,11 @@ export class ToolCallGuard {
         this.consecutiveBlocks >= this.config.terminateAfterRepeatedBlocks;
       return {
         block: true,
-        reason: `Blocked: identical ${toolName} call (same arguments) repeated ${this.identicalRun} times in a row. Its result will not change; inspect the previous result and change approach.${this.previousResultNote(signature)}${
+        reason: `${
+          identicalResultEarly
+            ? `Blocked: this ${toolName} call returned a byte-identical result ${this.identicalResultRun} times in a row; running it again cannot change anything. Inspect the previous result and change approach.`
+            : `Blocked: identical ${toolName} call (same arguments) repeated ${this.identicalRun} times in a row. Its result will not change; inspect the previous result and change approach.`
+        }${this.previousResultNote(signature)}${
           escalate
             ? " This call has been blocked repeatedly with no change, so the agent is being stopped. Summarise what happened and what you were trying to do, then stop."
             : ""
@@ -215,8 +244,15 @@ export class ToolCallGuard {
   onToolResult(toolName: string, input: unknown, isError: boolean, text: string): void {
     if (!this.config.enabled) return;
     // A block's own message must not replace the real result it would quote.
-    if (!text.startsWith("Blocked:"))
-      this.lastResult = { signature: `${toolName}\u0000${stableStringify(input)}`, text };
+    if (!text.startsWith("Blocked:")) {
+      const signature = `${toolName}\u0000${stableStringify(input)}`;
+      if (this.lastResult?.signature === signature) {
+        this.identicalResultRun += 1;
+      } else {
+        this.identicalResultRun = 0;
+      }
+      this.lastResult = { signature, text };
+    }
     const command = bashCommand(toolName, input);
     if (command === undefined) return;
     // Only a timeout counts: "Command aborted" is the user pressing Esc, and

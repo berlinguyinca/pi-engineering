@@ -10,6 +10,7 @@ const guardConfig = (overrides: Partial<ToolCallGuardConfig> = {}): ToolCallGuar
   maxIdenticalConsecutive: 5,
   testCommandTimeoutSec: 900,
   terminateAfterRepeatedBlocks: 3,
+  identicalResultBlockAfter: 3,
   ...overrides,
 });
 
@@ -183,6 +184,66 @@ test("the timeout-refusal block never terminates", () => {
     assert.equal(blocked?.block, true);
     assert.notEqual(blocked?.terminate, true, "a timeout refusal is a course-correction hint, not a hard stop");
   }
+});
+
+test("identical calls with identical results trip before the count limit (the gates4 grep loop)", () => {
+  // A live session re-ran the same grep 6 times, each returning byte-identical
+  // output; the session-level guard's count limit (8) never fired and only the
+  // harness's repeat-loop-guard caught it. Identical results prove the call is
+  // pointless, so the guard must act earlier than the count limit.
+  const guard = new ToolCallGuard(guardConfig({ maxIdenticalConsecutive: 8, terminateAfterRepeatedBlocks: 0 }));
+  const input = { command: "grep -E 'Test Case' gates4/2d-ios-full.log" };
+  const result = "REGRESSIONS:\ntestAutocorrectFixesTehOnSpace\nG2ONLY:";
+  guard.onToolCall("bash", { ...input });
+  guard.onToolResult("bash", { ...input }, false, result);
+  guard.onToolCall("bash", { ...input });
+  guard.onToolResult("bash", { ...input }, false, result);
+  guard.onToolCall("bash", { ...input });
+  guard.onToolResult("bash", { ...input }, false, result);
+  // Three identical results observed; the fourth call cannot change anything.
+  const fourth = guard.onToolCall("bash", { ...input });
+  assert.equal(fourth?.block, true, "the fourth identical call with identical results is blocked");
+  assert.match(fourth?.reason ?? "", /identical result/i);
+});
+
+test("a poll whose result changes is never blocked by result invariance", () => {
+  // gh pr checks returning different output each time is progress, not a loop.
+  const guard = new ToolCallGuard(guardConfig({ maxIdenticalConsecutive: 8, terminateAfterRepeatedBlocks: 0 }));
+  const input = { command: "gh pr checks 176" };
+  for (let i = 1; i <= 10; i++) {
+    assert.equal(guard.onToolCall("bash", { ...input }), undefined, `poll ${i} allowed`);
+    guard.onToolResult("bash", { ...input }, false, `check run ${i}: pending`);
+  }
+});
+
+test("a file-changing call in between resets the identical-result streak", () => {
+  const guard = new ToolCallGuard(guardConfig({ maxIdenticalConsecutive: 8, terminateAfterRepeatedBlocks: 0 }));
+  const input = { command: "grep -c failing log.txt" };
+  const result = "7";
+  guard.onToolCall("bash", { ...input });
+  guard.onToolResult("bash", { ...input }, false, result);
+  guard.onToolCall("bash", { ...input });
+  guard.onToolResult("bash", { ...input }, false, result);
+  // The model edited the log, so re-reading it is legitimate.
+  guard.onToolCall("edit", { path: "log.txt" });
+  assert.equal(guard.onToolCall("bash", { ...input }), undefined, "after an edit the re-read is allowed");
+});
+
+test("result-invariance blocking can be tuned and disabled", () => {
+  assert.equal(resolveToolCallGuardConfig({}).identicalResultBlockAfter, 3);
+  assert.equal(resolveToolCallGuardConfig({ PI_TOOL_CALL_IDENTICAL_RESULT_BLOCK: "5" }).identicalResultBlockAfter, 5);
+  assert.equal(resolveToolCallGuardConfig({ PI_TOOL_CALL_IDENTICAL_RESULT_BLOCK: "0" }).identicalResultBlockAfter, 0);
+  assert.equal(
+    resolveToolCallGuardConfig({ PI_TOOL_CALL_IDENTICAL_RESULT_BLOCK: "junk" }).identicalResultBlockAfter,
+    3,
+  );
+  const off = new ToolCallGuard(guardConfig({ maxIdenticalConsecutive: 8, identicalResultBlockAfter: 0 }));
+  const input = { command: "grep -E 'x' f.log" };
+  for (let i = 0; i < 5; i++) {
+    off.onToolCall("bash", { ...input });
+    off.onToolResult("bash", { ...input }, false, "same output");
+  }
+  assert.equal(off.onToolCall("bash", { ...input }), undefined, "0 disables result-invariance blocking");
 });
 
 test("the live extension's tool_call hook applies the guard", async () => {
