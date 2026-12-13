@@ -118,6 +118,7 @@ test("replay: after the guard limit, the refusal quotes the recorded id instead 
       maxIdenticalConsecutive: 3,
       testCommandTimeoutSec: 60,
       terminateAfterRepeatedBlocks: 0,
+      identicalResultBlockAfter: 0,
     });
     const args = { kind: "finding", claim: "stale lock file blocks the second run" };
     let recordedId = "";
