@@ -62,14 +62,15 @@ variables:
   # nothing else. SHARD is a literal per workflow file.
   - &venv_resolve |
     VENV_PREFIX=/tmp/woodpecker-cache/pe-venv-
-    TMP_PREFIX=/tmp/woodpecker-cache/pe-tmp-
+    TMP_PREFIX=/tmp/pe-t-
     case "$CI_REPO" in ''|*[!A-Za-z0-9._/-]*) echo "refusing: CI_REPO empty or unexpected: '$CI_REPO'" >&2; exit 1;; esac
     case "$CI_PIPELINE_NUMBER" in ''|*[!0-9]*) echo "refusing: CI_PIPELINE_NUMBER empty or not a number: '$CI_PIPELINE_NUMBER'" >&2; exit 1;; esac
     SHARD=test-coverage
     case "$SHARD" in ''|*[!a-z0-9-]*) echo "refusing: SHARD empty or unexpected: '$SHARD'" >&2; exit 1;; esac
     UNIQ="$(printf '%s' "$CI_REPO" | tr / _)-$CI_PIPELINE_NUMBER-$SHARD"
     VENV="$VENV_PREFIX$UNIQ"
-    PE_TMP="$TMP_PREFIX$UNIQ"
+    # Short on purpose: unix socket paths under TMPDIR are limited to about 100 characters.
+    PE_TMP="$TMP_PREFIX$(printf '%s' "$CI_REPO" | cksum | cut -d' ' -f1)-$CI_PIPELINE_NUMBER-$SHARD"
     case "$VENV" in "$VENV_PREFIX"?*) ;; *) echo "refusing: '$VENV' is outside $VENV_PREFIX" >&2; exit 1;; esac
     case "$PE_TMP" in "$TMP_PREFIX"?*) ;; *) echo "refusing: '$PE_TMP' is outside $TMP_PREFIX" >&2; exit 1;; esac
     if [ -L "$VENV" ]; then echo "refusing: $VENV is a symlink" >&2; exit 1; fi

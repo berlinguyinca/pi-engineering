@@ -130,7 +130,7 @@ depends on every shard, runs after failures too, and reads the pipeline from the
 unless each shard succeeded (a shard missing from the pipeline fails it).
 
 Isolation: every shard computes `repo-pipeline-shard` names for its venv and its `TMPDIR`
-(`/tmp/woodpecker-cache/pe-venv-*`, `pe-tmp-*`); its `cleanup-shard` step removes exactly those two
+(`/tmp/woodpecker-cache/pe-venv-*`, `/tmp/pe-t-*`); its `cleanup-shard` step removes exactly those two
 paths. The CAV tests take their ports from the kernel (`test/support/freePort.ts`). Shared caches are
 written safely: Node and omp by atomic rename into a version-pinned path, Playwright under `flock`.
 `scripts/ci/omp-shards.txt` assigns each OMP_BIN-gated file to one shard, and
