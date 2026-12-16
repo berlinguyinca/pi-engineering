@@ -180,7 +180,7 @@ PE_TEST_CONCURRENCY=2 npm run test:unit   # fewer workers on a busy machine (def
 
 `npm run test:coverage` runs the **unit** suite under Node's built-in coverage
 (`src/**`, `extensions/**`; tests and scripts excluded) and fails below the thresholds in
-`package.json`. The Woodpecker step `test-coverage` runs it after `test-integration`.
+`package.json`. The `test-coverage` workflow runs it in parallel with `test-integration` (no ordering between them).
 
 Unit-only is deliberate. A combined unit+integration run measured 96% lines idle on a laptop
 but 56-58% under load and on CI (branches and functions stable), so the number depended on
