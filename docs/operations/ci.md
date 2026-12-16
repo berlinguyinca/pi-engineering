@@ -6,7 +6,9 @@ have already cost a debugging cycle each.
 ## Where
 
 Woodpecker CI at `ci.metabolomics.us`, repository `berlinguyinca/pi-engineering` (server
-repo id 121). The pipeline definition is `.woodpecker/ci.yaml`.
+repo id 121). The pipeline definition is the set of `.woodpecker/*.yaml` workflows: `ci.yaml` is the aggregate
+check and `static`, `test-integration`, `test-coverage`, `test-omp-real-a|b` are the parallel shards (see
+"Parallel workflows" below).
 
 The runners are **HPC@UCD hive Slurm exec hosts** — selected with `labels: cluster: hive`,
 the same pool the org's other gates use. They are not containers: `image: bash` names an
@@ -81,7 +83,7 @@ on this repository (`actions/permissions` → `enabled: false`) because `85b1b06
 workflows when Actions billing started failing; this pipeline replaced them. The pipeline
 definitions in `.woodpecker/` are source like any other: `test/unit/woodpecker-variable-refs.test.ts`
 fails when a pipeline pins a Node version and digest that differ from the others, or asks
-Woodpecker to expand a variable it does not know, so a change to `ci.yaml` goes through a PR
+Woodpecker to expand a variable it does not know, so a change to any `.woodpecker/*.yaml` goes through a PR
 and this suite, not through the server UI.
 
 ### How the runtime reads the same gate (#722)
@@ -140,13 +142,15 @@ Each shard ends with a `resource-report` step (cgroup peak memory, CPU seconds) 
 ## The pipeline provisions its own Node
 
 ```
-checkout → node → toolchain → install → lint → typecheck → test-unit
-         → test-integration → smoke → roadmap-structural → cleanup-venv
+Every shard workflow starts with:  checkout → node → toolchain → install
+then runs its own work (static: trail-scans, lint, typecheck, smoke, roadmap-structural; the test
+shards: their suite) and ends with resource-report → cleanup-shard. The shards run in parallel.
 ```
 
 The `node` step downloads a **pinned, checksum-verified** Node tarball into the shared
 cache and every step that runs `node`, `npm` or `npx` includes the `&node_env` anchor that
-puts it first on `PATH`. The version and its sha256 are both in `ci.yaml`; `toolchain`
+puts it first on `PATH`. The version and its sha256 are both in every `.woodpecker/*.yaml` that provisions Node (kept identical by
+`test/unit/woodpecker-variable-refs.test.ts`); `toolchain`
 then asserts that `command -v node` *is* the provisioned binary, so a PATH mistake fails
 loudly instead of quietly running the host's Node.
 
@@ -246,7 +250,7 @@ this step existed: see the PR for what was and was not verified.
 ## Capacity
 
 Pipelines on the shared hive host contend with each other. Observed: with several pipelines
-running at once `test-unit` took 1740 s instead of about 220 s, and the timing-sensitive lock
+running at once the unit suite took 1740 s instead of about 220 s, and the timing-sensitive lock
 and race tests then failed; a webhook storm produced 502s.
 
 Changed in this repository:
