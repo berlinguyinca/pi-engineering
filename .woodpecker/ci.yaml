@@ -17,10 +17,12 @@
 # (this repository is public); it needs no credential and no checkout.
 when:
   - event: [pull_request, manual]
+    status: [success, failure]
   # Main builds on push; branches build on their pull_request event only, so
   # a push to a PR branch does not build twice.
   - event: push
     branch: main
+    status: [success, failure]
 
 skip_clone: true
 
@@ -30,8 +32,6 @@ depends_on:
   - test-coverage
   - test-omp-real-a
   - test-omp-real-b
-
-runs_on: [success, failure]
 
 labels:
   cluster: hive
