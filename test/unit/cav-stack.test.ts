@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { StackLifecycleError, runRealStackLifecycle } from "../../src/cav/stack.ts";
+import { freePort } from "../support/freePort.ts";
 
 const REPO = resolve(import.meta.dirname, "../..");
 
 test("real stack lifecycle: starts a real process, health-checks it, verifies, and stops", async () => {
   // Use the control-plane server itself (a real HTTP stack) on an ephemeral port.
-  const port = 18080 + Math.floor(Math.random() * 500);
+  const port = await freePort();
   const storeFile = `${REPO}/.pi-eng/cav/test-store-${Date.now()}.jsonl`;
   const result = await runRealStackLifecycle(
     {
@@ -35,7 +36,7 @@ test("real stack lifecycle: starts a real process, health-checks it, verifies, a
 
 test("real stack lifecycle fails closed when the stack never becomes healthy", async () => {
   // A port with nothing listening => never healthy => error, no PASS.
-  const port = 19999 + Math.floor(Math.random() * 100);
+  const port = await freePort();
   await assert.rejects(
     runRealStackLifecycle(
       {

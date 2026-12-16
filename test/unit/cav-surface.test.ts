@@ -8,6 +8,7 @@ import { CavEvidenceLedger } from "../../src/cav/evidence.ts";
 import { runRealStackLifecycle } from "../../src/cav/stack.ts";
 import { buildCavSurface } from "../../src/cav/statusSurface.ts";
 import { groupPhases, loadCavSteps } from "../../src/cav/steps.ts";
+import { freePort } from "../support/freePort.ts";
 
 const REPO = resolve(import.meta.dirname, "../..");
 
@@ -37,7 +38,7 @@ async function seedVerified(steps: ReturnType<typeof loadCavSteps>, file?: strin
 }
 
 test("control-server exposes a /cav status+evidence data surface for external consumers", async () => {
-  const port = 19000 + Math.floor(Math.random() * 200);
+  const port = await freePort();
   const steps = loadCavSteps(`${REPO}/docs/specs/cav/steps`);
   // Seed a full deterministic surface (every step VERIFIED) in a temp ledger so
   // the test does not depend on the gitignored runtime evidence file.

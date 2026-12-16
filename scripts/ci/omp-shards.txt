@@ -1,0 +1,16 @@
+# Which CI shard (workflow test-omp-real-<shard>) runs each OMP_BIN-gated test file. One "<shard> <file>" per line.
+# scripts/ci/omp-real-tests.sh FAILS if a gated file is missing here (it would run in no shard), listed twice,
+# listed but no longer gated or present, or assigned to an unknown shard (a, b). legacy-golden (PARITY_PATH=omp)
+# is not listed: the script runs it in GOLDEN_SHARD. Balance by measured duration, not by count.
+a test/integration/omp-parity-memory-context.test.ts
+a test/integration/omp-parity-suite.test.ts
+a test/integration/omp-adapter.test.ts
+a test/integration/omp-firewall.test.ts
+a test/integration/omp-ledger-parity.test.ts
+a test/integration/worker-skill-packs.test.ts
+b test/integration/omp-skills.test.ts
+b test/integration/omp-worker-lifecycle.test.ts
+b test/integration/omp-host-tools.test.ts
+b test/integration/omp-parity-recovery.test.ts
+b test/integration/omp-parity-ui-activity.test.ts
+b test/integration/omp-mission-backends.test.ts

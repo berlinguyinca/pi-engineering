@@ -118,6 +118,25 @@ absence — a pipeline that never started contributes no name to the set, so not
 it. With it, absence is a wait (`required check ci/woodpecker/pr/ci missing`) and a pending
 pipeline is a wait, which is the fail-closed reading of the empty output described above.
 
+## Parallel workflows (shards)
+
+The gate is five workflows that run at once plus the aggregate `ci`: `static` (trail scans, lint,
+typecheck, smoke, structural roadmap), `test-integration`, `test-coverage`, `test-omp-real-a`,
+`test-omp-real-b`. Separate workflows, not parallel steps of one: each gets its own Slurm allocation
+(labels sized per shard), workspace and `node_modules`, so nothing is shared through the checkout, and
+the cost is one extra `install` per shard (about 0.5 min measured with the warm npm cache). `ci` keeps
+the name of the old single workflow, so the required check `ci/woodpecker/<event>/ci` is unchanged; it
+depends on every shard, runs after failures too, and reads the pipeline from the public API to fail
+unless each shard succeeded (a shard missing from the pipeline fails it).
+
+Isolation: every shard computes `repo-pipeline-shard` names for its venv and its `TMPDIR`
+(`/tmp/woodpecker-cache/pe-venv-*`, `pe-tmp-*`); its `cleanup-shard` step removes exactly those two
+paths. The CAV tests take their ports from the kernel (`test/support/freePort.ts`). Shared caches are
+written safely: Node and omp by atomic rename into a version-pinned path, Playwright under `flock`.
+`scripts/ci/omp-shards.txt` assigns each OMP_BIN-gated file to one shard, and
+`scripts/ci/omp-real-tests.sh` fails in every shard when a gated file is in no shard or in two.
+Each shard ends with a `resource-report` step (cgroup peak memory, CPU seconds) to size the labels.
+
 ## The pipeline provisions its own Node
 
 ```

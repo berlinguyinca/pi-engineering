@@ -30,9 +30,36 @@ while IFS= read -r f; do FILES+=("$f"); done < <(grep -lE 'realOmpEnv\(|process\
 # and fails here; adding a gated file means raising this number in the same commit.
 EXPECTED_GATED_FILES=10
 [ "${#FILES[@]}" -ge "$EXPECTED_GATED_FILES" ] || { echo "expected at least $EXPECTED_GATED_FILES OMP_BIN-gated test files, found ${#FILES[@]}: ${FILES[*]}" >&2; exit 1; }
+
+# Sharding. CI runs this script once per shard workflow with OMP_SHARD=a|b; unset runs everything (local runs).
+# scripts/ci/omp-shards.txt assigns each gated file to exactly one shard; the discovered set and the table must be
+# identical in EVERY shard (not only the one that runs), so a file that belongs to no shard fails all of them.
+GOLDEN_SHARD=b
+SHARDS_TABLE=scripts/ci/omp-shards.txt
+SHARD_NAMES="a b"
+TABLE_FILES=$(grep -vE '^[[:space:]]*(#|$)' "$SHARDS_TABLE" | awk '{print $2}' | sort)
+DISCOVERED=$(printf '%s\n' "${FILES[@]}")
+if [ "$TABLE_FILES" != "$DISCOVERED" ]; then
+  echo "scripts/ci/omp-shards.txt and the gated files disagree (a file in no shard would silently never run; a duplicate would run twice)." >&2
+  echo "only in the gated files:" >&2; comm -13 <(printf '%s\n' "$TABLE_FILES") <(printf '%s\n' "$DISCOVERED") >&2
+  echo "only in the table (or listed twice):" >&2; comm -23 <(printf '%s\n' "$TABLE_FILES") <(printf '%s\n' "$DISCOVERED") >&2
+  printf '%s\n' "$TABLE_FILES" | uniq -d | sed 's/^/listed twice: /' >&2
+  exit 1
+fi
+while read -r sh _f; do
+  case " $SHARD_NAMES " in *" $sh "*) ;; *) echo "unknown shard '$sh' in $SHARDS_TABLE" >&2; exit 1;; esac
+done < <(grep -vE '^[[:space:]]*(#|$)' "$SHARDS_TABLE")
+OMP_SHARD=${OMP_SHARD:-}
+if [ -n "$OMP_SHARD" ]; then
+  case " $SHARD_NAMES " in *" $OMP_SHARD "*) ;; *) echo "OMP_SHARD='$OMP_SHARD' is not one of: $SHARD_NAMES" >&2; exit 1;; esac
+  FILES=()
+  while IFS= read -r f; do FILES+=("$f"); done < <(grep -vE '^[[:space:]]*(#|$)' "$SHARDS_TABLE" | awk -v s="$OMP_SHARD" '$1==s {print $2}')
+fi
+RUN_GOLDEN=0
+if [ -z "$OMP_SHARD" ] || [ "$OMP_SHARD" = "$GOLDEN_SHARD" ]; then RUN_GOLDEN=1; fi
 # shellcheck disable=SC2086
 echo "real omp: $OMP_BIN $OMP_BIN_ARGS -> $("$OMP_BIN" $OMP_BIN_ARGS --version 2>&1 | head -1)"
-echo "gated files (${#FILES[@]}): ${FILES[*]}"
+echo "shard: ${OMP_SHARD:-all}; gated files (${#FILES[@]}): ${FILES[*]}; legacy-golden: $RUN_GOLDEN"
 
 CONC=$(( ${PE_TEST_CONCURRENCY:-4} / 2 ))
 [ "$CONC" -ge 1 ] || CONC=1
@@ -45,6 +72,8 @@ run() { # label, then env assignments and files passed via the globals below
   # Each failure with its YAML diagnostic (error, expected/actual, location): a bare "not ok" line cannot be diagnosed.
   grep -E -A30 '^ *not ok' "$log" | head -400 || true
   grep -E '^# (tests|pass|fail|cancelled|skipped|todo|duration_ms)' "$log" || true
+  # Per-file wall time, for balancing scripts/ci/omp-shards.txt (top-level TAP entries only).
+  awk '/^(not )?ok [0-9]+ - .*\.test\.ts/ {n=$0; getline; getline; if (n !~ /^ /) print "  file-time: " n " " $0}' "$log" | cut -c1-200 || true
   local tests skipped
   tests=$(sed -n 's/^# tests \([0-9]*\).*/\1/p' "$log" | tail -1)
   skipped=$(sed -n 's/^# skipped \([0-9]*\).*/\1/p' "$log" | tail -1)
@@ -54,5 +83,7 @@ run() { # label, then env assignments and files passed via the globals below
   echo "$label: $tests tests, 0 skipped, 0 failed"
 }
 
-run "omp-gated" "${FILES[@]}"
-PARITY_PATH=omp run "legacy-golden PARITY_PATH=omp" test/integration/legacy-golden.test.ts
+run "omp-gated[${OMP_SHARD:-all}]" "${FILES[@]}"
+if [ "$RUN_GOLDEN" = 1 ]; then
+  PARITY_PATH=omp run "legacy-golden PARITY_PATH=omp" test/integration/legacy-golden.test.ts
+fi
