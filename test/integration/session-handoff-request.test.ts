@@ -14,6 +14,11 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { registerPlannerWorker } from "../../src/plannerWorker/extension.ts";
 
+// These cases prove Pi's own compaction paths, which only exist outside a herdr pane:
+// inside one (HERDR_PANE_ID set) pi-engineering cancels every in-place compaction and the
+// handoff controller takes over. Run them as a plain terminal would, wherever the suite runs.
+delete process.env.HERDR_PANE_ID;
+
 for (const mode of ["planner", "production"] as const) {
   for (const trigger of ["manual", "threshold", "overflow"] as const) {
     test(
