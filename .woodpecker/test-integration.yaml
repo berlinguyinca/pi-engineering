@@ -278,6 +278,18 @@ steps:
       - 'export PATH="$VENV/bin:$PATH"'
       - 'timeout -k 30 40m npm run test:integration'
 
+  - name: diag-after-tests
+    image: bash
+    when:
+      - status: [success, failure]
+    commands:
+      - *venv_resolve
+      - 'echo "diag: pwd=$(pwd) user=$(id -un)"'
+      - 'free -m | head -3 || true'
+      - 'ps -eo pid,ppid,rss,etime,args --sort=-rss | head -15 | cut -c1-200 || true'
+      - 'ls -ld "$PE_TMP" && du -sh "$PE_TMP" && find "$PE_TMP" -maxdepth 1 ! -perm -u+rwx | head || true'
+      - 'df -h /tmp . | head -5 || true'
+
   - name: resource-report
     image: bash
     when:
