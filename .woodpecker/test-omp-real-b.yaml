@@ -290,4 +290,5 @@ steps:
       - 'set -eu'
       - *venv_resolve
       - 'if [ -d "$VENV" ] && [ -f "$VENV/pyvenv.cfg" ] && [ ! -L "$VENV/pyvenv.cfg" ]; then rm -rf -- "$VENV"; echo "removed $VENV"; elif [ -e "$VENV" ]; then echo "warning: $VENV exists and is not a venv; leaving it (leaked)" >&2; else echo "no venv at $VENV"; fi'
-      - 'if [ -d "$PE_TMP" ] && [ ! -L "$PE_TMP" ]; then rm -rf -- "$PE_TMP"; echo "removed $PE_TMP"; elif [ -e "$PE_TMP" ]; then echo "warning: $PE_TMP is not a plain directory; leaving it (leaked)" >&2; else echo "no temp dir at $PE_TMP"; fi'
+      # Tests (the safe-git suites) leave read-only directories behind; make OUR directory writable first, or rm fails on them.
+      - 'if [ -d "$PE_TMP" ] && [ ! -L "$PE_TMP" ]; then chmod -R u+rwX -- "$PE_TMP" 2>/dev/null || true; rm -rf -- "$PE_TMP"; echo "removed $PE_TMP"; elif [ -e "$PE_TMP" ]; then echo "warning: $PE_TMP is not a plain directory; leaving it (leaked)" >&2; else echo "no temp dir at $PE_TMP"; fi'

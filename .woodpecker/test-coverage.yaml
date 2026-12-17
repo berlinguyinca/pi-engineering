@@ -280,6 +280,8 @@ steps:
       - 'rc=0; timeout -k 30 60m npm run test:coverage >"$LOG" 2>&1 || rc=$?'
       # Each failure with its YAML diagnostic (error, expected/actual, location): pipelines 272 and 273 printed a
       # bare "not ok" line, which cannot be diagnosed.
+      # A non-zero exit with no failing test (a coverage-report or threshold problem) would otherwise print nothing to explain it.
+      - 'if [ "$rc" -ne 0 ]; then echo "--- last 40 lines of the test run (exit $rc) ---"; tail -n 40 "$LOG" | cut -c1-240; fi'
       - 'grep -E -A30 "^ *not ok" "$LOG" | head -400 || true'
       - 'grep -E "^# (tests|pass|fail|cancelled|skipped|duration_ms|Error:)" "$LOG" || true'
       - 'sed -n "/^# start of coverage report/,\$p" "$LOG" | grep -v "^# -" | cut -c1-160 || true'
@@ -305,4 +307,5 @@ steps:
       - 'set -eu'
       - *venv_resolve
       - 'if [ -d "$VENV" ] && [ -f "$VENV/pyvenv.cfg" ] && [ ! -L "$VENV/pyvenv.cfg" ]; then rm -rf -- "$VENV"; echo "removed $VENV"; elif [ -e "$VENV" ]; then echo "warning: $VENV exists and is not a venv; leaving it (leaked)" >&2; else echo "no venv at $VENV"; fi'
-      - 'if [ -d "$PE_TMP" ] && [ ! -L "$PE_TMP" ]; then rm -rf -- "$PE_TMP"; echo "removed $PE_TMP"; elif [ -e "$PE_TMP" ]; then echo "warning: $PE_TMP is not a plain directory; leaving it (leaked)" >&2; else echo "no temp dir at $PE_TMP"; fi'
+      # Tests (the safe-git suites) leave read-only directories behind; make OUR directory writable first, or rm fails on them.
+      - 'if [ -d "$PE_TMP" ] && [ ! -L "$PE_TMP" ]; then chmod -R u+rwX -- "$PE_TMP" 2>/dev/null || true; rm -rf -- "$PE_TMP"; echo "removed $PE_TMP"; elif [ -e "$PE_TMP" ]; then echo "warning: $PE_TMP is not a plain directory; leaving it (leaked)" >&2; else echo "no temp dir at $PE_TMP"; fi'
