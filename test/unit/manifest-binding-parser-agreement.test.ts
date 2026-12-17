@@ -1,6 +1,6 @@
 /**
  * The fifth trail gate, AUDIT/manifest-binding-scan.mjs, runs in CI BEFORE `npm install`
- * (.woodpecker/ci.yaml: trail-scans precedes install, so a red install cannot hide a red trail), so it
+ * (.woodpecker/static.yaml: trail-scans precedes install, so a red install cannot hide a red trail), so it
  * cannot import parseTaskManifest -- it reimplements the manifest normalization that FIX-4A hashes
  * (src/bootstrap/resultGate.ts:47-51: the authority is the canonical hash of the PARSED manifest).
  *
