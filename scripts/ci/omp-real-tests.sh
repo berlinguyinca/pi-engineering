@@ -34,7 +34,7 @@ EXPECTED_GATED_FILES=10
 # Sharding. CI runs this script once per shard workflow with OMP_SHARD=a|b; unset runs everything (local runs).
 # scripts/ci/omp-shards.txt assigns each gated file to exactly one shard; the discovered set and the table must be
 # identical in EVERY shard (not only the one that runs), so a file that belongs to no shard fails all of them.
-GOLDEN_SHARD=b
+GOLDEN_SHARD=a
 SHARDS_TABLE=scripts/ci/omp-shards.txt
 SHARD_NAMES="a b"
 TABLE_FILES=$(grep -vE '^[[:space:]]*(#|$)' "$SHARDS_TABLE" | awk '{print $2}' | sort)

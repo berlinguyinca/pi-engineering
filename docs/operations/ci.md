@@ -138,6 +138,9 @@ written safely: Node and omp by atomic rename into a version-pinned path, Playwr
 `scripts/ci/omp-shards.txt` assigns each OMP_BIN-gated file to one shard, and
 `scripts/ci/omp-real-tests.sh` fails in every shard when a gated file is in no shard or in two.
 Each shard ends with a `resource-report` step (cgroup peak memory, CPU seconds) to size the labels.
+Measured on pipeline 558 (peak memory, x1.5 rounded up): static 3.3 GiB -> 5G, test-coverage 2.8 GiB -> 5G,
+test-integration 4.8-6.0 GiB -> 10G, test-omp-real-a/b 4.1 GiB -> 7G. `test-omp-real` needs 8 CPUs because it
+halves the clamped concurrency (nproc/2, 2..4): fewer CPUs would drop it to one worker.
 
 ## The pipeline provisions its own Node
 

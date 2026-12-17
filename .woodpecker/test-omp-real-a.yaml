@@ -1,4 +1,4 @@
-# Woodpecker CI shard `test-omp-real-a` of the pi-engineering gate: real-omp tests, shard a (see scripts/ci/omp-shards.txt)
+# Woodpecker CI shard `test-omp-real-a` of the pi-engineering gate: real-omp tests, shard a plus the legacy-golden parity run (see scripts/ci/omp-shards.txt)
 #
 # The gate is split into separate workflows (one Slurm allocation, one workspace, one node_modules
 # each) that run in parallel; `ci.yaml` is the aggregate check and depends on all of them. The
@@ -19,10 +19,11 @@ when:
 
 skip_clone: true
 
+# Sized from measured cgroup peak memory x 1.5 (resource-report step, pipeline 558): see docs/operations/ci.md.
 labels:
   cluster: hive
   cpus: "8"
-  mem: "12G"
+  mem: "7G"
 
 variables:
   - &browsers /tmp/woodpecker-cache/playwright

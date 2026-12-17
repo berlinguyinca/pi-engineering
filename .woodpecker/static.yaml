@@ -19,10 +19,11 @@ when:
 
 skip_clone: true
 
+# Sized from measured cgroup peak memory x 1.5 (resource-report step, pipeline 558): see docs/operations/ci.md.
 labels:
   cluster: hive
   cpus: "2"
-  mem: "6G"
+  mem: "5G"
 
 variables:
   - &browsers /tmp/woodpecker-cache/playwright

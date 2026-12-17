@@ -7,8 +7,8 @@
 #   static.yaml            trail scans, lint, typecheck, smoke, structural roadmap check
 #   test-integration.yaml  npm run test:integration
 #   test-coverage.yaml     npm run test:coverage (unit suite + coverage gate)
-#   test-omp-real-a.yaml   real-omp tests, files of shard a   } scripts/ci/omp-shards.txt assigns every
-#   test-omp-real-b.yaml   real-omp tests, shard b + golden   } gated file to exactly one shard
+#   test-omp-real-a.yaml   real-omp tests, shard a + golden  } scripts/ci/omp-shards.txt assigns every
+#   test-omp-real-b.yaml   real-omp tests, shard b           } gated file to exactly one shard
 #
 # THIS workflow keeps the name `ci`, so the existing required status check (ci/woodpecker/<event>/ci)
 # keeps its name. It depends on every shard, runs whether they passed or failed, and fails unless each
