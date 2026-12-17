@@ -19,7 +19,7 @@
  * over a concurrent merge, silently loses another session's missions.
  */
 
-import { open, readFile, unlink } from "node:fs/promises";
+import { mkdir, open, readFile, unlink } from "node:fs/promises";
 
 export const SNAPSHOT_LOCK_FILENAME = ".orchestration-snapshot.lock";
 
@@ -93,6 +93,11 @@ export async function acquireSnapshotPublisherLock(options: SnapshotLockOptions)
   const token = `${pid}-${Math.random().toString(36).slice(2, 10)}`;
   const path = `${options.dir}/${SNAPSHOT_LOCK_FILENAME}`;
   const deadline = now() + Math.max(0, waitMs);
+
+  // Ensure the parent directory exists. The lock file lives alongside the
+  // snapshot in `<workDir>`, which may not exist yet on a fresh worktree or
+  // before the runtime has created its state directory.
+  await mkdir(options.dir, { recursive: true, mode: 0o700 }).catch(() => undefined);
 
   for (;;) {
     try {
