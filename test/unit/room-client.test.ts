@@ -23,7 +23,6 @@ let server: Server;
 let base = "";
 let dir = "";
 const seen: Seen[] = [];
-const postedMessages = new Set<string>();
 const posted = new Map<string, string>(); // idempotency key -> task id
 let failTransportOnce = false;
 let failOnlyMethod: string | null = null;
@@ -117,14 +116,6 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
       return json(200, { agents: ROOM_STATE.agents });
     if (req.method === "GET" && p === "/api/v1/collab/rooms")
       return json(200, { rooms: [{ room_id: "room-1", name: "Main", role: "owner", project_id: "p-1" }] });
-    if (req.method === "POST" && p === "/api/v1/collab/rooms/room-1/messages") {
-      const key = String(entry.body?.idempotency_key);
-      const replayed = postedMessages.has(key);
-      postedMessages.add(key);
-      return replayed
-        ? json(200, { event: { sequence: 9, event_type: "message" }, replayed: true })
-        : json(201, { event: { sequence: 9, event_type: "message" } });
-    }
     if (req.method === "POST" && p === "/api/v1/collab/rooms/room-1/tasks") {
       const key = String(entry.body?.idempotency_key);
       const replayed = posted.has(key);
@@ -189,20 +180,18 @@ describe("/room over the authenticated Herdr API", () => {
     assert.equal(cleanForTerminal("x\u001b[2Jy"), "xy");
   });
 
-  it("say posts with an idempotency key and does nothing else", async () => {
-    const out = await runRoomCommand("say hello team", { agentDir: dir, newKey: () => "pi-room-k1" });
-    assert.equal(out.level, "info");
-    assert.match(out.text, /Posted to the room \(event 9\)\./);
-    assert.equal(seen.length, 1);
-    assert.deepEqual(seen[0]!.body, { text: "hello team", idempotency_key: "pi-room-k1" });
-    const again = await runRoomCommand("say hello team", { agentDir: dir, newKey: () => "pi-room-k1" });
-    assert.match(again.text, /Already posted/);
+  it("retired chat never sends the message or the Herdr credential", async () => {
+    const out = await runRoomCommand("say hello team", { agentDir: dir });
+    assert.equal(out.level, "warning");
+    assert.match(out.text, /AGAR/);
+    assert.doesNotMatch(out.text, /hello team/);
+    assert.equal(seen.length, 0);
   });
 
   it("a transport failure is retried ONCE with the same idempotency key (cannot double-post)", async () => {
     failTransportOnce = true;
     failOnlyMethod = "POST";
-    const out = await runRoomCommand("say retry me", { agentDir: dir, newKey: () => "pi-room-k2" });
+    const out = await runRoomCommand("assign pi-laptop retry me", { agentDir: dir, newKey: () => "pi-room-k2" });
     assert.equal(out.level, "info", out.text);
     const posts = seen.filter((s) => s.method === "POST");
     assert.equal(posts.length, 2, "the dropped attempt and exactly one retry");

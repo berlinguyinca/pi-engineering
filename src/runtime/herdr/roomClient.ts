@@ -4,7 +4,6 @@
  * (`url`, `api_key_file`, `room_id`), so closing the terminal cancels nothing and a restart loses nothing.
  *
  *   /room                         compact project tree, current agents, attention inbox, link to the full graph
- *   /room say <text>              post a message to the room (idempotency key per command)
  *   /room assign <agent> <text>   give work to one agent of the room (id, name or address; ambiguous = refused)
  *   /room rooms                   list the rooms this key can read
  *   --room <id> <command>         first on the line: use another room than `herdr.room_id`
@@ -133,9 +132,6 @@ export class RoomClient {
   rooms(): Promise<Record<string, unknown>> {
     return this.call("GET", "/rooms");
   }
-  say(text: string, key = this.newKey()): Promise<Record<string, unknown>> {
-    return this.call("POST", this.room("/messages"), { text, idempotency_key: key });
-  }
   assign(agentId: string, text: string, key = this.newKey()): Promise<Record<string, unknown>> {
     return this.call("POST", this.room("/tasks"), { target_agent_id: agentId, text, idempotency_key: key });
   }
@@ -227,7 +223,7 @@ export interface RoomCommandDeps extends RoomClientDeps {
 }
 
 const USAGE =
-  "/room [status] | /room say <text> | /room assign <agent> <text> | /room rooms | /room log [simple|activity|expert] [--after <sequence>]   (add --room <id> to use another room)";
+  "/room [status] | /room assign <agent> <text> | /room rooms | /room log [simple|activity|expert] [--after <sequence>]   (add --room <id> to use another room)";
 
 function resolveAgent(agents: Record<string, unknown>[], wanted: string): { id: string } | { error: string } {
   const w = wanted.toLowerCase();
@@ -255,6 +251,12 @@ export async function runRoomCommand(args: string, deps: RoomCommandDeps): Promi
   }
   const [verbRaw = "", ...tail] = rest.split(/\s+/).filter(Boolean);
   const verb = verbRaw.toLowerCase() || "status";
+  if (verb === "say") {
+    return {
+      level: "warning",
+      text: "Room chat has moved to AGAR. Nothing was sent. Check your AGAR identity and room before posting.",
+    };
+  }
   const body = rest.slice(verbRaw.length).trim();
 
   const { connection, notes } = await (deps.loadConnection ?? loadHerdrConnection)(deps.agentDir);
@@ -322,14 +324,6 @@ export async function runRoomCommand(args: string, deps: RoomCommandDeps): Promi
             ? `(${lines.length - shown.length} earlier events not shown; use --after ${feed.cursor - 1})\n`
             : "";
         return { level: "info", text: `${head}${shown.join("\n")}\n(last sequence ${feed.cursor})` };
-      }
-      case "say": {
-        if (!body) return { level: "error", text: USAGE };
-        if (body.length > MAX_TEXT) return { level: "error", text: `message is longer than ${MAX_TEXT} characters` };
-        const out = await client.say(body);
-        const ev = out.event && typeof out.event === "object" ? (out.event as Record<string, unknown>) : {};
-        const seq = typeof ev.sequence === "number" ? ` (event ${ev.sequence})` : "";
-        return { level: "info", text: `${out.replayed === true ? "Already posted" : "Posted to the room"}${seq}.` };
       }
       case "assign": {
         const [agentWord = ""] = tail;

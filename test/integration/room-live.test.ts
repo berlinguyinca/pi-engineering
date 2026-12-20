@@ -98,22 +98,21 @@ describe(
       assert.ok(out.text.includes(`${ready.room}  Pi live room  (owner)`), out.text);
     });
 
-    it("say lands in the room's event log; a replay with the same key does not post twice", async () => {
-      const first = await runRoomCommand("say hello from pi", { agentDir: dir, newKey: () => "pi-room-live-say" });
-      assert.match(first.text, /Posted to the room \(event \d+\)\./, first.text);
-      const again = await runRoomCommand("say hello from pi", { agentDir: dir, newKey: () => "pi-room-live-say" });
-      assert.match(again.text, /Already posted/);
+    it("declines chat locally even when the Herdr server supports it", async () => {
+      const result = await runRoomCommand("say hello from pi", { agentDir: dir });
+      assert.equal(result.level, "warning");
+      assert.match(result.text, /AGAR/);
       const events = await api(`/rooms/${ready.room}/events?cursor=0&limit=200`);
       assert.equal(events.status, 200);
-      const msgs = (events.json.events as any[]).filter(
-        (e) => e.event_type === "message" && e.text === "hello from pi",
-      );
-      assert.equal(msgs.length, 1, "exactly one message server-side");
-      assert.equal(msgs[0].sender.id, "alice");
+      assert.doesNotMatch(JSON.stringify(events.json), /hello from pi/);
     });
 
     it("log prints what the server holds, once, at each verbosity, and resumes after a sequence", async () => {
-      await runRoomCommand("say a line for the log", { agentDir: dir, newKey: () => "pi-room-live-log" });
+      const seeded = await api(`/rooms/${ready.room}/messages`, {
+        method: "POST",
+        body: JSON.stringify({ text: "a line for the log", idempotency_key: "pi-room-live-log" }),
+      });
+      assert.equal(seeded.status, 201);
       const simple = await runRoomCommand("log", { agentDir: dir });
       assert.equal(simple.level, "info", simple.text);
       assert.equal((simple.text.match(/a line for the log/g) ?? []).length, 1, simple.text);
