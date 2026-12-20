@@ -11,6 +11,7 @@
  */
 
 import type { Actor, WorkerRole } from "../core/types.ts";
+import { beginGate } from "../intake/gate.ts";
 import type { Ledger } from "../ledger/Ledger.ts";
 import { scopesOverlap } from "../plan/taskDag.ts";
 import type { WorkerExecutor, WorkerRequest } from "../workers/WorkerExecutor.ts";
@@ -57,6 +58,7 @@ export interface RunBackendRunner {
 
 /** The payload shape the default `agent` backend understands. */
 export interface AgentRunPayload {
+  intake?: unknown;
   role?: WorkerRole;
   task: string;
   tools?: string[];
@@ -226,6 +228,8 @@ export class LedgerRunExecutor implements RunExecutor {
     const payload = payloadOf(request);
     const role = payload.role ?? "implementer";
 
+    const gate = request.isolation === "worktree" ? undefined : beginGate(payload.cwd, role, payload.intake);
+    const intake = gate?.intake;
     const handle = new LedgerRunHandle(request.runId, request.backend, {
       cancel: () => this.cancel(request.runId),
       steer: (message) => this.steer(request.runId, message),
@@ -234,7 +238,7 @@ export class LedgerRunExecutor implements RunExecutor {
       "agent.started",
       workItemId,
       actor,
-      { role, task: payload.task.slice(0, 200) },
+      { role, task: payload.task.slice(0, 200), ...(intake ? { intake } : {}) },
       { ...meta, idempotency_key: `${request.runId}:started` },
     );
 
@@ -297,7 +301,7 @@ export class LedgerRunExecutor implements RunExecutor {
       }, request.timeoutMs);
     }
 
-    void this.execute(entry, request, runner, worktree, workItemId, actor, meta);
+    void this.execute(entry, request, runner, worktree, workItemId, actor, meta, gate);
     return handle;
   }
 
@@ -309,12 +313,25 @@ export class LedgerRunExecutor implements RunExecutor {
     workItemId: string | null,
     actor: Actor,
     meta: { task_id: string; run_id: string; authority_generation: number },
+    initialGate: ReturnType<typeof beginGate> | undefined,
   ): Promise<void> {
     const payload = payloadOf(request);
     const role = payload.role ?? "implementer";
     let outcome: RunOutcome;
     try {
+      const cwd = worktree?.path ?? payload.cwd;
+      const gate = initialGate ?? beginGate(cwd, role, payload.intake);
+      if (!initialGate && gate.intake)
+        await this.ledger.emitEvent(
+          "agent.heartbeat",
+          workItemId,
+          actor,
+          { role, intake: gate.intake },
+          { ...meta, idempotency_key: `${request.runId}:intake` },
+        );
       const result = await runner.run({ request, worktree, signal: entry.controller.signal });
+      if (entry.timedOut) throw Error("backend timed out");
+      if (result.status === "completed" && !entry.controller.signal.aborted) gate.finish();
       if (entry.controller.signal.aborted && !entry.timedOut) {
         outcome = { runId: request.runId, status: "CANCELED", error: "canceled" };
       } else if (result.status === "completed") {

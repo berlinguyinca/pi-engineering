@@ -292,6 +292,7 @@ steps:
     commands:
       - *node_env
       - 'timeout -k 30 10m npm run lint'
+      - 'timeout -k 30 2m node scripts/engineering-gate.ts'
 
 
   - name: typecheck
