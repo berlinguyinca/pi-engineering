@@ -138,3 +138,11 @@ test("no pipeline step asks Woodpecker to expand a variable it does not know", a
   // step text, the assertion above would pass by finding nothing.
   assert.ok(operatorRefs >= 10, `only ${operatorRefs} braced references found; the walk is not seeing step text`);
 });
+
+test("the real OMP shards do not wait on the shared browser installation lock", async () => {
+  for (const shard of ["a", "b"]) {
+    const source = await readFile(join(PIPELINE_DIR, `test-omp-real-${shard}.yaml`), "utf8");
+    assert.doesNotMatch(source, /playwright install|pe-playwright\.lock/);
+    assert.match(source, /scripts\/ci\/omp-real-tests\.sh/);
+  }
+});
