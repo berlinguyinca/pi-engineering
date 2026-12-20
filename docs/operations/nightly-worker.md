@@ -42,3 +42,28 @@ For in-process use, call `queue.idleCycle(repo, config)` on the same LedgerRunQu
 Priority order is meta, docs, tests, audit, refactor. Within a category use configuration order. Each item needs a distinct stable ID. The Git common directory holds pi-idle/budget.json and private pi-idle/ID.proposal.txt files. Proposals are untrusted text for human review. Never execute their contents. Give a revised job a new ID. Failure parks an item for the current UTC day. Each run reserves up to 900 seconds from the daily time allowance under a process lock. A normal exit charges elapsed seconds rounded up, with a minimum of one. A crash forfeits the reservation. The allowance measures time, not tokens.
 
 Test the queue with `node --test test/unit/idle-proposal.test.ts test/integration/idle-proposal.test.ts` and run `npx playwright test test/e2e/idle-proposal.spec.ts` on a provisioned host. The latter verifies a fresh input nonce through Pi and checks the original checkout after the proposal.
+
+## Run record watchdog
+
+The trusted AutoSpec controller can record a verified AGAR run start, including
+a run with zero tasks. Run and room identifiers must be globally unique. Each
+run has its own room. Identical redelivery returns the original event ID.
+Use a dedicated ledger under an operator-owned private directory on one host.
+Workers must have no write access to the ledger or parent directories.
+Each operation replays the file. Archive it between seasons only after retaining
+the audit and settling any possible redelivery.
+
+```sh
+node scripts/nightly-watchdog.ts observe "$LEDGER" "$RUN_ID" "$ROOM_ID"
+node scripts/nightly-watchdog.ts check "$LEDGER"
+```
+
+Have an independent monitor check just after 01:15 America/Los_Angeles and
+alert on any nonzero exit. The first occurrence of 01:15 applies when clocks
+repeat. Pass YYYY-MM-DD after the ledger to inspect an earlier Pacific date.
+The timestamp comes from local ledger ingestion. A delayed delivery is late
+even if the job started earlier. A missing or early-only record at the deadline,
+a duplicate, or a late observation exits 2. A pre-deadline wait exits 3.
+Unreadable or malformed state is an error. Success confirms only an on-time
+observation. The controller still owns run identity, judgments, merges,
+rollback and the morning digest. The CLI installs no schedule or alerts.

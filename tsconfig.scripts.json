@@ -3,6 +3,7 @@
   "include": [
     "scripts/dogfood-mission-recovery.ts",
     "scripts/nightly-worker.ts",
+    "scripts/nightly-watchdog.ts",
     "scripts/dogfood-real-mission.ts",
     "src/blackhole/pi-blackhole.d.ts",
     "scripts/planner-worker-benchmark.ts",
