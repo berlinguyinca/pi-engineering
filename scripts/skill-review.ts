@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { constants, appendFileSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { constants, closeSync, lstatSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -69,11 +69,19 @@ if (action === "capture") {
         },
       );
       const passed = result.status === 0 && !result.error && result.stdout.trim() === arg2;
-      appendFileSync(
+      const fd = openSync(
         `${file}.results.jsonl`,
-        `${JSON.stringify({ digest: report.digest, challenge: arg1, status: passed ? "passed" : "failed", at: new Date().toISOString() })}\n`,
-        { flag: constants.O_NOFOLLOW | constants.O_APPEND | constants.O_CREAT | constants.O_WRONLY, mode: 0o600 },
+        constants.O_NOFOLLOW | constants.O_APPEND | constants.O_CREAT | constants.O_WRONLY,
+        0o600,
       );
+      try {
+        writeFileSync(
+          fd,
+          `${JSON.stringify({ digest: report.digest, challenge: arg1, status: passed ? "passed" : "failed", at: new Date().toISOString() })}\n`,
+        );
+      } finally {
+        closeSync(fd);
+      }
       if (!passed) throw Error("Fresh session failed. Draft remains unregistered.");
       console.log(JSON.stringify(installExternal(repo, text, arg3, { digest: report.digest, challenge: arg1 })));
     } finally {
