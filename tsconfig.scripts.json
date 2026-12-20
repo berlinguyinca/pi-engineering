@@ -17,6 +17,7 @@
     "scripts/batch-proof.ts",
     "scripts/skill-review.ts",
     "scripts/token-economy.ts",
+    "scripts/handoff-vs-compaction.ts",
     "scripts/token-execution.ts",
     "scripts/contract-review.ts",
     "scripts/engineering-gate.ts"
