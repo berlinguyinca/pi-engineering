@@ -26,7 +26,8 @@ export interface EntryModules {
 
 const DEFAULT_MODULES: EntryModules = {
   host: () => import("./extension.ts") as Promise<{ default: Factory }>,
-  legacy: () => import("../../../extensions/index.ts") as Promise<{ default: Factory }>,
+  // Bypass package discovery on fallback so a failed installed host cannot bootstrap itself again.
+  legacy: async () => ({ default: (await import("../../../extensions/index.ts")).registerEngineering }),
 };
 
 // On globalThis: Pi's loader may evaluate this module in its own module cache.
@@ -212,5 +213,7 @@ export async function installPiEngineering(pi: ExtensionAPI, modules: EntryModul
 }
 
 export default function piEngineeringEntry(pi: ExtensionAPI): Promise<void> {
-  return installPiEngineering(pi);
+  const query = { owned: false };
+  pi.events?.emit?.("pi-engineering:command-owner", query);
+  return query.owned ? Promise.resolve() : installPiEngineering(pi);
 }

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { MissionAttentionReporter } from "../src/runtime/herdr/MissionAttentionReporter.ts";
@@ -15,6 +16,7 @@ import {
 import { runRoomCommand } from "../src/runtime/herdr/roomClient.ts";
 import { formatMissionActivity } from "../src/status/missionActivity.ts";
 import { formatMissionInspection, missionActivityAge } from "../src/tools/missionReport.ts";
+import { InstallLayout } from "../src/update/installLayout.ts";
 
 import type { Model } from "@earendil-works/pi-ai/compat";
 import {
@@ -856,6 +858,25 @@ function formatEntities(rt: EngineeringRuntime, kind?: string): string {
 }
 
 export default function (pi: ExtensionAPI) {
+  // Only the direct legacy entry asks. Generation factories and standalone sessions must still register.
+  const query = { owned: false };
+  pi.events?.emit?.("pi-engineering:command-owner", query);
+  if (query.owned) return;
+  // A release package can be discovered before the stable entry. Bootstrap the host
+  // once when an installed runtime exists. A source checkout keeps its own commands.
+  if (pi.events && !existsSync(new URL("../.git", import.meta.url))) {
+    const layout = new InstallLayout(
+      resolve(process.env.PI_ENGINEERING_HOME?.trim() || join(homedir(), ".pi", "pi-engineering")),
+    );
+    const current = layout.readPointer("current");
+    if (current && layout.readMeta(current)) {
+      return import("../src/runtime/host/entry.ts").then((entry) => entry.default(pi));
+    }
+  }
+  registerEngineering(pi);
+}
+
+export function registerEngineering(pi: ExtensionAPI) {
   let working: WorkingStatusController | undefined;
   let workingSignal: AbortSignal | undefined;
   if (typeof pi.on === "function") registerTerminalRefusalGuard(pi);

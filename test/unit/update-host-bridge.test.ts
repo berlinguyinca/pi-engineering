@@ -208,3 +208,26 @@ test("ownership: the host's bridge asks the install layout, so /update routes to
     await layout.cleanup();
   }
 });
+
+test("an independently imported generation sees the real Host bridge and its withdrawal", async () => {
+  const layout = await installedLayout();
+  try {
+    const host = new EngineeringHostExtension({
+      installRoot: layout.root,
+      packageRoot: layout.root,
+      entry: "src/runtime/host/runtimeEntry.ts",
+    });
+    const bridge = (host as unknown as { updateBridge(): RuntimeUpdateBridge }).updateBridge();
+    const snapshot = await snapshotOf(layout.root, "0.2.0-aaaa11112222");
+    const path = join(snapshot, "hostBridge.ts");
+    await writeFile(path, await readFile(new URL("../../src/update/hostBridge.ts", import.meta.url)));
+    const generation: typeof import("../../src/update/hostBridge.ts") = await import(path);
+    setRuntimeUpdateBridge(bridge);
+    assert.equal(generation.runtimeUpdateBridge()?.owns(snapshot), true);
+    setRuntimeUpdateBridge(undefined);
+    assert.equal(generation.runtimeUpdateBridge(), undefined);
+  } finally {
+    setRuntimeUpdateBridge(undefined);
+    await layout.cleanup();
+  }
+});

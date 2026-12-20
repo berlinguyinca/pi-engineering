@@ -16,7 +16,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import legacyFactory from "../../../extensions/index.ts";
+import { registerEngineering as legacyFactory } from "../../../extensions/index.ts";
 import { RuntimeSession } from "../isolation/RuntimeSession.ts";
 import { withReloadShutdown } from "../isolation/reloadCustody.ts";
 import { RUNTIME_STATE_SCHEMA, readStateSchema, schemaCompatibility } from "../migrations/schema.ts";
