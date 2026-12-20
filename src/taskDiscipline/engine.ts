@@ -57,6 +57,8 @@ export interface EffectSummary {
 }
 
 export interface Decision {
+  missionId?: string;
+  deniedTarget?: string;
   id: string;
   taskId: string;
   revision: number;
@@ -138,7 +140,9 @@ export function evaluate(contract: TaskContract, call: ToolCall, opts: EngineOpt
   let command: string | undefined;
   const name = call.toolName.toLowerCase();
   let verdict: Verdict | undefined;
-  const deny = (rule: string, reason: string, next: string) => {
+  let deniedTarget: string | undefined;
+  const deny = (rule: string, reason: string, next: string, target?: string) => {
+    if (!verdict) deniedTarget = target;
     verdict ??= { rule, reason, next };
   };
 
@@ -155,11 +159,9 @@ export function evaluate(contract: TaskContract, call: ToolCall, opts: EngineOpt
       );
     else {
       const cwdArg = firstString(call.input, ["cwd", "workdir", "working_directory"]);
-      const start = cwdArg
-        ? ((resolvePath(cwdArg, call.cwd, deps.home) as { ok: true; path: string }).path ?? call.cwd)
-        : call.cwd;
-      const result = classifyShell(cmd, deps, start);
-      effects.push(...result.effects);
+      const start = cwdArg ? resolvePath(cwdArg, call.cwd, deps.home) : undefined;
+      if (start && !start.ok) deny("path.unresolved", start.reason, "use a literal working directory");
+      else effects.push(...classifyShell(cmd, deps, start?.path ?? call.cwd).effects);
     }
   } else if (READ_TOOLS.has(name)) {
     const p = firstString(call.input, PATH_KEYS);
@@ -283,6 +285,7 @@ export function evaluate(contract: TaskContract, call: ToolCall, opts: EngineOpt
               "write.outside_roots",
               `${r.path} is outside the authorized write roots`,
               `edit within: ${contract.writeRoots.join(", ") || "(none)"}; record other changes in the backlog or request scope expansion with evidence`,
+              r.path,
             );
         }
         break;
@@ -338,6 +341,7 @@ export function evaluate(contract: TaskContract, call: ToolCall, opts: EngineOpt
                   "host.not_allowed",
                   `host ${h} is not in this task's allowedHosts`,
                   "use local resources; hosts are added only by an operator-approved amendment",
+                  h,
                 );
         }
         if (!verdict && e.kind === "destructive_operation") {
@@ -403,6 +407,8 @@ export function evaluate(contract: TaskContract, call: ToolCall, opts: EngineOpt
   return {
     id: `dec_${id}`,
     taskId: contract.taskId,
+    ...(contract.missionId ? { missionId: contract.missionId } : {}),
+    ...(deniedTarget ? { deniedTarget } : {}),
     revision: contract.policyRevision,
     contractHash: hash,
     toolName: call.toolName,

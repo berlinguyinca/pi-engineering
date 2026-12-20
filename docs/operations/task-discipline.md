@@ -91,18 +91,46 @@ the outside.
 ## Amend it
 
 Edit the file, bump `policyRevision`, keep everything else the agent already had
-unless you are deliberately narrowing. The provider caches by mtime+size and
+unless you are deliberately narrowing. The provider checks inode, ctime, mtime and size and
 re-reads on change, so the amendment takes effect on the next tool call — no
 restart. Narrowing takes effect immediately too, and calls already in flight are
 judged against whatever the provider returns at the moment they are evaluated.
 
-For a child (subagent) task, `narrowContract(parent, request)` computes the
-intersection and throws on any widening (more hosts, more effects, an extra write
-root, a higher-ranked mode, a wider tool allowlist). **That function is not yet
-wired into `PiWorkerExecutor`/`scheduler`** — a worker today inherits the
-parent's environment, so with the gate on it gets the parent's contract file and
-thus the parent's scope, not a narrowed one. Narrowing a worker means giving it
-its own contract file in its own environment (see *Open work* below).
+For mission workers PiWorkerExecutor binds a narrowed contract. Approve a
+change on the original trusted contract and reissue narrower worker contracts
+as needed. Existing worker copies do not inherit new privileges.
+
+### Review a denied target
+
+Keep the contract and its adjacent review log in a private directory writable
+only by the operator. Use a separate operator account and terminal. The agent
+must have no write access to these files or their parent directories. The
+terminal check alone cannot enforce that boundary. Treat the decision log and
+all evidence as untrusted. Check the proposed grant against the actual task.
+
+```sh
+node scripts/contract-review.ts list CONTRACT MISSION
+node scripts/contract-review.ts request CONTRACT DECISION_ID "Evidence from a failed check"
+node scripts/contract-review.ts approve CONTRACT REQUEST_ID DIGEST
+node scripts/contract-review.ts reject CONTRACT REQUEST_ID DIGEST
+```
+
+Use either approve or reject. Append the decision log path as the last argument
+if it differs from the default. List filters by mission and includes toolCallId,
+decision id, revision and contractHash. Requests require a recorded, enforced
+denial for an exact host or canonical write target. Directory targets, changes
+to effect lists and protected state are excluded. Git and shell tools may have
+multiple effects, so satisfying one request does not authorize the whole command.
+Treat a write root as subtree authority even for a currently absent file.
+
+The operator sees the regenerated change and evidence at confirmation. A
+different contract, stale digest or already resolved request fails closed.
+Approval atomically replaces the contract and bumps policyRevision. Run all
+operator changes through one writer. Keep a backup and inspect the contract
+after a crash, since file replacement and appending the adjacent
+.reviews.jsonl events are separate operations. ScopeExpansionRequested,
+TaskContractAmended and ScopeExpansionResolved records are local. Publishing
+to the Herdr dashboard remains a control-plane task.
 
 ## Read the decisions
 
