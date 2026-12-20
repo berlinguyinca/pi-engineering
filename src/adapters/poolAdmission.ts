@@ -15,6 +15,8 @@ interface Entry extends Job {
   lease?: string;
   jobId?: string;
   heartbeat?: number;
+  progressAt?: number;
+  progressSequence?: number;
 }
 interface State {
   limits: Limits;
@@ -39,7 +41,17 @@ function replay(ledger: Ledger) {
     const { entry, limits } = event.payload as Action;
     if (limits) state.limits = limits;
     if (entry) {
-      state.jobs.set(entry.taskId, entry);
+      const previous = state.jobs.get(entry.taskId);
+      // Older logs only recorded heartbeats. Keep the first timestamp for this lease.
+      state.jobs.set(
+        entry.taskId,
+        entry.status === "running" && entry.progressAt === undefined
+          ? {
+              ...entry,
+              progressAt: previous?.lease === entry.lease ? (previous?.progressAt ?? entry.heartbeat) : entry.heartbeat,
+            }
+          : entry,
+      );
       if (entry.jobId) state.identities.add(entry.jobId);
     }
   }
@@ -60,6 +72,21 @@ export class PoolAdmission {
     const entries = await this.list();
     const before = Date.now() - windowMs;
     return entries.filter((e) => e.status === "running" && (e.heartbeat ?? 0) <= before);
+  }
+  async stalled(windowMs: number, now = Date.now()) {
+    if (!Number.isSafeInteger(windowMs) || windowMs < 1 || !Number.isSafeInteger(now) || now < 0)
+      throw Error("Invalid progress window");
+    return (await this.list()).filter((e) => e.status === "running" && (e.progressAt ?? 0) <= now - windowMs);
+  }
+  progress(taskId: string, lease: string, sequence: number) {
+    if (!Number.isSafeInteger(sequence) || sequence < 1) throw Error("Invalid progress sequence");
+    return this.update("progress", taskId, ({ jobs }) => {
+      const job = jobs.get(taskId);
+      if (!job || job.status !== "running" || job.lease !== lease) return { reason: "stale" };
+      if (sequence <= (job.progressSequence ?? 0)) return { reason: "old-progress" };
+      const now = Date.now();
+      return { entry: { ...job, heartbeat: now, progressAt: now, progressSequence: sequence } };
+    });
   }
   private async update(action: string, taskId: string | undefined, decide: (state: State) => Action) {
     const ledger = await Ledger.create(this.file);
@@ -111,7 +138,18 @@ export class PoolAdmission {
         limits[pool]
       )
         return { reason: "capacity" };
-      return { entry: { ...job, status: "running", lease: randomUUID(), jobId, heartbeat: Date.now() } };
+      const now = Date.now();
+      return {
+        entry: {
+          ...job,
+          status: "running",
+          lease: randomUUID(),
+          jobId,
+          heartbeat: now,
+          progressAt: now,
+          progressSequence: 0,
+        },
+      };
     });
   }
   heartbeat(taskId: string, lease: string) {
