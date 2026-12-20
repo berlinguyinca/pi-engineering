@@ -113,7 +113,7 @@ function check(c: Acceptance, base: string, tree: string) {
     cases,
   };
 }
-function judge(model: string, proof: string) {
+export function judge(model: string, proof: string) {
   const id = randomUUID();
   const cwd = mkdtempSync(join(tmpdir(), "batch-judge-"));
   try {

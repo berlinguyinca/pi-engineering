@@ -15,3 +15,13 @@ test("savings alone cannot qualify a treatment", () => {
   for (const change of [{ tokens: 81 }, { reads: 2 }, { passed: [false, true] }])
     assert.ok(!eligible(base, { ...base, tokens: 50, ...change }));
 });
+
+import { auditTrial, changeNumber } from "../../scripts/token-execution.ts";
+test("edits are limited to a single number in the pinned assignment", () => {
+  assert.equal(changeNumber("a = 1_000;", "a = ", "20"), "a = 20;");
+  for (const n of ["0", "-10", "42;exit()", "2e3", "4\n"]) assert.throws(() => changeNumber("a = 1;", "a = ", n));
+  assert.throws(() => changeNumber("b = 2;", "a = ", "55"));
+});
+test("invalid records cannot enter the token totals", () => {
+  assert.throws(() => auditTrial(JSON.parse("{}")));
+});
