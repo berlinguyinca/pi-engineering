@@ -801,3 +801,4 @@ export type {
 } from "./uieng/rollout.ts";
 
 export * from "./request/index.ts";
+export { openManagedAutoSpec } from "./adapters/managedAutoSpec.ts";
