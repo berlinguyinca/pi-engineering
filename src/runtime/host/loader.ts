@@ -12,6 +12,7 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { cp, mkdir, readdir, readlink, rm, stat, symlink } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { withoutInjectedConfig } from "../../git/gitEnvironment.ts";
@@ -147,6 +148,7 @@ export async function importRuntimeModule(
   entry: string,
   generation: number,
   supported: readonly number[] = HOST_SUPPORTED_RUNTIME_APIS,
+  freshSnapshot = false,
 ): Promise<EngineeringRuntimeModule> {
   const entryPath = resolve(dir, entry);
   if (!entryPath.startsWith(resolve(dir) + sep)) {
@@ -156,7 +158,24 @@ export async function importRuntimeModule(
   url.searchParams.set("generation", String(generation));
   let mod: unknown;
   try {
-    mod = await import(url.href);
+    // Each installed snapshot has a new path. Pi's transpiler therefore misses its
+    // cache for every file. Use native stripping for the bundled erasable TS graph.
+    // Older generations lack the helper and keep Pi's aliases and syntax support.
+    // Use the snapshot's own helper so host installs under node_modules also work.
+    if (
+      // Direct checkouts can be opened by multiple sessions. Native imports would
+      // share their transitive module state despite the entry URL query.
+      freshSnapshot &&
+      process.features.typescript &&
+      process.features.require_module &&
+      entry === "src/runtime/host/runtimeEntry.ts" &&
+      !entryPath.split(sep).includes("node_modules") &&
+      existsSync(join(dirname(entryPath), "nativeImport.ts")) &&
+      existsSync(join(dir, "node_modules", "@earendil-works", "pi-coding-agent"))
+    ) {
+      const native: typeof import("./nativeImport.ts") = createRequire(entryPath)("./nativeImport.ts");
+      mod = await native.importGeneration(url.href);
+    } else mod = await import(url.href);
   } catch (error) {
     throw new RuntimeLoadError("import", `could not import ${entryPath}: ${message(error)}`);
   }
@@ -189,7 +208,7 @@ export async function loadRuntimeSource(
     ? resolve(source.root)
     : await snapshotRuntimeSource(source.root, generationsDir, `g${generation}`, source.snapshotCommit);
   try {
-    const module = await importRuntimeModule(dir, source.entry, generation, supported);
+    const module = await importRuntimeModule(dir, source.entry, generation, supported, !source.direct);
     return { module, dir };
   } catch (error) {
     if (!source.direct) await rm(dir, { recursive: true, force: true }).catch(() => {});
