@@ -15,6 +15,7 @@ import { beginGate } from "../intake/gate.ts";
 import type { Ledger } from "../ledger/Ledger.ts";
 import { scopesOverlap } from "../plan/taskDag.ts";
 import type { WorkerExecutor, WorkerRequest } from "../workers/WorkerExecutor.ts";
+import type { IdleConfig } from "./idleProposal.ts";
 import type {
   EvidencePolicy,
   EvidencePolicyInput,
@@ -480,7 +481,21 @@ export class LedgerRunQueue implements RunQueue {
       options.domainsOf ?? ((request: RunRequest) => this.ledger.getTask(request.taskId)?.scope_paths ?? []);
   }
 
+  private idle?: AbortController;
+  async idleCycle(repo: string, policy: IdleConfig) {
+    if (this.idle || this.waiting.length || this.dispatched.size || this.started.size)
+      return { status: "busy" as const };
+    const idle = new AbortController();
+    this.idle = idle;
+    try {
+      const { idleProposal } = await import("./idleProposal.ts");
+      return await idleProposal(repo, policy, idle.signal);
+    } finally {
+      this.idle = undefined;
+    }
+  }
   enqueue(request: RunRequest, dependencies: string[]): number {
+    this.idle?.abort();
     const entry: QueuedRun = { runId: request.runId, request, dependencies: [...dependencies] };
     this.waiting.push(entry);
     return this.waiting.length - 1;
@@ -500,6 +515,7 @@ export class LedgerRunQueue implements RunQueue {
   }
 
   markStarted(runId: string): void {
+    this.idle?.abort();
     const idx = this.waiting.findIndex((entry) => entry.runId === runId);
     const entry = idx >= 0 ? this.waiting.splice(idx, 1)[0] : this.dispatched.get(runId);
     if (!entry) return;
