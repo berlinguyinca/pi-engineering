@@ -1,3 +1,4 @@
+import { beginGate } from "../intake/gate.ts";
 /**
  * Real backends for the ExecutionBroker, wiring the EXISTING pi-engineering
  * runtime primitives (spec 00 §6: reuse existing engineering/review workflows):
@@ -583,7 +584,9 @@ export function realBackends(opts: RealBackendsOptions) {
     req.signal = input.signal;
     input.signal.addEventListener("abort", markAborted, { once: true });
     try {
+      const gate = beginGate(req.cwd, req.role);
       const result = await opts.worker.run(req);
+      if (result.result.status === "completed") gate.finish();
       const completed = result.result.status === "completed";
       publish({
         kind: "state",

@@ -1,3 +1,4 @@
+import { beginGate } from "../intake/gate.ts";
 /**
  * The planner/worker execution mode (spec §2–§8, §17–§21).
  *
@@ -1183,7 +1184,9 @@ export class PlannerWorkerExecutor {
             limit,
           );
     try {
+      const gate = beginGate(req.cwd, req.role);
       const run = await this.opts.worker.run({ ...req, signal: ctl.signal, onActivity, unboundedInferenceWait: true });
+      if (run.result.status === "completed") gate.finish();
       this.activity.finish(activityId, run.result.status === "completed" ? "completed" : "failed");
       return run;
     } catch (error) {
