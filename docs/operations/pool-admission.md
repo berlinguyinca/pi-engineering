@@ -23,3 +23,19 @@ high frequency polling.
 This library does not authenticate workers, coordinate separate hosts, launch
 jobs or accept proof. Unattended operation requires the Herdr identity and
 capacity bridge and AutoSpec pool integration.
+
+## Distinguishing liveness and progress
+
+After an authenticated, durable task milestone, call
+`progress(taskId, lease, sequence)` with its positive, monotonically
+increasing event number. The controller must verify that the milestone
+represents actual work. Heartbeats, timer ticks, and repeated observations
+of one event do not count. A replacement lease starts a fresh sequence.
+
+Use `stalled(windowMs)` to find running tasks without forward progress.
+A task can appear here even while its heartbeats arrive on time.
+For legacy logs, the initial lease timestamp starts the first window.
+Treat a stalled result as a reason to investigate. Recheck ownership and
+terminate through the authenticated launcher before reporting a loss.
+Neither detector kills processes or releases capacity.
+Use a single controller host clock for each ledger. Clock jumps can skew elapsed time.
