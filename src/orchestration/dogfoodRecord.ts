@@ -17,6 +17,8 @@ export interface DogfoodMissionSummary {
   wallMs: number;
   /** Model-backed executions (agent, review, research): one worker model session each. */
   calls: number;
+  /** In-process chat HTTP attempts, including retries. Excludes subprocesses and preflight. */
+  chatRequests?: number;
   inputTokens: number;
   outputTokens: number;
   model: string | null;

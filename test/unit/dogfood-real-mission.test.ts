@@ -167,3 +167,24 @@ describe("dogfood real mission record", () => {
     }
   });
 });
+
+describe("gateway routing", () => {
+  it("rejects a different origin before probing and never prints the key", async () => {
+    await assert.rejects(
+      exec(process.execPath, [SCRIPT, "--probe-only"], {
+        env: {
+          ...process.env,
+          PI_DOGFOOD_GATEWAY_BASE_URL: "https://wrong.invalid/v1",
+          PI_DOGFOOD_GATEWAY_API_KEY: "private-marker",
+          PI_DOGFOOD_MODEL: "qwen4",
+        },
+      }),
+      (e: { code?: number; stderr?: string }) => {
+        assert.equal(e.code, 2);
+        assert.match(e.stderr ?? "", /approved gateway/);
+        assert.doesNotMatch(e.stderr ?? "", /private-marker/);
+        return true;
+      },
+    );
+  });
+});

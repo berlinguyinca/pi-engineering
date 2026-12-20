@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
+import { missionGateway, observeChatRequests, probeMissionRoute } from "../src/orchestration/missionProbe.ts";
 const exec = promisify(execFile);
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const DEFAULT_TIMEOUT_MS = 30 * 60 * 1000;
@@ -42,7 +43,7 @@ function fail(message: string, code: number): never {
   process.exit(code);
 }
 
-const baseUrl = process.env.PI_DOGFOOD_GATEWAY_BASE_URL?.trim();
+const baseUrl = process.env.PI_DOGFOOD_GATEWAY_BASE_URL?.trim().replace(/\/$/, "");
 const apiKey = process.env.PI_DOGFOOD_GATEWAY_API_KEY?.trim();
 const modelEnv = process.env.PI_DOGFOOD_MODEL?.trim();
 const out = argument("--out");
@@ -59,11 +60,38 @@ if (missing.length > 0 || !baseUrl || !apiKey || !modelEnv) {
     2,
   );
 }
-if (!out) fail("usage: node scripts/dogfood-real-mission.ts --out <file> [--timeout-ms N]", 2);
+const probeOnly = process.argv.includes("--probe-only");
+if (!out && !probeOnly) fail("usage: node scripts/dogfood-real-mission.ts --out <file> [--timeout-ms N]", 2);
 const timeoutMs = Number(argument("--timeout-ms") ?? DEFAULT_TIMEOUT_MS);
 if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) fail("--timeout-ms must be a positive number", 2);
 const modelId = modelEnv.includes("/") ? modelEnv.slice(modelEnv.indexOf("/") + 1) : modelEnv;
 
+if (baseUrl !== missionGateway) fail("Use the approved gateway at https://llm.metabolomics.us/v1", 2);
+if (!modelId.trim()) fail("Model required", 2);
+if (probeOnly || process.argv.includes("--preflight")) {
+  const counter = observeChatRequests();
+  const result = await probeMissionRoute(modelId, apiKey, Math.min(15000, Math.max(1, Math.floor(timeoutMs))));
+  counter.close();
+  console.log(JSON.stringify({ ...result, chatRequests: counter.count() }));
+  if (!result.ready) {
+    delete process.env.PI_DOGFOOD_GATEWAY_API_KEY;
+    if (!probeOnly && out) {
+      const sha = await git(REPO_ROOT, "rev-parse", "HEAD");
+      await write(
+        resolve(out),
+        `${JSON.stringify({
+          kind: "dogfood_mission",
+          sha,
+          missions: [],
+          ranAt: new Date().toISOString(),
+          preflight: result,
+        })}\n`,
+      );
+    }
+    fail("Gateway probe failed before mission setup", 3);
+  }
+  if (probeOnly) process.exit(0);
+}
 // Isolate state BEFORE the runtime modules read the environment.
 const stateRoot = await mkdtemp(join(tmpdir(), "pi-dogfood-state-"));
 process.env.PI_ENGINEERING_STATE_DIR = join(stateRoot, "state");
@@ -169,12 +197,14 @@ async function writeRecord(): Promise<ReturnType<typeof buildDogfoodRecord>> {
   return record;
 }
 
+const requests = observeChatRequests();
 let exitCode = 1;
 try {
   for (const goal of GOALS) {
     const repo = await makeFixture();
     liveRepo = repo;
     const baseSha = await git(repo, "rev-parse", "HEAD");
+    const countBefore = requests.count();
     const started = Date.now();
     const rt = await EngineeringRuntime.open({ cwd: repo, agentDir });
     liveRuntime = rt;
@@ -194,9 +224,10 @@ try {
       fallbackCandidateSha: headNow !== baseSha ? headNow : null,
       fallbackModel: modelEnv,
     });
-    summaries.push(summary);
+    const chatRequests = requests.count() - countBefore;
+    summaries.push({ ...summary, chatRequests });
     console.log(
-      `${summary.status} ${missionId} calls=${summary.calls} in=${summary.inputTokens} out=${summary.outputTokens} ${summary.wallMs}ms: ${goal}`,
+      `${summary.status} ${missionId} sessions=${summary.calls} chatRequests=${chatRequests} in=${summary.inputTokens} out=${summary.outputTokens} ${summary.wallMs}ms: ${goal}`,
     );
     if (summary.status !== "COMPLETE") failedWhy = formatMissionWhy(explainMission(rt.missionStore, missionId));
     await closeRuntime();
@@ -207,6 +238,7 @@ try {
 } catch (error) {
   failedWhy = `dogfood run aborted: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`;
 } finally {
+  requests.close();
   // The record is written on every path, failures included.
   const record = await writeRecord().catch((error) => {
     console.error(`could not write ${out}: ${String(error)}`);

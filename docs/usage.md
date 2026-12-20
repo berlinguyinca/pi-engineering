@@ -1609,29 +1609,28 @@ and prints the `missions why` text of the failed mission. It exits 2 without the
 gateway environment:
 
 ```bash
-PI_DOGFOOD_GATEWAY_BASE_URL=https://gateway.example/v1 \
+PI_DOGFOOD_GATEWAY_BASE_URL=https://llm.metabolomics.us/v1 \
 PI_DOGFOOD_GATEWAY_API_KEY=... \
-PI_DOGFOOD_MODEL=metabolomics/qwen3.8-27b-modality-text-quant-mxfp4 \
-  node scripts/dogfood-real-mission.ts --out dogfood/$(git rev-parse HEAD).json
+PI_DOGFOOD_MODEL=metabolomics/qwen4 \
+  node scripts/dogfood-real-mission.ts --preflight --out dogfood/$(git rev-parse HEAD).json
 ```
 
-`.github/workflows/nightly-dogfood.yml` runs it at 03:00 UTC (and on manual
-dispatch) on a self-hosted runner, uploads the record as an artifact, and on
-success opens a PR (never pushes to main) adding it as
-`docs/roadmap/dogfood/<sha>.json`. Operator steps; nothing is queued until the
-last one:
+Use the approved gateway only. Supply the API key through a protected
+environment. The optional `--preflight` sends one short chat request before
+creating a fixture. A failure exits 3 and writes a failed record with zero
+missions. The probe timeout is capped at 15 seconds. It tests a text response,
+which alone does not establish tool support or adequate capacity.
 
-1. Register a runner that can reach the gateway with labels `self-hosted` and
-   `inferweave`.
-2. Add repository secrets `DOGFOOD_GATEWAY_BASE_URL` and
-   `DOGFOOD_GATEWAY_API_KEY`.
-3. Add repository variable `DOGFOOD_MODEL`.
-4. Optional: add secret `DOGFOOD_PR_TOKEN` (a PAT or GitHub App token) used to
-   push and open the evidence PR. PRs opened with the default `github.token`
-   do not trigger `pull_request` CI, so without it close and reopen the PR to
-   run CI. Either way, enable "Allow GitHub Actions to create and approve pull
-   requests" (Settings > Actions > General).
-5. Add repository variable `DOGFOOD_RUNNER_READY=true`.
+For a standalone route check, replace `--preflight --out FILE` with
+`--probe-only`. This prints status and latency without writing a record.
+For #290 check both qwen3.8-27b and deepseek_v4-flash before scheduling
+paired measurements. A failed check does not change the selected route.
+Keep probes out of measured mission times.
+
+The legacy JSON field `calls` counts model-backed sessions. The new
+`chatRequests` field counts in-process Undici chat POST attempts, including
+retries. Separate processes and other transports are outside this counter.
+Use Woodpecker for CI and keep credentials out of evidence commits.
 
 Roadmap effect: `release_gate.require.real_mission_dogfood: true` (set in
 `docs/roadmap/roadmap.yaml`) makes `roadmap check` demote a `VERIFIED`
