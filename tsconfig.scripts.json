@@ -9,6 +9,14 @@
     "scripts/pi-session-auto-resume.ts",
     "scripts/install-session-auto-resume.ts",
     "scripts/pi-session-report.ts",
-    "scripts/vision-delegation-spike.ts"
+    "scripts/vision-delegation-spike.ts",
+    "scripts/project-dream.ts",
+    "scripts/ledger-batch.ts",
+    "scripts/nightly-proposals.ts",
+    "scripts/batch-proof.ts",
+    "scripts/skill-review.ts",
+    "scripts/token-economy.ts",
+    "scripts/contract-review.ts",
+    "scripts/engineering-gate.ts"
   ]
 }
