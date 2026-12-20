@@ -17,3 +17,24 @@ test("watchdog uses first 01:15 Pacific including the fall clock repeat", () => 
   }
   assert.throws(() => nightWindow("2026-02-30"));
 });
+
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { inspectNight, pacificDay, recordNight } from "../../src/work/nightlyWatchdog.ts";
+test("a missed previous night cannot be backfilled or hidden by redelivery", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "watch-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "observations");
+  const previous = pacificDay(Date.now() - 48 * 60 * 60 * 1000);
+  assert.equal((await inspectNight(path, previous)).status, "missing");
+  const id = await recordNight(path, "r1", "room1");
+  assert.equal(await recordNight(path, "r1", "room1"), id);
+  assert.equal((await inspectNight(path, previous)).status, "missing");
+  await assert.rejects(recordNight(path, "r1", "room2"));
+  await assert.rejects(recordNight(path, "r2", "invalid room"));
+  const alias = join(dir, "alias");
+  symlinkSync(path, alias);
+  await assert.rejects(inspectNight(alias, previous));
+  await assert.rejects(recordNight(alias, "r2", "room2"));
+});
