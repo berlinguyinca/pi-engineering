@@ -4,7 +4,7 @@
  * narrowing, never the parent's own — and the gate is loaded into its session.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -242,4 +242,56 @@ test("PiWorkerExecutor refuses an out-of-scope worker before any model call", as
       else process.env[k] = v;
     }
   }
+});
+
+test("retries reuse unchanged read-only contracts and never replace a running worker's policy", async () => {
+  const f = fixture();
+  const env = {
+    PI_TASK_DISCIPLINE: "enforce_all",
+    PI_TASK_CONTRACT_FILE: f.parentFile,
+    PI_ENGINEERING_STATE_DIR: f.state,
+  };
+  const req = worker(f.worktree);
+  const first = await workerSessionGate(req, f.agentDir, env);
+  assert.ok(first);
+  const handler = first.extensions.extensions[0]!.handlers.get("tool_call")![0]!;
+  const path = join(f.state, "task-discipline", "other-worker", "task-contract.json");
+  const decision = (await handler(
+    { toolName: "write", toolCallId: "policy-guard", input: { path, content: "x" } } as never,
+    { cwd: f.worktree } as never,
+  )) as { block?: boolean; reason?: string } | undefined;
+  assert.equal(decision?.block, true);
+  assert.match(decision?.reason ?? "", /write\.protected/);
+  const bytes = readFileSync(first.file, "utf8");
+  const retry = await workerSessionGate(req, f.agentDir, env);
+  assert.equal(retry?.file, first.file);
+  const parent = JSON.parse(readFileSync(f.parentFile, "utf8"));
+  writeFileSync(f.parentFile, JSON.stringify({ ...parent, policyRevision: parent.policyRevision + 1 }));
+  const revised = await workerSessionGate(req, f.agentDir, env);
+  assert.ok(revised);
+  assert.notEqual(revised.file, first.file);
+  assert.equal(readFileSync(first.file, "utf8"), bytes);
+  assert.equal(new FileContractProvider(revised.file).current().policyRevision, parent.policyRevision + 1);
+});
+
+test("worker publication refuses a preexisting writable policy or different bytes", () => {
+  const f = fixture();
+  const child = childContractForWorker(f.parent, worker(f.worktree));
+  chmodSync(f.state, 0o700);
+  const file = join(f.state, "existing.json");
+  materializeWorkerContract(child, file);
+  assert.throws(() => materializeWorkerContract({ ...child, policyRevision: 4 }, file), WorkerScopeError);
+  const copy = join(f.state, "writable.json");
+  writeFileSync(copy, readFileSync(file), { mode: 0o600 });
+  assert.throws(() => materializeWorkerContract(child, copy), WorkerScopeError);
+});
+
+test("worker launch refuses a shared policy directory", () => {
+  const f = fixture();
+  const child = childContractForWorker(f.parent, worker(f.worktree));
+  const file = join(f.state, "shared", "contract.json");
+  mkdirSync(join(f.state, "shared"), { mode: 0o755 });
+  chmodSync(join(f.state, "shared"), 0o755);
+  assert.throws(() => materializeWorkerContract(child, file), WorkerScopeError);
+  assert.equal(existsSync(file), false);
 });
