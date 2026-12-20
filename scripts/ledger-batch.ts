@@ -9,6 +9,7 @@ if (action === "start") {
   for (const signal of ["SIGTERM", "SIGINT"] as const) process.once(signal, () => controller.abort());
   const handles = await dispatchBatch({
     signal: controller.signal,
+    proof: process.env.PI_BATCH_PROOF ? JSON.parse(readFileSync(process.env.PI_BATCH_PROOF, "utf8")) : undefined,
     batch,
     repo,
     tasks: JSON.parse(readFileSync(file!, "utf8")),

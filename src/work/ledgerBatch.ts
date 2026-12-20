@@ -42,7 +42,7 @@ export function validateBatch(tasks: BatchTask[]) {
 function git(cwd: string, ...args: string[]) {
   return safeGitSyncOut(args, { cwd, trust: "strict" }).trim();
 }
-function layout(repo: string, batch: string) {
+export function layout(repo: string, batch: string) {
   if (!valid(batch)) throw Error("Invalid batch ID");
   const cwd = realpathSync(repo);
   const common = resolve(cwd, git(cwd, "rev-parse", "--git-common-dir"));
@@ -71,13 +71,15 @@ export function processRunner(command: string, args: string[]): RunBackendRunner
   };
 }
 interface Dispatch {
+  proof?: unknown;
   repo: string;
   batch: string;
   tasks: BatchTask[];
   backend: RunBackendRunner;
   signal?: AbortSignal;
 }
-export async function dispatchBatch({ repo, batch, tasks, backend, signal }: Dispatch): Promise<RunHandle[]> {
+export async function dispatchBatch({ proof, repo, batch, tasks, backend, signal }: Dispatch): Promise<RunHandle[]> {
+  const policy = proof === undefined ? undefined : (await import("./batchProof.ts")).proofPolicy(proof);
   validateBatch(tasks);
   tasks = structuredClone(tasks);
   signal?.throwIfAborted();
@@ -94,6 +96,7 @@ export async function dispatchBatch({ repo, batch, tasks, backend, signal }: Dis
     {
       batch,
       head,
+      proof: policy,
       coordinator: currentProcessIdentity(),
       tasks: tasks.map(({ id, owner, task }) => ({ id, owner, task: redactSecrets(task) })),
     },
@@ -134,7 +137,9 @@ export async function observeBatch(repo: string, batch: string) {
   return tasks.map(({ id, owner }) => {
     const { path, branch } = location(dir, batch, id);
     const run = events.filter((e) => e.run_id === `${batch}:${id}`);
-    const last = run.at(-1);
+    const proofs = run.filter((e) => e.type === "verification.completed").map((e) => e.payload);
+    const proof = proofs.at(-1);
+    const last = run.filter((e) => e.type.startsWith("agent.")).at(-1);
     let tree = "missing";
     if (existsSync(path)) {
       try {
@@ -152,7 +157,11 @@ export async function observeBatch(repo: string, batch: string) {
       last?.type === "agent.failed"
         ? "blocked"
         : last?.type === "agent.completed"
-          ? "awaiting-proof"
+          ? proof?.status === "escalated"
+            ? "escalated"
+            : proof?.status === "passed" && tree === "clean" && git(path, "rev-parse", "HEAD") === proof.head
+              ? "done"
+              : "awaiting-proof"
           : coordinator === "unknown"
             ? "unknown"
             : coordinator === "dead"
@@ -164,6 +173,7 @@ export async function observeBatch(repo: string, batch: string) {
       id,
       owner,
       status,
+      proofs,
       dispatchedAt: plan.timestamp,
       worktree: path,
       branch,
