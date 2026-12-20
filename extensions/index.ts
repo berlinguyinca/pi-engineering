@@ -3201,7 +3201,7 @@ ${RECOVERY_PROMPT}`;
   // terminal cancels nothing. `/mission attach` is deliberately NOT added: /mission takes a free-form request.
   pi.registerCommand("room", {
     description:
-      "Herdr room: /room shows the project tree, agents and attention inbox with a link to the full graph; /room say <text>; /room assign <agent> <text>; /room rooms. Needs the herdr: block in engineering.yaml.",
+      "Herdr room: /room shows the project tree, agents and attention inbox with a link to the full graph; /room log shows history. Use AGAR for chat. /room assign <agent> <text>; /room rooms. Needs the herdr: block in engineering.yaml.",
     handler: async (args, ctx) => {
       const out = await runRoomCommand(args, { agentDir: getAgentDir() });
       ctx.ui.notify(out.text, out.level);

@@ -2192,8 +2192,10 @@ The `pending` column marks `restart` (a host restart is pending) and `herdr` (a 
 
 `/room` is a thin client over Herdr's authenticated collaboration API, using only the `herdr:` block above (`url`,
 `api_key_file`, `room_id`; the key is sent as `Authorization: Bearer` and never printed). `/room` shows the compact
-project tree, agents and attention inbox plus the link to the full lineage graph in Herdr; `/room say <text>` and
-`/room assign <agent> <text>` carry an idempotency key, so a retry cannot double-post. Put `--room <id>` first (`/room --room other say hi`) to use another
+project tree, agents and attention inbox plus the link to the full lineage graph in Herdr.
+Use AGAR for chat. The old `/room say` command only displays local guidance. It sends nothing.
+`/room assign <agent> <text>` uses an idempotency key to prevent duplicate tasks on retry.
+Put `--room <id>` first (`/room --room other log`) to select another
 room. The wire contract was verified against a real Herdr control plane; see `docs/integration/herdr-room-wire-contract.md`
 (the key must be a collaboration user token, not an ingest key). `/mission attach` is not provided: `/mission` takes a free-form request.
 
