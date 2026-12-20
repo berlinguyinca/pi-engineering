@@ -28,6 +28,7 @@ test(
         "/bin/sh",
         "-ec",
         `test -z "$HOST_CREDENTIAL"
+test ! -e /usr/local
 test ! -r '${secret}'
 test -r /opt/config/models.json
 if echo changed > '${secret}'; then exit 2; fi
