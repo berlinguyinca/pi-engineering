@@ -13,6 +13,7 @@ import {
   runHerdrCommand,
 } from "../src/runtime/herdr/herdrUpdateCommand.ts";
 import { runRoomCommand } from "../src/runtime/herdr/roomClient.ts";
+import registerInteractiveSkills from "../src/skillpack/interactiveSkills.ts";
 import { formatMissionActivity } from "../src/status/missionActivity.ts";
 import { formatMissionInspection, missionActivityAge } from "../src/tools/missionReport.ts";
 
@@ -1197,6 +1198,7 @@ export default function (pi: ExtensionAPI) {
       }),
     ]),
   );
+  registerInteractiveSkills(pi);
   pi.registerCommand("engineering-tools", {
     description: "Show or switch which engineering tools the model sees: lean (default) | all | status.",
     getArgumentCompletions: (prefix: string) =>
