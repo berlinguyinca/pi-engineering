@@ -14,7 +14,7 @@ import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { Readable } from "node:stream";
-import { allowedRequest, sandboxArgs } from "../src/workers/headlessSandbox.ts";
+import { allowedRequest, completionTracker, sandboxArgs } from "../src/workers/headlessSandbox.ts";
 
 const endpoint = "https://llm.metabolomics.us/v1";
 const [expected, prompt, ...files] = process.argv.slice(2);
@@ -35,6 +35,10 @@ function credential(): string {
 }
 const key = credential();
 const model = "qwen4";
+const stop = new AbortController();
+const cancel = () => stop.abort();
+process.on("SIGTERM", cancel);
+process.on("SIGINT", cancel);
 const work = mkdtempSync(join(realpathSync(tmpdir()), "pi-proposal-"));
 try {
   let bytes = 0;
@@ -62,8 +66,8 @@ try {
 const bridge = mkdtempSync(join(tmpdir(), "pi-gateway-"));
 let remaining = 24;
 let busy = false;
-let completedResponses = 0;
-const stop = new AbortController();
+let completedResponse = false;
+
 const broker = createServer(async (req, res) => {
   if (busy) {
     res.writeHead(429).end();
@@ -99,8 +103,9 @@ const broker = createServer(async (req, res) => {
     }
     res.writeHead(200, { "content-type": "text/event-stream" });
     const stream = Readable.fromWeb(result.body);
-    res.once("finish", () => {
-      if (stream.readableEnded) completedResponses++;
+    const tracker = completionTracker();
+    stream.on("data", (chunk: Buffer) => {
+      if (tracker(chunk.toString("utf8"))) completedResponse = true;
     });
     stream.on("error", () => res.destroy()).pipe(res);
   } catch {
@@ -161,6 +166,9 @@ try {
     ],
     { stdio: ["ignore", "pipe", "pipe"] },
   );
+  const terminate = () => child.kill("SIGKILL");
+  if (stop.signal.aborted) terminate();
+  else stop.signal.addEventListener("abort", terminate, { once: true });
   let output = "";
   let errors = "";
   child.stdout.setEncoding("utf8").on("data", (s: string) => {
@@ -170,12 +178,20 @@ try {
     errors = (errors + s).slice(-4096);
   });
   const [status] = await once(child, "close");
+  stop.signal.removeEventListener("abort", terminate);
   const clean = (text: string) => text.replace(/[\p{Cc}\p{Cf}]/gu, (c) => (c === "\n" ? c : ""));
-  if (status !== 0 || output.trimEnd().split("\n").at(-1) !== expected || completedResponses === 0) {
-    console.error(clean(errors), "Worker failed or output did not match");
+  if (status !== 0 || output.trimEnd().split("\n").at(-1) !== expected || !completedResponse) {
+    console.error(clean(errors), "Worker failed or output did not match", {
+      status,
+      completedResponse,
+      chars: output.length,
+      markerPresent: output.includes(expected),
+    });
     process.exitCode = 1;
   } else console.log(clean(output));
 } finally {
+  process.off("SIGTERM", cancel);
+  process.off("SIGINT", cancel);
   stop.abort();
   rmSync(work, { recursive: true, force: true });
   broker.close();

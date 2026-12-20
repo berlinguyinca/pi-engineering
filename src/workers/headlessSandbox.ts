@@ -149,3 +149,26 @@ export function allowedRequest(body: unknown, model: string) {
     max_tokens: 4096,
   };
 }
+
+// Pi can close the socket on finish_reason before the HTTP response emits finish.
+export function completionTracker() {
+  let partial = "";
+  return (chunk: string) => {
+    const lines = (partial + chunk).split("\n");
+    partial = lines.pop() ?? "";
+    if (partial.length > 1024 * 1024) partial = "";
+    return lines.some((line) => {
+      if (!line.startsWith("data:")) return false;
+      try {
+        const event: unknown = JSON.parse(line.slice(5));
+        return (
+          object(event) &&
+          Array.isArray(event.choices) &&
+          event.choices.some((c) => object(c) && c.finish_reason === "stop")
+        );
+      } catch {
+        return false;
+      }
+    });
+  };
+}
