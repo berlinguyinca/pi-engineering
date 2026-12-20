@@ -13,25 +13,20 @@ pi install /absolute/path/to/pi-engineering-runtime
 
 ### Loading one runtime per session
 
-Pi's tool namespace is global, and it checks name uniqueness **after** an
-extension finishes loading. A second copy of this runtime — the installed
-package plus a checkout passed with `--extension`, or two checkouts — therefore
-cannot be caught from inside the extension: `pi.registerTool()` accepts the
-registration, and the load fails afterwards with
-`Tool "ledger_read" conflicts with <the other path>`.
+An installed release with a current version and its host share a single command owner.
+If Pi discovers both the package entry and the host entry, the first starts the host
+and the second skips registration. Run `/pie status` or `/engineering version` to
+see the host directory, the source of `/update` and any duplicate registration.
+Use `/pie update --check` to reach the host directly when an older package or
+another extension also declares `/update`.
 
-Load exactly one runtime per session. When developing against a checkout:
+Pi checks tool names after registration. Older releases and independent source
+checkouts can still collide and produce `Tool "ledger_read" conflicts with <the other path>`.
+Load just one copy. To work on a checkout in isolation, run
 
 ```bash
 pi --no-extensions --extension /absolute/path/to/checkout/extensions/index.ts
 ```
-
-The error names the copy that lost the race, not a broken install. The copy that
-registered first serves the tools; the other keeps its commands that do not
-collide. Nothing in this package can change that outcome — the tolerance in
-`src/tools/registration.ts` and `src/runtime/host/piBridge.ts` covers hosts that
-reject a name synchronously (a generation handover mid-session), which is the
-case the runtime can actually handle.
 
 A generation handover is not a second copy. The previous generation's tools stay
 in Pi's registry, the first registration wins, and the incoming generation

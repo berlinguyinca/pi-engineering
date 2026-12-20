@@ -353,6 +353,8 @@ export class EngineeringHostExtension {
   recovery: RecoveryOutcome | undefined;
   readonly updates: UpdateManager;
   private readonly sourceCache: SourceCache;
+  private duplicateEntry = false;
+  private releaseOwner?: () => void;
   private bridgeRef: RuntimeUpdateBridge | undefined;
   private pi: ExtensionAPI | undefined;
   private readonly hostCommit: string | null;
@@ -521,6 +523,13 @@ export class EngineeringHostExtension {
       this.telemetry.emit("runtime.health.failed", { failure_reason: this.startupFallback });
     }
     await this.repairPointersAfterStart(result.ok ? host.activeGeneration()?.source : undefined);
+    // Pi loads extensions sequentially and delivers bus events synchronously within one session.
+    this.releaseOwner = pi.events?.on?.("pi-engineering:command-owner", (query) => {
+      if (query && typeof query === "object" && "owned" in query && query.owned === false) {
+        query.owned = true;
+        this.duplicateEntry = true;
+      }
+    });
     this.unpublish = publishRuntimeStatus(this, (now) => this.panelLines(now));
     host.bridge.onHostEvent("session_start", (_event, ctx) => this.onSessionStart(ctx as Ctx));
     host.bridge.onHostEvent("session_shutdown", () => this.dispose());
@@ -546,6 +555,7 @@ export class EngineeringHostExtension {
 
   /** Host shutdown: stop the update checker, let a running check finish, stop publishing panel status. */
   async dispose(): Promise<void> {
+    this.releaseOwner?.();
     this.withdrawBridge();
     if (this.checkTimer) clearTimeout(this.checkTimer);
     this.checkTimer = undefined;
@@ -1215,9 +1225,12 @@ export class EngineeringHostExtension {
         );
       }
       case "version":
-        return notify(ctx, this.versionText(await this.memoryPreflightLines()));
+        return notify(
+          ctx,
+          [this.versionText(await this.memoryPreflightLines()), ...this.commandOwnerLines()].join("\n"),
+        );
       case "status":
-        return notify(ctx, this.panelLines(Date.now()).join("\n"));
+        return notify(ctx, [...this.panelLines(Date.now()), ...this.commandOwnerLines()].join("\n"));
       default: {
         // Subcommands owned by the runtime generation (if it provides /engineering).
         const generation = host.activeGeneration()?.generation;
@@ -1598,6 +1611,16 @@ export class EngineeringHostExtension {
     } finally {
       if (!handedOver) lock.release();
     }
+  }
+
+  private commandOwnerLines(): string[] {
+    const lines = [`Command host: ${this.config.packageRoot}`];
+    if (this.duplicateEntry) lines.push("Duplicate package entry suppressed. The runtime host owns the commands.");
+    const owners =
+      this.pi?.getCommands?.().filter((c) => c.source === "extension" && /^update(?::\d+)?$/.test(c.name)) ?? [];
+    if (owners.length > 1) lines.push("Duplicate /update registrations. Use /pie update for the host updater.");
+    for (const owner of owners) lines.push(`/${owner.name} from ${owner.sourceInfo.path}`);
+    return lines;
   }
 
   /** The Runtime/Update section of the Engineering panel (spec §44). */

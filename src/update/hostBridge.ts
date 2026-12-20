@@ -57,7 +57,9 @@ export interface RuntimeUpdateBridge {
   apply(report?: (line: string) => void): Promise<RuntimeUpdateApplyReport>;
 }
 
-let bridge: RuntimeUpdateBridge | undefined;
+// Every generation imports its own copy of this file. Share the host's slot, just as runtimeStatus does.
+const SLOT = Symbol.for("pi-engineering.update-bridge.v1");
+type Globals = typeof globalThis & { [SLOT]?: RuntimeUpdateBridge };
 
 /**
  * Publish (or withdraw) the bridge. Called by the runtime host at install and
@@ -65,10 +67,11 @@ let bridge: RuntimeUpdateBridge | undefined;
  * new Host, and the newest one is the one that owns activation.
  */
 export function setRuntimeUpdateBridge(next: RuntimeUpdateBridge | undefined): void {
-  bridge = next;
+  if (next) (globalThis as Globals)[SLOT] = next;
+  else delete (globalThis as Globals)[SLOT];
 }
 
 /** The bridge currently installed, if any. */
 export function runtimeUpdateBridge(): RuntimeUpdateBridge | undefined {
-  return bridge;
+  return (globalThis as Globals)[SLOT];
 }
