@@ -20,3 +20,5 @@ npx playwright test test/e2e/nightly-worker.spec.ts
 ```
 
 Run on a provisioned Linux worker. Check that the Bubblewrap test actually ran. It attempts writes to a private host file, the mounted provider config and the input directory, then verifies that only scratch writes succeeded. The live test generates an unpredictable value in an explicit file, runs Pi through the gateway and verifies the returned text independently. It requires gateway access.
+
+On a Linux runner that rejects even an independent minimal Bubblewrap bind probe with EINVAL, the integration test requires the worker to fail at that same mount before the shell emits its start marker. This is a refusal test only. Verify successful isolation and the live gateway challenge on a capable host before deploying the worker.
