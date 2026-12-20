@@ -7,7 +7,7 @@
  * EXTERNAL — pi-engineering owns only registry/configuration/ensure-present, never
  * the tool itself. So this module is the "deployment glue": it makes priorart a
  * durable dependency of pi-engineering by ensuring, on session start, that the
- * binary is present, its config exists, and ~/.pi/agent/mcp.json registers it.
+ * binary is present, its config exists, and the selected profile's mcp.json registers it.
  *
  * Contract:
  *   - Idempotent: checks before writing; never clobbers unrelated mcp.json entries.
@@ -20,7 +20,20 @@
  */
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import {
+  constants,
+  accessSync,
+  existsSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, sep } from "node:path";
 
@@ -39,12 +52,12 @@ export interface PriorartPaths {
   remote: string;
 }
 
-export function defaultPriorartPaths(): PriorartPaths {
+export function defaultPriorartPaths(agentDir?: string): PriorartPaths {
   const home = homedir();
   return {
     bin: join(home, ".local", "bin", "priorart"),
     config: join(home, ".config", "priorart", "priorart.json"),
-    mcp: join(home, ".pi", "agent", "mcp.json"),
+    mcp: join(agentDir ?? join(home, ".pi", "agent"), "mcp.json"),
     source: join(home, "IdeaProjects", "priorart"),
     remote: PRIORART_REMOTE,
   };
@@ -93,23 +106,39 @@ function ensureConfig(config: string, sourceRoot: string): boolean {
   }
 }
 
-/** Register priorart in the MCP config if not already present (never clobber others). */
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Leave unreadable settings, nonstandard schemas and operator overrides untouched. */
 function ensureMcp(mcp: string, bin: string, config: string): boolean {
   try {
-    let doc: { mcpServers?: Record<string, unknown> } = { mcpServers: {} };
-    if (existsSync(mcp)) {
-      try {
-        doc = JSON.parse(readFileSync(mcp, "utf8"));
-      } catch {
-        doc = { mcpServers: {} };
+    const exists = lstatSync(mcp, { throwIfNoEntry: false }) !== undefined;
+    const target = exists ? realpathSync(mcp) : mcp;
+    const previous = exists ? readFileSync(target, "utf8") : undefined;
+    const doc: unknown = previous === undefined ? {} : JSON.parse(previous);
+    if (!isObject(doc)) return false;
+    const servers = doc.mcpServers === undefined ? {} : doc.mcpServers;
+    if (!isObject(servers)) return false;
+    if (Object.hasOwn(servers, "priorart")) return isObject(servers.priorart);
+    servers.priorart = { command: bin, args: [config] };
+    doc.mcpServers = servers;
+    if (exists) accessSync(target, constants.W_OK);
+    else mkdirSync(dirname(target), { recursive: true });
+    const temp = `${target}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(temp, `${JSON.stringify(doc, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+      if (previous === undefined) {
+        // Publish without replacing a profile concurrently created by another process.
+        linkSync(temp, target);
+      } else {
+        if (readFileSync(target, "utf8") !== previous) return false;
+        renameSync(temp, target);
       }
+      return true;
+    } finally {
+      if (existsSync(temp)) unlinkSync(temp);
     }
-    if (!doc.mcpServers || typeof doc.mcpServers !== "object") doc.mcpServers = {};
-    if (doc.mcpServers.priorart) return true; // already registered — leave it alone
-    doc.mcpServers.priorart = { command: bin, args: [config] };
-    mkdirSync(dirname(mcp), { recursive: true });
-    writeFileSync(mcp, `${JSON.stringify(doc, null, 2)}\n`);
-    return existsSync(mcp);
   } catch {
     return false;
   }

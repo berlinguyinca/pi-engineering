@@ -114,7 +114,7 @@ import { LedgerFeeder } from "../src/panel/feeders/LedgerFeeder.ts";
 import { DEFAULT_WORKSPACE_TTL_MS, WorkspaceFeeder } from "../src/panel/feeders/WorkspaceFeeder.ts";
 import { PanelRefreshLoop } from "../src/panel/refreshLoop.ts";
 import { registerPlannerWorker } from "../src/plannerWorker/extension.ts";
-import { ensurePriorart } from "../src/platform/priorartDependency.ts";
+import { defaultPriorartPaths, ensurePriorart } from "../src/platform/priorartDependency.ts";
 import { redactSecrets } from "../src/platform/redact.ts";
 import { registerRemoteDockerGuidance } from "../src/remoteDocker/guidance.ts";
 import { resolveRequestBodyBudgetConfig } from "../src/request/bodyBudget.ts";
@@ -890,7 +890,7 @@ export function registerEngineering(pi: ExtensionAPI) {
   if (typeof pi.on === "function") {
     pi.on("session_start", () => {
       try {
-        ensurePriorart();
+        ensurePriorart(defaultPriorartPaths(getAgentDir()));
       } catch {
         /* never break pi startup */
       }

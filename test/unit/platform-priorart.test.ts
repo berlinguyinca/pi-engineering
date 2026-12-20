@@ -189,3 +189,30 @@ describe("priorartDependency", () => {
     }
   });
 });
+
+describe("MCP configuration safety", () => {
+  for (const original of [
+    '{"mcpServers":{"other":',
+    "[]",
+    "null",
+    '{"mcpServers":null}',
+    '{"mcpServers":[]}',
+    '{"mcpServers":"other"}',
+    '{"mcpServers":{"priorart":false}}',
+  ]) {
+    it(`preserves invalid or explicitly disabled registrations: ${original}`, () => {
+      const { dir, paths } = makeSandbox();
+      try {
+        writeFileSync(paths.mcp, original);
+        const result = ensurePriorart(paths, NO_REBUILD);
+        assert.equal(readFileSync(paths.mcp, "utf8"), original);
+        assert.equal(result.mcpRegistered, false);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+  it("targets the selected Pi profile", () => {
+    assert.equal(defaultPriorartPaths("/custom/profile").mcp, "/custom/profile/mcp.json");
+  });
+});
