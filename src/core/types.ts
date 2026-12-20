@@ -22,6 +22,7 @@ export type EventType =
   | "task.failed"
   | "task.updated"
   | "batch.dispatched"
+  | "pool.admission"
   | "agent.started"
   | "agent.completed"
   | "agent.failed"
