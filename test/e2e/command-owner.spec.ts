@@ -45,6 +45,7 @@ for (const first of ["package", "host"]) {
           PI_CODING_AGENT_DIR: join(cwd, "agent"),
           PI_ENGINEERING_HOME: root,
           PI_SELF_UPDATE: "off",
+          PI_ENGINEERING_PRIORART_REBUILD: "0",
           PI_ENGINEERING_UPDATE_CHECK: "0",
           PI_ENGINEERING_AUTO_RELOAD: "0",
         },
