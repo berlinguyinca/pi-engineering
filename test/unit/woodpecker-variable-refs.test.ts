@@ -146,3 +146,11 @@ test("the real OMP shards do not wait on the shared browser installation lock", 
     assert.match(source, /scripts\/ci\/omp-real-tests\.sh/);
   }
 });
+
+test("coverage installs its pinned Chromium into its own workspace", async () => {
+  const source = await readFile(join(PIPELINE_DIR, "test-coverage.yaml"), "utf8");
+  assert.doesNotMatch(source, /pe-playwright\.lock|npx playwright install/);
+  assert.match(source, /&browsers "0"/);
+  assert.equal(source.match(/PLAYWRIGHT_BROWSERS_PATH: \*browsers/g)?.length, 2);
+  assert.match(source, /node_modules\/\.bin\/playwright install chromium/);
+});
