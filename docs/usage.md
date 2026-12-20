@@ -677,6 +677,22 @@ The runtime ships a `subagent` tool for delegating work to child `pi` processes 
 - **Governance:** every child runs with `--no-extensions` and `PI_MISSION_DEPTH=1` (no nested runtime or mission custody), holds a shared gateway admission slot for its lifetime, and re-emits its tool calls as `subagents:tool_call` events for the InspectorFeed. Aborting the tool call SIGTERMs the child (SIGKILL after 5 s); aborting while the child is still queued for admission returns at once and never leaks the slot. A model from a provider this runtime registers in code (e.g. `inferweave/…`, absent in a `--no-extensions` child) is dropped from the child's `--model` flag, so the child falls back to its own default model instead of failing.
 - **Registration:** the tool goes through the same collision-tolerant core registration as everything else; if you have also installed the upstream example as a separate extension, this copy is skipped with a notice (or vice versa) instead of failing session load.
 
+## Interactive skills and plugins
+
+Keep each trusted skill in its own directory, for example `.claude/skills/review/SKILL.md`.
+Use YAML frontmatter with `name: review` and a short `description`. Keep references and scripts beside the skill.
+Pi lists the description and file location in the prompt. Selecting `/skill:review check this change`
+expands the body into the session transcript with its name and location. Loading a skill does not execute its scripts.
+Review instructions and bundled files before trusting a new source.
+
+Pi discovers native skills under `.pi/skills` and the agent's `skills` directory.
+Start `pi --engineering-claude-skills project` to include the current project's `.claude/skills`,
+use `user` for `~/.claude/skills`, or `both` for project followed by user.
+Pi keeps the first definition of each name. Existing native and already loaded plugin skills take precedence over these added paths.
+Use `/engineering-skills` to list active commands and their winning paths, or `/engineering-skills review` to filter by name.
+Use `/reload` after installing a skill. The CLI's `--no-skills` disables the additional directories.
+Worker isolation and verified worker packs are unchanged.
+
 ## Lean tool set (`PI_ENGINEERING_TOOLS`)
 
 Every active tool's declaration (name, description, schema) is resent on every request, so the model sees only the engineering tools that earn that cost. `PI_ENGINEERING_TOOLS=lean` (default) declares `ledger_claim` and `ledger_evidence` (the claim count rule demands an `EVID-` id, and `ledger_evidence` is the only tool that mints one). `ledger_read`, `artifact_read`, `repo_search`, `symbol`, `tests_for` and `subagent` stay registered with exposure `deferred`: not declared, but callable from `codemode` scripts (`searchTools()`, `describeTool()`, `tools.<name>()`) and findable by pi's `tool_search`. `PI_ENGINEERING_TOOLS=all` declares all of them; `/engineering-tools all|lean|status` switches the running session. Only this extension's tools are ever changed; pi's own and other extensions' tools are left as they are. Mission worker sessions always get the full set.

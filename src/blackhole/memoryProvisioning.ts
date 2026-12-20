@@ -30,7 +30,7 @@ import { makeRunner } from "./hindsightRunner.ts";
  *
  * The two answers an operator acts on are kept apart:
  *   `fail`  — retrying will not fix this. Missing binary, unusable config, refused
- *             credential, missing bank. Sets `provisioningGap`.
+ *             credential, missing bank. Only provisioning failures set `provisioningGap`.
  *   `warn`  — the check learned nothing, including nothing about the host being
  *             broken. A slow host is therefore never reported as an unprovisioned
  *             one, and a host that has `herdr-memory` but not the `herdr-eng`
@@ -83,7 +83,7 @@ export const PREFLIGHT_CHECK_ORDER = [
   "bank",
 ] as const;
 
-/** The runbook section that fixes every `fail` this module can produce. */
+/** The runbook section that fixes every provisioning failure this module can produce. */
 export const PROVISIONING_RUNBOOK = "docs/integration/HINDSIGHT-MEMORY-STATUS.md";
 
 export interface PreflightConfig {
@@ -164,12 +164,18 @@ export async function runProvisioningChecks(config: PreflightConfig): Promise<Pr
       `preflight stopped at its ${String(config.deadlineMs)} ms ceiling — the checks that did not run learned nothing`,
       Date.now(),
     );
-    return finish(checks);
+    return provisioningReport(checks);
   };
 
   // 1. Is the client the runtime will spawn even here, and what does it say it is?
   let beganAt = Date.now();
-  const version = await call(run, config.cli, ["--version"], config.timeoutMs);
+  // Zero retains the initial client probe. Never pass zero to execFile (it disables the timeout).
+  const remaining = () =>
+    config.deadlineMs === undefined || config.deadlineMs === 0
+      ? config.timeoutMs
+      : Math.max(1, Math.min(config.timeoutMs, config.deadlineMs - (Date.now() - startedAt)));
+  let timeoutMs = remaining();
+  const version = await call(run, config.cli, ["--version"], timeoutMs);
   if (version.missing) {
     add(
       "client",
@@ -177,7 +183,7 @@ export async function runProvisioningChecks(config: PreflightConfig): Promise<Pr
       `herdr-memory is not installed on this host — install the pinned client (see ${PROVISIONING_RUNBOOK})`,
       beganAt,
     );
-    return finish(checks);
+    return provisioningReport(checks);
   }
   if (version.timedOut) {
     // Present but wedged: `--version` is local and answers in milliseconds, so a client that will not answer it
@@ -186,16 +192,16 @@ export async function runProvisioningChecks(config: PreflightConfig): Promise<Pr
     add(
       "client",
       "warn",
-      `herdr-memory did not answer --version within ${config.timeoutMs} ms — the client is present but not answering, and nothing else could be checked`,
+      `herdr-memory did not answer --version within ${timeoutMs} ms — the client is present but not answering, and nothing else could be checked`,
       beganAt,
     );
-    return finish(checks);
+    return provisioningReport(checks);
   }
   const client = text(version.json?.client);
   const contract = typeof version.json?.contract === "number" ? version.json.contract : null;
   if (!client || contract === null) {
     add("client", "fail", "herdr-memory answered --version with unreadable output", beganAt);
-    return finish(checks);
+    return provisioningReport(checks);
   }
   // Reported, never asserted: the pin lives in the install script, not here.
   add("client", "ok", `client ${client} (contract ${contract})`, beganAt);
@@ -203,10 +209,11 @@ export async function runProvisioningChecks(config: PreflightConfig): Promise<Pr
   // 2. Does the CLI's own config parse? This is the check nothing used to call.
   if (outOfBudget()) return budgetLine();
   beganAt = Date.now();
-  const validated = await call(run, config.cli, ["validate-config"], config.timeoutMs);
+  timeoutMs = remaining();
+  const validated = await call(run, config.cli, ["validate-config"], timeoutMs);
   const valid = boolean(validated.json?.valid);
   if (validated.timedOut) {
-    add("config", "warn", `validate-config did not finish within ${config.timeoutMs} ms`, beganAt);
+    add("config", "warn", `validate-config did not finish within ${timeoutMs} ms`, beganAt);
   } else if (valid === true) {
     add("config", "ok", `configuration valid (contract ${String(validated.json?.contract ?? "unknown")})`, beganAt);
   } else {
@@ -225,9 +232,10 @@ export async function runProvisioningChecks(config: PreflightConfig): Promise<Pr
   //    signal; `unknown` means doctor could not tell, which is never evidence of a gap.
   if (outOfBudget()) return budgetLine();
   beganAt = Date.now();
+  timeoutMs = remaining();
   const doctor = await (config.doctor ?? ((opts) => runMemoryPreflight(opts)))({
     harness: config.harness ?? "pi",
-    timeoutMs: config.timeoutMs,
+    timeoutMs,
   });
   if (!doctor.available) {
     // `not-installed` here means the *wrapper* is absent, not the client — step 1 already proved the client
@@ -262,17 +270,18 @@ export async function runProvisioningChecks(config: PreflightConfig): Promise<Pr
   for (const scope of config.scopes) {
     if (outOfBudget()) return budgetLine();
     beganAt = Date.now();
+    timeoutMs = remaining();
     const listing = await call(
       run,
       config.cli,
       ["documents", "--kind", "fact", "--scope", scope, "--limit", "1", "--offset", "0"],
-      config.timeoutMs,
+      timeoutMs,
     );
     if (listing.timedOut) {
       add(
         `bank:${scope}`,
         "warn",
-        `reading scope ${scope} timed out after ${config.timeoutMs} ms — a slow read, not a missing bank`,
+        `reading scope ${scope} timed out after ${timeoutMs} ms — a slow read, not a missing bank`,
         beganAt,
       );
       continue;
@@ -308,13 +317,13 @@ export async function runProvisioningChecks(config: PreflightConfig): Promise<Pr
     add(`bank:${scope}`, "ok", `${bank} resolves (${total} record(s))`, beganAt);
   }
 
-  return finish(checks);
+  return provisioningReport(checks);
 }
 
-function finish(checks: PreflightCheck[]): PreflightReport {
+export function provisioningReport(checks: PreflightCheck[]): PreflightReport {
   return {
     checks,
-    provisioningGap: checks.some((c) => c.state === "fail"),
+    provisioningGap: checks.some(isProvisioningFailure),
     // Nothing ok and nothing failing means every check that ran declined to answer — which is not evidence
     // of a healthy host, whatever the absence of a failure might suggest.
     inconclusive: checks.length > 0 && !checks.some((c) => c.state === "ok") && !checks.some((c) => c.state === "fail"),
@@ -347,3 +356,35 @@ export function unansweredSentence(report: PreflightReport): string {
     );
   return parts.length > 0 ? ` ${parts.join("; ")}.` : "";
 }
+
+export function isProvisioningFailure(check: PreflightCheck): boolean {
+  return check.state === "fail" && /^(?:client|config|server|credentials?:.+|bank:.+)$/.test(check.name);
+}
+
+export function hostFailureSentence(report: PreflightReport): string {
+  const names = report.checks.filter((c) => c.state === "fail" && !isProvisioningFailure(c)).map((c) => c.name);
+  return names.length ? `Host operations checks failed: ${names.join(", ")}. See /memory status for details.` : "";
+}
+export const explainSentence = (
+  report: PreflightReport,
+): { sentence: string; kind: "gap" | "host" | "slow" | "inconclusive" } => {
+  const gap = report.checks.find(isProvisioningFailure);
+  if (gap)
+    return {
+      sentence: `Memory is not provisioned on this host: ${gap.detail} Retrying will not fix that.`,
+      kind: "gap",
+    };
+  const host = hostFailureSentence(report);
+  if (host) return { sentence: host, kind: "host" };
+  if (report.inconclusive)
+    return {
+      sentence:
+        "Memory could not be checked on this host — the client did not answer its own health checks, so nothing here says whether memory is provisioned. Run /memory status when the host is quieter.",
+      kind: "inconclusive",
+    };
+  return {
+    // Naming what did not answer keeps "reachable" from meaning more than the checks proved.
+    sentence: `Memory is provisioned and reachable — no preflight check found a gap. The read that just failed was slow or transient, so memory retries on its own.${unansweredSentence(report)}`,
+    kind: "slow",
+  };
+};

@@ -19,6 +19,9 @@ import { warnLegacyMemoryEnv, warnLegacyOpenViking } from "./legacyOpenViking.ts
 import {
   PROVISIONING_RUNBOOK,
   type PreflightReport,
+  explainSentence,
+  hostFailureSentence,
+  isProvisioningFailure,
   unansweredChecks,
   unansweredSentence,
 } from "./memoryProvisioning.ts";
@@ -303,33 +306,13 @@ export function registerInteractiveMemory(pi: ExtensionAPI, options: Interactive
   const PREFLIGHT_EXPLAIN_MS = 5 * 60_000;
   /** A background preflight is bounded: nobody asked for it, and a service that is not answering must not be hammered. */
   const PREFLIGHT_BUDGET_MS = 4_000;
-  let verdict: { identity: string; atMs: number; sentence: string; kind: "gap" | "slow" | "inconclusive" } | null =
-    null;
+  let verdict: {
+    identity: string;
+    atMs: number;
+    sentence: string;
+    kind: "gap" | "host" | "slow" | "inconclusive";
+  } | null = null;
   let explainedAt: { identity: string; atMs: number } | null = null;
-
-  /**
-   * The three states a preflight can leave an operator in, in the order they are acted on. One builder, so the
-   * background explanation and the notice that quotes it later cannot drift into disagreeing about the same host.
-   */
-  const explainSentence = (report: PreflightReport): { sentence: string; kind: "gap" | "slow" | "inconclusive" } => {
-    const gap = report.checks.find((c) => c.state === "fail");
-    if (gap)
-      return {
-        sentence: `Memory is not provisioned on this host: ${gap.detail} Retrying will not fix that.`,
-        kind: "gap",
-      };
-    if (report.inconclusive)
-      return {
-        sentence:
-          "Memory could not be checked on this host — the client did not answer its own health checks, so nothing here says whether memory is provisioned. Run /memory status when the host is quieter.",
-        kind: "inconclusive",
-      };
-    return {
-      // Naming what did not answer keeps "reachable" from meaning more than the checks proved.
-      sentence: `Memory is provisioned and reachable — no preflight check found a gap. The read that just failed was slow or transient, so memory retries on its own.${unansweredSentence(report)}`,
-      kind: "slow",
-    };
-  };
 
   /** Run the backend's provisioning checks and remember what they said. Null when the backend cannot answer. */
   const runPreflight = async (
@@ -660,8 +643,9 @@ export function registerInteractiveMemory(pi: ExtensionAPI, options: Interactive
           );
           return;
         }
-        const failing = report.checks.filter((c) => c.state === "fail").map((c) => c.name);
+        const failing = report.checks.filter(isProvisioningFailure).map((c) => c.name);
         const { slow, noData } = unansweredChecks(report);
+        const host = hostFailureSentence(report);
         const header = result.ok
           ? `Memory connection verified: ${result.saved === null ? "saved count unknown" : `${result.saved} saved note(s)`}.\n`
           : result.failure
@@ -671,17 +655,20 @@ export function registerInteractiveMemory(pi: ExtensionAPI, options: Interactive
           ctx,
           `${header}Memory preflight, one line per check:\n${report.summary}\n${
             report.provisioningGap
-              ? `Failing checks: ${failing.join(", ")}. Fix them (see ${PROVISIONING_RUNBOOK}) — retrying will not.`
-              : report.inconclusive
-                ? // "No failures" is not a clean bill of health when nothing answered; saying so is the whole
-                  // point of distinguishing the states.
-                  "Nothing failed, but nothing answered either — the checks could not complete, so this says nothing about provisioning."
-                : slow.length + noData.length > 0
-                  ? // "No failures" and "every check answered" are different claims. A host where the doctor
-                    // wrapper is absent, one read timed out, or a check answered "I could not tell" has no
-                    // proven gap and no clean bill either — and `unknown` is not drift to go reconcile.
-                    `${slow.length > 0 ? "No provisioning gap found — the read that failed was slow or transient, and memory retries on its own." : "No provisioning gap found — nothing failed, though some checks had nothing to report."}${unansweredSentence(report)}`
-                  : "Every check answered — nothing to install or configure on this host."
+              ? `Failing checks: ${failing.join(", ")}. Fix them (see ${PROVISIONING_RUNBOOK}) — retrying will not.${host ? ` ${host}` : ""}`
+              : host ||
+                (
+                  report.inconclusive
+                    ? // "No failures" is not a clean bill of health when nothing answered; saying so is the whole
+                      // point of distinguishing the states.
+                      "Nothing failed, but nothing answered either — the checks could not complete, so this says nothing about provisioning."
+                    : slow.length + noData.length > 0
+                      ? // "No failures" and "every check answered" are different claims. A host where the doctor
+                        // wrapper is absent, one read timed out, or a check answered "I could not tell" has no
+                        // proven gap and no clean bill either — and `unknown` is not drift to go reconcile.
+                        `${slow.length > 0 ? "No provisioning gap found — the read that failed was slow or transient, and memory retries on its own." : "No provisioning gap found — nothing failed, though some checks had nothing to report."}${unansweredSentence(report)}`
+                      : "Every check answered — nothing to install or configure on this host."
+                )
           }`,
         );
         return;
