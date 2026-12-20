@@ -172,6 +172,7 @@ export async function runExternalEntry(
   stdin: string,
   env: NodeJS.ProcessEnv = process.env,
   io: ExternalEntryIo = {},
+  registerManagedTask = false,
 ): Promise<number> {
   const out = io.write ?? ((text: string) => process.stdout.write(text));
   const err = io.error ?? ((text: string) => process.stderr.write(text));
@@ -191,6 +192,8 @@ export async function runExternalEntry(
   let body: Record<string, unknown>;
   try {
     assertRootMissionAllowed(env);
+    if (registerManagedTask && !readAutospecFlags(env).managedEnabled)
+      throw new RequestError("managed AutoSpec is disabled");
     dir = storeFlag(argv.slice(1));
     body = parseBody(stdin);
   } catch (error) {
@@ -332,7 +335,43 @@ export async function runExternalEntry(
         }
       }
       // A crash between createMission and acquire leaves a mission with no lease.
+      if (
+        registerManagedTask &&
+        (mission.title !== body.title ||
+          mission.goal !== body.goal ||
+          mission.repository !== body.repository ||
+          mission.base_ref !== body.baseRef)
+      ) {
+        reply({ result: "conflict", missionId: id, reason: "managed task differs from existing submission" });
+        return 1;
+      }
+      const managedId = `TSK-${id}`;
+      if (registerManagedTask) {
+        const task = store.getTask(managedId);
+        if (
+          task
+            ? task.mission_id !== id ||
+              task.kind !== "agent" ||
+              task.role !== "implementer" ||
+              task.objective !== mission.goal ||
+              task.isolation !== "worktree"
+            : mission.status !== "NEW" || store.listTasks(id).length > 0
+        ) {
+          reply({ result: "conflict", missionId: id, reason: "managed task registration mismatch" });
+          return 1;
+        }
+      }
       if (!lease) lease = await ownership.acquire(id);
+      if (registerManagedTask && mission.status === "NEW" && !store.listTasks(id).length) {
+        store.createTask({
+          task_id: managedId,
+          mission_id: id,
+          kind: "agent",
+          role: "implementer",
+          objective: mission.goal,
+          isolation: "worktree",
+        });
+      }
       await store.flush();
       reply({
         result: created ? "created" : "existing",
