@@ -44,7 +44,8 @@ export function blockMessage(d: Decision): string {
   const head = d.enforced
     ? `Blocked by the task contract (${d.rule}, decision ${d.id}): ${d.reason}.`
     : `Would be blocked by the task contract (${d.rule}); audit-only, not enforced.`;
-  return `${head}${d.next ? ` Continue with: ${d.next}.` : ""} This action was not executed. Do not retry it through another command, tool or host; scope can only be changed by the operator.`;
+  const request = d.deniedTarget && d.enforced ? ` Ask the operator for scope request ${d.id} with test evidence.` : "";
+  return `${head}${request}${d.next ? ` Continue with: ${d.next}.` : ""} This action was not executed. Do not retry it through another command, tool or host; scope can only be changed by the operator.`;
 }
 
 export class TaskDiscipline {

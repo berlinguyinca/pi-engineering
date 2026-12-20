@@ -38,7 +38,7 @@ const lockdown = (reason: string): TaskContract => ({
 });
 
 export class FileContractProvider implements ContractProvider {
-  private cached: { mtimeMs: number; size: number; contract: TaskContract } | undefined;
+  private cached: { ino: number; ctimeMs: number; mtimeMs: number; size: number; contract: TaskContract } | undefined;
   lastError: string | undefined;
 
   private readonly file: string;
@@ -52,11 +52,17 @@ export class FileContractProvider implements ContractProvider {
   current(): TaskContract {
     try {
       const st = statSync(this.file);
-      if (this.cached && this.cached.mtimeMs === st.mtimeMs && this.cached.size === st.size)
+      if (
+        this.cached &&
+        this.cached.ino === st.ino &&
+        this.cached.ctimeMs === st.ctimeMs &&
+        this.cached.mtimeMs === st.mtimeMs &&
+        this.cached.size === st.size
+      )
         return this.cached.contract;
       const parsed = parseContract(JSON.parse(readFileSync(this.file, "utf8")));
       const contract: TaskContract = { ...parsed, protectedPaths: this.protected(parsed) };
-      this.cached = { mtimeMs: st.mtimeMs, size: st.size, contract };
+      this.cached = { ino: st.ino, ctimeMs: st.ctimeMs, mtimeMs: st.mtimeMs, size: st.size, contract };
       this.lastError = undefined;
       return contract;
     } catch (err) {
@@ -109,7 +115,7 @@ export function disciplineFromEnv(env: NodeJS.ProcessEnv = process.env): Discipl
     return { mode, provider };
   }
   const log = env.PI_TASK_DISCIPLINE_LOG ?? join(dirname(file), "decisions.jsonl");
-  const provider = new FileContractProvider(file, [log]);
+  const provider = new FileContractProvider(file, [log, `${file}.reviews.jsonl`]);
   return {
     mode,
     provider,
