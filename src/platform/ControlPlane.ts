@@ -15,6 +15,7 @@
 
 import type { MissionStore } from "../orchestration/missionStore.ts";
 import type { Execution, Mission, OrchestrationTask } from "../orchestration/types.ts";
+import { type disciplinePanel, panelReader } from "../taskDiscipline/panel.ts";
 import { type ProjectRegistry, normalizeRemote } from "./ProjectRegistry.ts";
 import type { WorkGraph } from "./WorkGraph.ts";
 import type { EventStoreBackend } from "./eventstore/backend.ts";
@@ -74,6 +75,7 @@ export interface ControlPlaneSnapshot {
   }>;
   /** Orchestration missions surfaced to the operator (spec 08). */
   missions: Array<{
+    discipline?: ReturnType<typeof disciplinePanel>;
     id: string;
     title: string;
     goal: string;
@@ -104,6 +106,7 @@ export interface ControlPlaneInputs {
   store: EventStoreBackend;
   /** Optional orchestration MissionStore surfaced to the operator. */
   missionStore?: MissionStore | null;
+  disciplineEnv?: NodeJS.ProcessEnv;
   /** Optional external status flags reported by the adapter. */
   memoryStatus?: { hindsight: boolean; blackhole: boolean };
 }
@@ -117,6 +120,7 @@ export class ControlPlane {
   private readonly graph: WorkGraph;
   private readonly store: EventStoreBackend;
   private readonly missionStore: MissionStore | null;
+  private readonly readPanel: ReturnType<typeof panelReader>;
   private readonly memoryStatus: { hindsight: boolean; blackhole: boolean };
 
   constructor(inputs: ControlPlaneInputs) {
@@ -124,6 +128,7 @@ export class ControlPlane {
     this.graph = inputs.graph;
     this.store = inputs.store;
     this.missionStore = inputs.missionStore ?? null;
+    this.readPanel = panelReader(inputs.disciplineEnv);
     this.memoryStatus = inputs.memoryStatus ?? { hindsight: true, blackhole: true };
   }
 
@@ -212,8 +217,10 @@ export class ControlPlane {
   /** Surface orchestration missions/tasks/executions (spec 08 mission panel). */
   private snapshotMissions(): ControlPlaneSnapshot["missions"] {
     if (!this.missionStore) return [];
+    const panel = this.readPanel();
     return this.missionStore.listMissions().map((m: Mission) => ({
       id: m.mission_id,
+      ...(panel?.missionId === m.mission_id ? { discipline: panel } : {}),
       title: m.title,
       goal: m.goal,
       workflowClass: m.workflow_class,

@@ -34,6 +34,15 @@ test("review CLI correlates actual tool decision and refuses piped approval", ()
   expect(d.toolCallId).toBe("abc");
   const request = run("request", file, d.id, "needs docs");
   expect(request.policyRevision).toBe(2);
+  const panel = JSON.parse(
+    execFileSync(process.execPath, [script, "panel", file, "m"], {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, PI_TASK_DISCIPLINE: "enforce_all" },
+    }),
+  );
+  expect(panel.recentDenials[0].id).toBe(d.id);
+  expect(panel.recentReviews[0].deniedAction).toBe(d.id);
   const result = spawnSync(process.execPath, [script, "approve", file, request.id, request.digest], {
     cwd,
     input: "yes",

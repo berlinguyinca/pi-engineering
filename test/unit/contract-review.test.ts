@@ -40,3 +40,12 @@ test("denied target generates only a minimal request bound to mission and revisi
   assert.throws(() => scopeRequest({ ...c, policyRevision: 2 }, d, "stale"));
   assert.throws(() => scopeRequest(c, { ...d, rule: "write.protected" }, "protected"));
 });
+
+import { disciplinePanel } from "../../src/taskDiscipline/panel.ts";
+test("disabled or unavailable contract cannot yield an enforcement claim", () => {
+  assert.equal(disciplinePanel({ PI_TASK_DISCIPLINE: "off", PI_TASK_CONTRACT_FILE: "package.json" }), undefined);
+  assert.equal(
+    disciplinePanel({ PI_TASK_DISCIPLINE: "enforce_all", PI_TASK_CONTRACT_FILE: "package.json" }),
+    undefined,
+  );
+});

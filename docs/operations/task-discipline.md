@@ -276,3 +276,28 @@ which is the default; a gated parent never produces an ungated worker.
 - **macOS egress/sandbox binding**: the Linux sandbox/egress allowlist is wired
   into the restricted profile; macOS does not have an equivalent primitive yet.
   Report unavailability and fail closed until a macOS sandbox exists.
+
+## Operator mission summary
+
+Opt in with `new Platform({missionStore, disciplineEnv: process.env})`. The Pi Web control-plane snapshot attaches `missions[].discipline` only to
+the mission named by the active contract. The panel includes contract hash,
+revision, task mode, configured enforcement, and up to five recent denials
+and five review events for that task. Each denial carries a stable decision ID
+and, when available, the originating tool call ID. A denied verdict with
+`enforced: false` records an audit observation. It did not stop the tool.
+
+To inspect this projection locally, set the same discipline mode as the
+session being diagnosed. A CLI process reports its own configuration.
+
+```sh
+PI_TASK_DISCIPLINE=enforce_all node scripts/contract-review.ts panel CONTRACT MISSION
+```
+
+The summary reads the last 64 KiB of each log and omits evidence, commands,
+reasons, and target paths. A capped history sets `truncated`. A read or
+parse error sets `historyUnavailable`. Remaining records may still be shown. Use the trusted logs for a full audit.
+An absent panel can mean off, missing or invalid configuration, an oversized
+contract (over 64 KiB), or a different mission. It never proves authorization.
+This is the Pi snapshot interface. Herdr dashboard rendering and external
+event ingestion remain separate integrations. OS isolation on macOS is
+not available.
