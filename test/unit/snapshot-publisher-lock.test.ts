@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -118,4 +118,29 @@ test("an old lock held by a live process is still honoured", async () => {
   });
 
   assert.equal(handle, null, "age alone does not prove a lock is abandoned — only a dead holder does");
+});
+
+/**
+ * ENOENT regression: when the workDir does not exist yet (fresh worktree, or
+ * before the runtime has created its state directory), the lock acquisition
+ * must create the directory rather than throw ENOENT. Before this fix the
+ * `open(path, "wx")` call propagated ENOENT past the EEXIST-only catch, and
+ * the caller logged "Mission snapshot publication failed (ENOENT)" on every
+ * publish attempt.
+ */
+test("a lock is acquired in a directory that does not yet exist", async () => {
+  const base = mkdtempSync(join(tmpdir(), "pi-snapshot-lock-enoent-"));
+  const missing = join(base, ".pi-eng", "nested");
+
+  assert.ok(!existsSync(missing), "precondition: the directory does not exist yet");
+
+  const handle = await acquireSnapshotPublisherLock({ dir: missing, pid: 4321, isPidAlive: alive });
+
+  assert.ok(handle, "the lock is acquired even when the directory was missing");
+  assert.ok(existsSync(missing), "the directory was created by the lock acquisition");
+  const held = JSON.parse(readFileSync(join(missing, SNAPSHOT_LOCK_FILENAME), "utf8")) as { pid: number };
+  assert.equal(held.pid, 4321);
+
+  await handle.release();
+  rmSync(base, { recursive: true, force: true });
 });
