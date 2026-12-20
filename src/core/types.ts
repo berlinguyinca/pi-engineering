@@ -21,6 +21,7 @@ export type EventType =
   | "task.blocked"
   | "task.failed"
   | "task.updated"
+  | "batch.dispatched"
   | "agent.started"
   | "agent.completed"
   | "agent.failed"
