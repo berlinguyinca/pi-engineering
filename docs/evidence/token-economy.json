@@ -1,0 +1,254 @@
+[
+  {
+    "id": "f9cf0db6-8355-4cee-8a08-e3b63411df46",
+    "index": 0,
+    "mode": "baseline",
+    "trace": ["read"],
+    "output": "The default stale threshold is defined by `DEFAULT_LOCK_STALE_MS = 30_000`, used when `options.staleMs` is not provided.\n\n30000",
+    "tokens": 2458,
+    "ms": 2800,
+    "exact": true,
+    "grade": {
+      "pass": true,
+      "quality": 4
+    }
+  },
+  {
+    "id": "23481e87-43f2-446c-a2af-91f1993fce1a",
+    "index": 0,
+    "mode": "compress",
+    "trace": ["read", "recover"],
+    "output": "The default stale threshold is `DEFAULT_LOCK_STALE_MS = 30_000`, i.e. 30 seconds, used in `acquireFileLock` when `options.staleMs` is not supplied (and referenced in the reclaim-stale-window doc comment as \"default 30 s\").\n\n30000",
+    "tokens": 3127,
+    "ms": 3474,
+    "exact": true,
+    "grade": {
+      "pass": true,
+      "quality": 4
+    }
+  },
+  {
+    "id": "0c7b3f15-2f35-48d8-84a8-c95d8592e50f",
+    "index": 0,
+    "mode": "slice",
+    "trace": ["read", "recover"],
+    "output": "30000",
+    "tokens": 2575,
+    "ms": 607,
+    "exact": true,
+    "grade": {
+      "pass": true,
+      "quality": 5
+    }
+  },
+  {
+    "id": "2a31c93e-920f-4019-8b99-a454152df4d1",
+    "index": 0,
+    "mode": "dedup",
+    "trace": ["read"],
+    "output": "30000",
+    "tokens": 2415,
+    "ms": 793,
+    "exact": true,
+    "grade": {
+      "pass": true,
+      "quality": 5
+    }
+  },
+  {
+    "id": "bdeec0a5-9f8f-4acd-9855-c70fef7149ce",
+    "index": 0,
+    "mode": "terse",
+    "trace": ["read"],
+    "output": "30000",
+    "tokens": 2408,
+    "ms": 1418,
+    "exact": true,
+    "grade": {
+      "pass": true,
+      "quality": 5
+    }
+  },
+  {
+    "id": "1bec6aae-b6b8-46cf-b137-45e997907627",
+    "index": 0,
+    "mode": "combined",
+    "trace": ["read"],
+    "output": "30000",
+    "tokens": 684,
+    "ms": 292,
+    "exact": true,
+    "grade": {
+      "pass": true,
+      "quality": 5
+    }
+  },
+  {
+    "id": "c39ab311-24c5-499d-9e17-fd56d2a4996a",
+    "index": 1,
+    "mode": "compress",
+    "trace": ["read"],
+    "output": "\"builtin\"",
+    "tokens": 688,
+    "ms": 571,
+    "exact": false,
+    "grade": {
+      "pass": true,
+      "quality": 5
+    }
+  },
+  {
+    "id": "85ab3690-8c3c-4a82-a7b7-cf2489068478",
+    "index": 1,
+    "mode": "slice",
+    "trace": ["read", "recover"],
+    "output": "When the `pi-blackhole` package is absent but Blackhole is enabled, the function `validateBlackholePackage` returns a `PackageValidation` and a `ValidationEvent` whose `provider` field is:\n\n`builtin`",
+    "tokens": 1987,
+    "ms": 1050,
+    "exact": false,
+    "grade": {
+      "pass": true,
+      "quality": 4
+    }
+  },
+  {
+    "id": "bb3c4ff1-315b-413d-9ae9-1abc2a47b924",
+    "index": 1,
+    "mode": "dedup",
+    "trace": ["read"],
+    "output": "builtin",
+    "tokens": 1366,
+    "ms": 892,
+    "exact": true,
+    "grade": {
+      "pass": true,
+      "quality": 5
+    }
+  },
+  {
+    "id": "da01582d-f41d-48a0-9d06-85f1e9f0daf6",
+    "index": 1,
+    "mode": "terse",
+    "trace": ["read"],
+    "output": "builtin",
+    "tokens": 1371,
+    "ms": 336,
+    "exact": true,
+    "grade": {
+      "pass": true,
+      "quality": 5
+    }
+  },
+  {
+    "id": "d7771574-5203-4d6d-b4a5-9013d763b05f",
+    "index": 1,
+    "mode": "combined",
+    "trace": ["read"],
+    "output": "builtin",
+    "tokens": 739,
+    "ms": 903,
+    "exact": true,
+    "grade": {
+      "pass": true,
+      "quality": 5
+    }
+  },
+  {
+    "id": "05a52a03-01ee-40d8-88b2-81b995e35349",
+    "index": 1,
+    "mode": "baseline",
+    "trace": ["read"],
+    "output": "builtin",
+    "tokens": 1366,
+    "ms": 370,
+    "exact": true,
+    "grade": {
+      "pass": true,
+      "quality": 5
+    }
+  },
+  {
+    "id": "c9cb07d5-8dbb-4f07-b862-a229637d6b44",
+    "index": 2,
+    "mode": "slice",
+    "trace": ["read"],
+    "output": "200",
+    "tokens": 706,
+    "ms": 287,
+    "exact": true,
+    "grade": {
+      "pass": true,
+      "quality": 5
+    }
+  },
+  {
+    "id": "8a01d255-52f8-4ca6-bef2-a90d8fcf9c75",
+    "index": 2,
+    "mode": "dedup",
+    "trace": ["read"],
+    "output": "200",
+    "tokens": 3524,
+    "ms": 787,
+    "exact": true,
+    "grade": {
+      "pass": true,
+      "quality": 5
+    }
+  },
+  {
+    "id": "a2cc4e70-c6d5-415c-bd66-be411c4dd292",
+    "index": 2,
+    "mode": "terse",
+    "trace": ["read"],
+    "output": "200",
+    "tokens": 3529,
+    "ms": 2413,
+    "exact": true,
+    "grade": {
+      "pass": true,
+      "quality": 5
+    }
+  },
+  {
+    "id": "8f052380-409b-4619-bc82-b66e8367f4a6",
+    "index": 2,
+    "mode": "combined",
+    "trace": ["read"],
+    "output": "200",
+    "tokens": 712,
+    "ms": 255,
+    "exact": true,
+    "grade": {
+      "pass": true,
+      "quality": 5
+    }
+  },
+  {
+    "id": "89e72bce-06a0-487f-bba2-327a9cccacbe",
+    "index": 2,
+    "mode": "baseline",
+    "trace": ["read"],
+    "output": "200",
+    "tokens": 3524,
+    "ms": 781,
+    "exact": true,
+    "grade": {
+      "pass": true,
+      "quality": 5
+    }
+  },
+  {
+    "id": "50eb9007-68c6-45bf-83fb-7282175a1c32",
+    "index": 2,
+    "mode": "compress",
+    "trace": ["read", "recover"],
+    "output": "200",
+    "tokens": 4196,
+    "ms": 1119,
+    "exact": true,
+    "grade": {
+      "pass": true,
+      "quality": 5
+    }
+  }
+]
