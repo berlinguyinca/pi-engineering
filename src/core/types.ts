@@ -23,6 +23,7 @@ export type EventType =
   | "task.updated"
   | "batch.dispatched"
   | "pool.admission"
+  | "nightly.observed"
   | "agent.started"
   | "agent.completed"
   | "agent.failed"
