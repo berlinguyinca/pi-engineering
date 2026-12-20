@@ -11,8 +11,8 @@ import { streamSimple } from "@earendil-works/pi-ai/api/openai-completions";
 import { Type } from "typebox";
 import { safeGitSyncOut } from "../src/git/safeGit.ts";
 
-const modes = ["baseline", "compress", "slice", "dedup", "terse", "combined"] as const;
-type Mode = (typeof modes)[number];
+export const modes = ["baseline", "compress", "slice", "dedup", "terse", "combined"] as const;
+export type Mode = (typeof modes)[number];
 export function projectOutput(full: string, mode: Mode, keyword: string, repeated: boolean) {
   const on = (m: Mode) => mode === "combined" || mode === m;
   if (on("dedup") && repeated) return "Document already in context. Use the prior result.";
@@ -55,7 +55,7 @@ const cases = [
     "200",
   ],
 ] as const;
-const model: Model<"openai-completions"> = {
+export const model: Model<"openai-completions"> = {
   id: "qwen4",
   name: "qwen4",
   provider: "metabolomics",
@@ -134,22 +134,9 @@ async function measure(index: number, mode: Mode) {
   };
 }
 type Trial = Awaited<ReturnType<typeof measure>>;
-async function run() {
-  const dir = join(".pi-eng/token-study", randomUUID());
-  mkdirSync(dir, { recursive: true });
-  const trials: Trial[] = [];
-  for (let i = 0; i < cases.length; i++)
-    for (let k = 0; k < modes.length; k++) {
-      const mode = modes[(k + i) % modes.length]!;
-      const file = join(dir, `${mode}-${i}.json`);
-      const t: Trial = await measure(i, mode);
-      writeFileSync(file, JSON.stringify(t));
-      trials.push(t);
-      console.log(i, mode, t.tokens, t.exact);
-    }
-  const input = trials
-    .map((t) => ({ id: t.id, question: cases[t.index]![2], expected: cases[t.index]![3], output: t.output }))
-    .sort((a, b) => a.id.localeCompare(b.id));
+export function blindGrades(
+  input: { id: string; question: string; expected: string; output: string }[],
+): Record<string, { pass: boolean; quality: number }> {
   const grading = spawnSync(
     "claude",
     [
@@ -170,20 +157,44 @@ async function run() {
   );
   if (grading.status !== 0) throw Error("Judge unavailable");
   const grades = JSON.parse(grading.stdout.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
+  return grades;
+}
+async function run() {
+  const dir = join(".pi-eng/token-study", randomUUID());
+  mkdirSync(dir, { recursive: true });
+  const trials: Trial[] = [];
+  for (let i = 0; i < cases.length; i++)
+    for (let k = 0; k < modes.length; k++) {
+      const mode = modes[(k + i) % modes.length]!;
+      const file = join(dir, `${mode}-${i}.json`);
+      const t: Trial = await measure(i, mode);
+      writeFileSync(file, JSON.stringify(t));
+      trials.push(t);
+      console.log(i, mode, t.tokens, t.exact);
+    }
+  const input = trials
+    .map((t) => ({ id: t.id, question: cases[t.index]![2], expected: cases[t.index]![3], output: t.output }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const grades = blindGrades(input);
   for (const t of trials) {
     const grade = grades[t.id];
-    if (typeof grade?.pass !== "boolean" || !Number.isInteger(grade.quality) || grade.quality < 1 || grade.quality > 5)
+    if (
+      typeof grade?.pass !== "boolean" ||
+      !Number.isInteger(grade!.quality) ||
+      grade!.quality < 1 ||
+      grade!.quality > 5
+    )
       throw Error("Missing grade");
   }
   writeFileSync(
     join(dir, "results.json"),
     JSON.stringify(
-      trials.map((t) => ({ ...t, grade: grades[t.id] })),
+      trials.map((t) => ({ ...t, grade: grades[t.id]! })),
       null,
       2,
     ),
   );
-  console.log(JSON.stringify(report(trials.map((t) => ({ ...t, grade: grades[t.id] })))));
+  console.log(JSON.stringify(report(trials.map((t) => ({ ...t, grade: grades[t.id]! })))));
 }
 type Graded = Trial & { grade: { quality: number; pass: boolean } };
 export function report(trials: Graded[]) {
