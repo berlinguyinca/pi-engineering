@@ -34,6 +34,8 @@ type ArtifactTransaction =
 type ArtifactOperation = "scan" | "recovery" | "read" | "write" | "delete" | "verify";
 
 export interface ArtifactStoreHooks {
+  /** Exercise Darwin's real pathname operations in a Linux node:test child. */
+  pathnameFallbackForTests?: true;
   /** Deterministic directory-swap injection point used by integrity tests. */
   afterCategoryOpened?: (operation: ArtifactOperation, category: string) => void;
   /** Deterministic lock-owner injection point used by integrity tests. */
@@ -192,73 +194,82 @@ function delay(ms: number): Promise<void> {
  * owner's uid (or root), since the store asserts uid ownership and rejects
  * group/other-writable directories; Linux additionally survives that class.
  */
-function securePath(fd: number, absolutePath: string): string {
-  if (process.platform === "linux") return `/proc/self/fd/${fd}`;
-  if (process.platform !== "darwin") {
-    // Anything else has neither the descriptor-relative projection nor the
-    // audited darwin fallback, so it must not silently run on plain paths.
-    throw integrityError(
-      `secure descriptor-relative artifact access requires Linux /proc/self/fd or the darwin fallback (platform ${process.platform})`,
-    );
-  }
-  return absolutePath;
-}
-
-async function assertPathPinned(path: string, handle: FileHandle, identityMessage: string): Promise<void> {
-  if (process.platform === "linux") return; // the kernel pins the descriptor
-  const expected = await handle.stat({ bigint: true });
-  const actual = await lstat(path, { bigint: true });
-  const drift = classifyPathIdentity({ dev: expected.dev, ino: expected.ino }, { dev: actual.dev, ino: actual.ino });
-  if (drift.kind === "substituted") throw pinningRefusal(identityMessage, drift.expected, drift.actual);
-  // `mount_generation` is tolerated on purpose. The invariant this assertion
-  // protects is that a swapped-out directory is never operated on, and the inode
-  // is what carries it: a name that still resolves to the pinned inode names the
-  // pinned directory, whatever mount it now resolves through. Requiring device
-  // equality here contradicted `lockDomain.ts` — which states that `st_dev` is a
-  // mount-generation stamp, not identity — and it ran BEFORE `validateLockDomain`
-  // could classify the same difference as a mount generation and re-stamp it, so
-  // every store on a host whose volume generation moved was refused (#731).
-  // Substitution by re-mounting a look-alike directory stays covered: the lock
-  // root must still carry its domain token, be mode 0700 owned by us, and match
-  // the inode the durable record names.
-}
-
-function assertPathPinnedSync(path: string, fd: number, identityMessage: string): void {
-  if (process.platform === "linux") return; // the kernel pins the descriptor
-  const expected = fstatSync(fd, { bigint: true });
-  const actual = lstatSync(path, { bigint: true });
-  const drift = classifyPathIdentity({ dev: expected.dev, ino: expected.ino }, { dev: actual.dev, ino: actual.ino });
-  if (drift.kind === "substituted") throw pinningRefusal(identityMessage, drift.expected, drift.actual);
-  // Mount-generation drift is tolerated for the reason given on `assertPathPinned`.
-}
-
-/**
- * Resolve the name a pinned directory currently carries, among the candidate
- * names it may legally occupy (a concurrent opener may have renamed the
- * staging directory to its final name between our open and this call). Linux
- * ignores the candidates: the descriptor-relative projection is authoritative.
- */
-async function locatePinnedDirectory(handle: FileHandle, ...candidates: string[]): Promise<string> {
-  if (process.platform === "linux") return candidates[0]!;
-  const expected = await handle.stat({ bigint: true });
-  const want: PathIdentity = { dev: expected.dev, ino: expected.ino };
-  // A candidate on the same device is preferred; a candidate that is the same
-  // inode on another device is the same directory under a new mount generation
-  // and is accepted only when nothing exact matched (#731 — the old equality
-  // test here refused a healthy store after an APFS volume rollover).
-  let drifted: string | undefined;
-  for (const candidate of candidates) {
-    try {
-      const actual = await lstat(candidate, { bigint: true });
-      const drift = classifyPathIdentity(want, { dev: actual.dev, ino: actual.ino });
-      if (drift.kind === "match") return candidate;
-      if (drift.kind === "mount_generation" && !drifted) drifted = candidate;
-    } catch (error) {
-      if (!isMissing(error)) throw error;
+class ArtifactPaths {
+  readonly descriptorRelative: boolean;
+  constructor(hooks: ArtifactStoreHooks) {
+    if (process.platform !== "linux" && process.platform !== "darwin") {
+      throw integrityError(
+        `secure descriptor-relative artifact access requires Linux /proc/self/fd or the darwin fallback (platform ${process.platform})`,
+      );
     }
+    const testFallback =
+      process.env.NODE_TEST_CONTEXT &&
+      Object.hasOwn(hooks, "pathnameFallbackForTests") &&
+      hooks.pathnameFallbackForTests === true;
+    this.descriptorRelative = process.platform === "linux" && !testFallback;
   }
-  if (drifted) return drifted;
-  throw integrityError("pinned artifact directory is no longer reachable by name");
+
+  securePath(fd: number, absolutePath: string): string {
+    if (this.descriptorRelative) return `/proc/self/fd/${fd}`;
+    return absolutePath;
+  }
+
+  async assertPathPinned(path: string, handle: FileHandle, identityMessage: string): Promise<void> {
+    if (this.descriptorRelative) return; // the kernel pins the descriptor
+    const expected = await handle.stat({ bigint: true });
+    const actual = await lstat(path, { bigint: true });
+    const drift = classifyPathIdentity({ dev: expected.dev, ino: expected.ino }, { dev: actual.dev, ino: actual.ino });
+    if (drift.kind === "substituted") throw pinningRefusal(identityMessage, drift.expected, drift.actual);
+    // `mount_generation` is tolerated on purpose. The invariant this assertion
+    // protects is that a swapped-out directory is never operated on, and the inode
+    // is what carries it: a name that still resolves to the pinned inode names the
+    // pinned directory, whatever mount it now resolves through. Requiring device
+    // equality here contradicted `lockDomain.ts` — which states that `st_dev` is a
+    // mount-generation stamp, not identity — and it ran BEFORE `validateLockDomain`
+    // could classify the same difference as a mount generation and re-stamp it, so
+    // every store on a host whose volume generation moved was refused (#731).
+    // Substitution by re-mounting a look-alike directory stays covered: the lock
+    // root must still carry its domain token, be mode 0700 owned by us, and match
+    // the inode the durable record names.
+  }
+
+  assertPathPinnedSync(path: string, fd: number, identityMessage: string): void {
+    if (this.descriptorRelative) return; // the kernel pins the descriptor
+    const expected = fstatSync(fd, { bigint: true });
+    const actual = lstatSync(path, { bigint: true });
+    const drift = classifyPathIdentity({ dev: expected.dev, ino: expected.ino }, { dev: actual.dev, ino: actual.ino });
+    if (drift.kind === "substituted") throw pinningRefusal(identityMessage, drift.expected, drift.actual);
+    // Mount-generation drift is tolerated for the reason given on `assertPathPinned`.
+  }
+
+  /**
+   * Resolve the name a pinned directory currently carries, among the candidate
+   * names it may legally occupy (a concurrent opener may have renamed the
+   * staging directory to its final name between our open and this call). Linux
+   * ignores the candidates: the descriptor-relative projection is authoritative.
+   */
+  async locatePinnedDirectory(handle: FileHandle, ...candidates: string[]): Promise<string> {
+    if (this.descriptorRelative) return candidates[0]!;
+    const expected = await handle.stat({ bigint: true });
+    const want: PathIdentity = { dev: expected.dev, ino: expected.ino };
+    // A candidate on the same device is preferred; a candidate that is the same
+    // inode on another device is the same directory under a new mount generation
+    // and is accepted only when nothing exact matched (#731 — the old equality
+    // test here refused a healthy store after an APFS volume rollover).
+    let drifted: string | undefined;
+    for (const candidate of candidates) {
+      try {
+        const actual = await lstat(candidate, { bigint: true });
+        const drift = classifyPathIdentity(want, { dev: actual.dev, ino: actual.ino });
+        if (drift.kind === "match") return candidate;
+        if (drift.kind === "mount_generation" && !drifted) drifted = candidate;
+      } catch (error) {
+        if (!isMissing(error)) throw error;
+      }
+    }
+    if (drifted) return drifted;
+    throw integrityError("pinned artifact directory is no longer reachable by name");
+  }
 }
 
 function assertTrustedDirectory(stat: { isDirectory(): boolean; uid: number; mode: number }, label: string): void {
@@ -338,6 +349,7 @@ function sameLockBootstrapRecord(left: LockBootstrapRecord, right: LockBootstrap
  * digests are verified on content access, rather than reading historical blobs.
  */
 export class ArtifactStore {
+  private readonly paths: ArtifactPaths;
   private readonly root: string;
   private readonly rootReal: string;
   private readonly hooks: ArtifactStoreHooks;
@@ -346,25 +358,27 @@ export class ArtifactStore {
   private lockDomain?: LockDomainRecord;
   private readonly pageIndexes = new Map<string, VerifiedPageIndex>();
 
-  private constructor(root: string, rootReal: string, hooks: ArtifactStoreHooks) {
+  private constructor(root: string, rootReal: string, hooks: ArtifactStoreHooks, paths: ArtifactPaths) {
+    this.paths = paths;
     this.root = root;
     this.rootReal = rootReal;
     this.hooks = hooks;
   }
 
   static async create(root: string, hooks: ArtifactStoreHooks = {}): Promise<ArtifactStore> {
+    const paths = new ArtifactPaths(hooks);
     const canonicalRoot = resolve(root);
     await mkdir(canonicalRoot, { recursive: true, mode: 0o700 });
     const rootHandle = await open(canonicalRoot, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     let rootReal: string;
     try {
       assertTrustedDirectory(await rootHandle.stat(), "artifact root");
-      await assertPathPinned(canonicalRoot, rootHandle, "artifact root identity changed");
-      rootReal = await realpath(securePath(rootHandle.fd, canonicalRoot));
+      await paths.assertPathPinned(canonicalRoot, rootHandle, "artifact root identity changed");
+      rootReal = await realpath(paths.securePath(rootHandle.fd, canonicalRoot));
     } finally {
       await rootHandle.close();
     }
-    const store = new ArtifactStore(canonicalRoot, rootReal, hooks);
+    const store = new ArtifactStore(canonicalRoot, rootReal, hooks, paths);
     await store.ensureLockRoot();
     await store.scan();
     return store;
@@ -392,8 +406,8 @@ export class ArtifactStore {
     const handle = await open(this.root, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     try {
       assertTrustedDirectory(await handle.stat(), "artifact root");
-      await assertPathPinned(this.root, handle, "artifact root identity changed");
-      if ((await realpath(securePath(handle.fd, this.root))) !== this.rootReal)
+      await this.paths.assertPathPinned(this.root, handle, "artifact root identity changed");
+      if ((await realpath(this.paths.securePath(handle.fd, this.root))) !== this.rootReal)
         throw integrityError("artifact root identity changed");
       return handle;
     } catch (error) {
@@ -411,7 +425,7 @@ export class ArtifactStore {
     assertCanonicalSegment(category, "artifact category");
     const root = suppliedRoot ?? (await this.openRoot());
     const ownsRoot = !suppliedRoot;
-    const path = `${securePath(root.fd, this.rootReal)}/${category}`;
+    const path = `${this.paths.securePath(root.fd, this.rootReal)}/${category}`;
     try {
       if (create) {
         try {
@@ -436,9 +450,9 @@ export class ArtifactStore {
       }
       try {
         assertTrustedDirectory(await categoryHandle.stat(), `artifact category ${category}`);
-        await assertPathPinned(path, categoryHandle, `artifact category ${category} identity changed`);
+        await this.paths.assertPathPinned(path, categoryHandle, `artifact category ${category} identity changed`);
         if (
-          (await realpath(securePath(categoryHandle.fd, resolve(this.rootReal, category)))) !==
+          (await realpath(this.paths.securePath(categoryHandle.fd, resolve(this.rootReal, category)))) !==
           resolve(this.rootReal, category)
         ) {
           throw integrityError(`artifact category ${category} identity changed`);
@@ -447,7 +461,7 @@ export class ArtifactStore {
         return {
           root,
           category: categoryHandle,
-          path: securePath(categoryHandle.fd, resolve(this.rootReal, category)),
+          path: this.paths.securePath(categoryHandle.fd, resolve(this.rootReal, category)),
           category_name: category,
         };
       } catch (error) {
@@ -469,7 +483,7 @@ export class ArtifactStore {
    * or write through it; every attempt re-verifies the exact inode.
    */
   private async assertCategoryPinned(opened: OpenCategory): Promise<void> {
-    if (process.platform === "linux") return;
+    if (this.paths.descriptorRelative) return;
     const expected = await opened.category.stat({ bigint: true });
     let actual;
     try {
@@ -492,7 +506,7 @@ export class ArtifactStore {
     const root = await this.openRoot();
     let stagedHandle: FileHandle | undefined;
     try {
-      const path = `${securePath(root.fd, this.rootReal)}/.artifact-locks`;
+      const path = `${this.paths.securePath(root.fd, this.rootReal)}/.artifact-locks`;
       let existingRecord = await this.readLockDomainRecord(root);
       let bootstrap = await this.readLockBootstrapRecord(root);
       if (existingRecord && bootstrap) {
@@ -518,10 +532,10 @@ export class ArtifactStore {
         }
         if (!existingRecord) {
           const token = randomUUID();
-          const stagingPath = `${securePath(root.fd, this.rootReal)}/.artifact-locks.stage.${token}`;
+          const stagingPath = `${this.paths.securePath(root.fd, this.rootReal)}/.artifact-locks.stage.${token}`;
           await mkdir(stagingPath, { mode: 0o700 });
           stagedHandle = await open(stagingPath, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-          await assertPathPinned(stagingPath, stagedHandle, "staged artifact lock root identity changed");
+          await this.paths.assertPathPinned(stagingPath, stagedHandle, "staged artifact lock root identity changed");
           assertTrustedDirectory(await stagedHandle.stat(), "staged artifact lock root");
           const stagedIdentity = await stagedHandle.stat({ bigint: true });
           await this.ensureLockDomainToken(stagedHandle, token, stagingPath);
@@ -585,11 +599,11 @@ export class ArtifactStore {
       }
       let handle: FileHandle;
       if (!existingRecord && bootstrap?.phase === "bound" && !createdLockRoot) {
-        const stagingPath = `${securePath(root.fd, this.rootReal)}/.artifact-locks.stage.${bootstrap.token}`;
+        const stagingPath = `${this.paths.securePath(root.fd, this.rootReal)}/.artifact-locks.stage.${bootstrap.token}`;
         if (!stagedHandle) {
           try {
             stagedHandle = await open(stagingPath, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-            await assertPathPinned(stagingPath, stagedHandle, "staged artifact lock root identity changed");
+            await this.paths.assertPathPinned(stagingPath, stagedHandle, "staged artifact lock root identity changed");
           } catch (error) {
             if (!isMissing(error)) throw error;
           }
@@ -607,7 +621,7 @@ export class ArtifactStore {
           // rename is retried once the new name is stable.
           let boundToken: string;
           for (let attempt = 0; ; attempt += 1) {
-            const tokenBase = await locatePinnedDirectory(stagedHandle, stagingPath, path);
+            const tokenBase = await this.paths.locatePinnedDirectory(stagedHandle, stagingPath, path);
             try {
               boundToken = await this.readLockDomainToken(stagedHandle, tokenBase);
               break;
@@ -665,9 +679,9 @@ export class ArtifactStore {
       }
       try {
         assertTrustedDirectory(await handle.stat(), "artifact lock root");
-        await assertPathPinned(path, handle, "artifact lock root identity changed");
+        await this.paths.assertPathPinned(path, handle, "artifact lock root identity changed");
         if (
-          (await realpath(securePath(handle.fd, resolve(this.rootReal, ".artifact-locks")))) !==
+          (await realpath(this.paths.securePath(handle.fd, resolve(this.rootReal, ".artifact-locks")))) !==
           resolve(this.rootReal, ".artifact-locks")
         ) {
           throw integrityError("artifact lock root identity changed");
@@ -752,7 +766,7 @@ export class ArtifactStore {
   }
 
   private async readLockBootstrapRecord(root: FileHandle): Promise<LockBootstrapRecord | undefined> {
-    const path = `${securePath(root.fd, this.rootReal)}/${LOCK_BOOTSTRAP_RECORD}`;
+    const path = `${this.paths.securePath(root.fd, this.rootReal)}/${LOCK_BOOTSTRAP_RECORD}`;
     let handle: FileHandle;
     try {
       handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -770,7 +784,7 @@ export class ArtifactStore {
   }
 
   private async removeLockBootstrapRecord(root: FileHandle, expected: LockBootstrapRecord): Promise<boolean> {
-    const path = `${securePath(root.fd, this.rootReal)}/${LOCK_BOOTSTRAP_RECORD}`;
+    const path = `${this.paths.securePath(root.fd, this.rootReal)}/${LOCK_BOOTSTRAP_RECORD}`;
     let handle: FileHandle;
     try {
       handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -788,7 +802,7 @@ export class ArtifactStore {
       if (!sameLockBootstrapRecord(current, expected)) {
         return false;
       }
-      const quarantine = `${securePath(root.fd, this.rootReal)}/.${LOCK_BOOTSTRAP_RECORD}.${expected.token}.${randomUUID()}.cleanup`;
+      const quarantine = `${this.paths.securePath(root.fd, this.rootReal)}/.${LOCK_BOOTSTRAP_RECORD}.${expected.token}.${randomUUID()}.cleanup`;
       try {
         await rename(path, quarantine);
       } catch (error) {
@@ -813,8 +827,8 @@ export class ArtifactStore {
   }
 
   private async writeLockBootstrapRecord(root: FileHandle, record: LockBootstrapRecord): Promise<void> {
-    const finalPath = `${securePath(root.fd, this.rootReal)}/${LOCK_BOOTSTRAP_RECORD}`;
-    const temporary = `${securePath(root.fd, this.rootReal)}/.${LOCK_BOOTSTRAP_RECORD}.${process.pid}.${randomUUID()}.tmp`;
+    const finalPath = `${this.paths.securePath(root.fd, this.rootReal)}/${LOCK_BOOTSTRAP_RECORD}`;
+    const temporary = `${this.paths.securePath(root.fd, this.rootReal)}/.${LOCK_BOOTSTRAP_RECORD}.${process.pid}.${randomUUID()}.tmp`;
     const handle = await open(
       temporary,
       constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
@@ -844,8 +858,8 @@ export class ArtifactStore {
     root: FileHandle,
     record: LockBootstrapRecord,
   ): Promise<{ record: LockBootstrapRecord; claimed: boolean }> {
-    const finalPath = `${securePath(root.fd, this.rootReal)}/${LOCK_BOOTSTRAP_RECORD}`;
-    const candidate = `${securePath(root.fd, this.rootReal)}/.${LOCK_BOOTSTRAP_RECORD}.${process.pid}.${randomUUID()}.claim`;
+    const finalPath = `${this.paths.securePath(root.fd, this.rootReal)}/${LOCK_BOOTSTRAP_RECORD}`;
+    const candidate = `${this.paths.securePath(root.fd, this.rootReal)}/.${LOCK_BOOTSTRAP_RECORD}.${process.pid}.${randomUUID()}.claim`;
     const handle = await open(
       candidate,
       constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
@@ -916,7 +930,7 @@ export class ArtifactStore {
   }
 
   private async readLockDomainRecord(root: FileHandle): Promise<LockDomainRecord | undefined> {
-    const path = `${securePath(root.fd, this.rootReal)}/${LOCK_DOMAIN_RECORD}`;
+    const path = `${this.paths.securePath(root.fd, this.rootReal)}/${LOCK_DOMAIN_RECORD}`;
     let handle: FileHandle;
     try {
       handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -945,7 +959,7 @@ export class ArtifactStore {
     expectedToken?: string,
     lockRootBase: string = resolve(this.rootReal, ".artifact-locks"),
   ): Promise<string> {
-    const path = `${securePath(lockRoot.fd, lockRootBase)}/${LOCK_DOMAIN_TOKEN}`;
+    const path = `${this.paths.securePath(lockRoot.fd, lockRootBase)}/${LOCK_DOMAIN_TOKEN}`;
     const token = expectedToken ?? randomUUID();
     try {
       const handle = await open(
@@ -974,7 +988,7 @@ export class ArtifactStore {
     let handle: FileHandle;
     try {
       handle = await open(
-        `${securePath(lockRoot.fd, lockRootBase)}/${LOCK_DOMAIN_TOKEN}`,
+        `${this.paths.securePath(lockRoot.fd, lockRootBase)}/${LOCK_DOMAIN_TOKEN}`,
         constants.O_RDONLY | constants.O_NOFOLLOW,
       );
     } catch (error) {
@@ -993,8 +1007,8 @@ export class ArtifactStore {
   }
 
   private async publishLockDomainRecord(root: FileHandle, record: LockDomainRecord): Promise<LockDomainRecord> {
-    const finalPath = `${securePath(root.fd, this.rootReal)}/${LOCK_DOMAIN_RECORD}`;
-    const candidate = `${securePath(root.fd, this.rootReal)}/.${LOCK_DOMAIN_RECORD}.${process.pid}.${randomUUID()}.tmp`;
+    const finalPath = `${this.paths.securePath(root.fd, this.rootReal)}/${LOCK_DOMAIN_RECORD}`;
+    const candidate = `${this.paths.securePath(root.fd, this.rootReal)}/.${LOCK_DOMAIN_RECORD}.${process.pid}.${randomUUID()}.tmp`;
     const handle = await open(
       candidate,
       constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
@@ -1064,7 +1078,7 @@ export class ArtifactStore {
       }
       const rootHandle = root;
       const restamped = await restampLockDomainRecord({
-        dirPath: securePath(rootHandle.fd, this.rootReal),
+        dirPath: this.paths.securePath(rootHandle.fd, this.rootReal),
         expected: candidate,
         device: identity.dev,
         syncDir: () => rootHandle.sync(),
@@ -1099,13 +1113,13 @@ export class ArtifactStore {
   }
 
   private async openLockRoot(root: FileHandle): Promise<FileHandle> {
-    const path = `${securePath(root.fd, this.rootReal)}/.artifact-locks`;
+    const path = `${this.paths.securePath(root.fd, this.rootReal)}/.artifact-locks`;
     const handle = await open(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     try {
       assertTrustedDirectory(await handle.stat(), "artifact lock root");
-      await assertPathPinned(path, handle, "artifact lock root identity changed");
+      await this.paths.assertPathPinned(path, handle, "artifact lock root identity changed");
       if (
-        (await realpath(securePath(handle.fd, resolve(this.rootReal, ".artifact-locks")))) !==
+        (await realpath(this.paths.securePath(handle.fd, resolve(this.rootReal, ".artifact-locks")))) !==
         resolve(this.rootReal, ".artifact-locks")
       ) {
         throw integrityError("artifact lock root identity changed");
@@ -1153,7 +1167,7 @@ export class ArtifactStore {
     let operationError: unknown;
     try {
       lockRoot = await this.openLockRoot(root);
-      const lockTarget = `${securePath(lockRoot.fd, resolve(this.rootReal, ".artifact-locks"))}/${digest(key)}`;
+      const lockTarget = `${this.paths.securePath(lockRoot.fd, resolve(this.rootReal, ".artifact-locks"))}/${digest(key)}`;
       while (!lock) {
         try {
           lock = await ExclusiveFileLock.acquire(lockTarget);
@@ -1193,7 +1207,11 @@ export class ArtifactStore {
     // the path is plain, so the name must still resolve to the pinned inode at
     // the moment the path is derived — otherwise a category swapped between the
     // last re-anchor and this derivation would send I/O to the substitute.
-    assertPathPinnedSync(opened.path, opened.category.fd, `artifact category ${opened.category_name} identity changed`);
+    this.paths.assertPathPinnedSync(
+      opened.path,
+      opened.category.fd,
+      `artifact category ${opened.category_name} identity changed`,
+    );
     return `${opened.path}/${id}.${suffix}`;
   }
 
@@ -1519,7 +1537,7 @@ export class ArtifactStore {
     const root = await this.openRoot();
     let entries;
     try {
-      entries = await readdir(securePath(root.fd, this.rootReal), { withFileTypes: true });
+      entries = await readdir(this.paths.securePath(root.fd, this.rootReal), { withFileTypes: true });
     } finally {
       await root.close();
     }
@@ -1757,21 +1775,22 @@ export class ArtifactStore {
     const rootFd = openSync(this.root, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     try {
       assertTrustedDirectory(fstatSync(rootFd), "artifact root");
-      assertPathPinnedSync(this.root, rootFd, "artifact root identity changed");
-      if (realpathSync(securePath(rootFd, this.root)) !== this.rootReal)
+      this.paths.assertPathPinnedSync(this.root, rootFd, "artifact root identity changed");
+      if (realpathSync(this.paths.securePath(rootFd, this.root)) !== this.rootReal)
         throw integrityError("artifact root identity changed");
-      const categoryPath = `${securePath(rootFd, this.rootReal)}/${category}`;
+      const categoryPath = `${this.paths.securePath(rootFd, this.rootReal)}/${category}`;
       const categoryFd = openSync(categoryPath, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
       try {
         assertTrustedDirectory(fstatSync(categoryFd), `artifact category ${category}`);
-        assertPathPinnedSync(categoryPath, categoryFd, `artifact category ${category} identity changed`);
+        this.paths.assertPathPinnedSync(categoryPath, categoryFd, `artifact category ${category} identity changed`);
         if (
-          realpathSync(securePath(categoryFd, resolve(this.rootReal, category))) !== resolve(this.rootReal, category)
+          realpathSync(this.paths.securePath(categoryFd, resolve(this.rootReal, category))) !==
+          resolve(this.rootReal, category)
         ) {
           throw integrityError(`artifact category ${category} identity changed`);
         }
         this.hooks.afterCategoryOpened?.(operation, category);
-        return { rootFd, categoryFd, path: securePath(categoryFd, resolve(this.rootReal, category)) };
+        return { rootFd, categoryFd, path: this.paths.securePath(categoryFd, resolve(this.rootReal, category)) };
       } catch (error) {
         closeSync(categoryFd);
         throw error;
@@ -1789,7 +1808,7 @@ export class ArtifactStore {
       const opened = this.openSyncCategory(category, "verify");
       // Re-anchor after the hook: the verify body is fully synchronous, so one
       // identity check pins every file access that follows.
-      assertPathPinnedSync(opened.path, opened.categoryFd, `artifact category ${category} identity changed`);
+      this.paths.assertPathPinnedSync(opened.path, opened.categoryFd, `artifact category ${category} identity changed`);
       try {
         try {
           const transactionFd = openSync(`${opened.path}/${id}.txn.json`, constants.O_RDONLY | constants.O_NOFOLLOW);
