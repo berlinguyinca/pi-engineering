@@ -1,0 +1,145 @@
+{
+  "measuredAt": "2026-12-20T21:57:55.234Z",
+  "model": "qwen4",
+  "pairs": [
+    {
+      "id": 0,
+      "handoff": {
+        "correct": true,
+        "tokens": 509,
+        "ms": 156,
+        "transferTokens": 0,
+        "transferMs": 10,
+        "continuationInput": 506,
+        "continuationOutput": 3,
+        "answer": "52"
+      },
+      "compact": {
+        "correct": true,
+        "tokens": 1725,
+        "ms": 6709,
+        "transferTokens": 1171,
+        "transferMs": 6571,
+        "continuationInput": 551,
+        "continuationOutput": 3,
+        "answer": "52"
+      }
+    },
+    {
+      "id": 1,
+      "compact": {
+        "correct": true,
+        "tokens": 2123,
+        "ms": 7510,
+        "transferTokens": 1451,
+        "transferMs": 7372,
+        "continuationInput": 665,
+        "continuationOutput": 7,
+        "answer": "v2.9.0"
+      },
+      "handoff": {
+        "correct": true,
+        "tokens": 711,
+        "ms": 2971,
+        "transferTokens": 0,
+        "transferMs": 2,
+        "continuationInput": 704,
+        "continuationOutput": 7,
+        "answer": "v2.9.0"
+      }
+    },
+    {
+      "id": 2,
+      "handoff": {
+        "correct": true,
+        "tokens": 727,
+        "ms": 143,
+        "transferTokens": 0,
+        "transferMs": 3,
+        "continuationInput": 722,
+        "continuationOutput": 5,
+        "answer": "8012"
+      },
+      "compact": {
+        "correct": true,
+        "tokens": 2157,
+        "ms": 3380,
+        "transferTokens": 1470,
+        "transferMs": 2326,
+        "continuationInput": 639,
+        "continuationOutput": 35,
+        "answer": "8012"
+      }
+    },
+    {
+      "id": 3,
+      "compact": {
+        "correct": true,
+        "tokens": 3606,
+        "ms": 2640,
+        "transferTokens": 3087,
+        "transferMs": 1945,
+        "continuationInput": 480,
+        "continuationOutput": 26,
+        "answer": "v5.1.6"
+      },
+      "handoff": {
+        "correct": true,
+        "tokens": 1565,
+        "ms": 196,
+        "transferTokens": 0,
+        "transferMs": 5,
+        "continuationInput": 1558,
+        "continuationOutput": 7,
+        "answer": "v5.1.6"
+      }
+    },
+    {
+      "id": 4,
+      "handoff": {
+        "correct": true,
+        "tokens": 2035,
+        "ms": 5450,
+        "transferTokens": 0,
+        "transferMs": 2,
+        "continuationInput": 1631,
+        "continuationOutput": 391,
+        "answer": "348"
+      },
+      "compact": {
+        "correct": false,
+        "tokens": 3871,
+        "ms": 3495,
+        "transferTokens": 3280,
+        "transferMs": 3358,
+        "continuationInput": 587,
+        "continuationOutput": 4,
+        "answer": "347"
+      }
+    },
+    {
+      "id": 5,
+      "compact": {
+        "correct": false,
+        "tokens": 4314,
+        "ms": 4112,
+        "transferTokens": 3625,
+        "transferMs": 3972,
+        "continuationInput": 687,
+        "continuationOutput": 2,
+        "answer": "Delta"
+      },
+      "handoff": {
+        "correct": true,
+        "tokens": 1681,
+        "ms": 1229,
+        "transferTokens": 0,
+        "transferMs": 2,
+        "continuationInput": 1638,
+        "continuationOutput": 30,
+        "answer": "delta"
+      }
+    }
+  ],
+  "decision": "handoff"
+}
