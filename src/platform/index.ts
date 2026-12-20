@@ -47,6 +47,7 @@ export interface PlatformOptions {
   mcpPolicy?: (ctx: { projectId: string; role: string; tool: string }) => boolean;
   /** Optional orchestration MissionStore surfaced to the operator via PI WEB. */
   missionStore?: MissionStore | null;
+  disciplineEnv?: NodeJS.ProcessEnv;
   /** Optional lineage emitter (T02): worker spawn/state is reported from the work graph. */
   lineage?: LineageEmitter | null;
 }
@@ -83,6 +84,7 @@ export class Platform {
       graph: this.graph,
       store: this.store,
       missionStore: opts.missionStore ?? null,
+      disciplineEnv: opts.disciplineEnv,
     });
   }
 }

@@ -1,14 +1,18 @@
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { disciplinePanel } from "../src/taskDiscipline/panel.ts";
 import { missionDecisions, previewReview, requestReview, resolveReview } from "../src/taskDiscipline/review.ts";
 const [action, path, id, evidence, customLog] = process.argv.slice(2);
 if (!path || !id)
   throw Error(
-    "Usage: contract-review.ts list CONTRACT MISSION [LOG] | request CONTRACT DECISION EVIDENCE [LOG] | approve|reject CONTRACT REQUEST DIGEST [LOG]",
+    "Usage: contract-review.ts panel|list CONTRACT MISSION [LOG] | request CONTRACT DECISION EVIDENCE [LOG] | approve|reject CONTRACT REQUEST DIGEST [LOG]",
   );
 const file = resolve(path);
-const log = (action === "list" ? evidence : customLog) ?? join(dirname(file), "decisions.jsonl");
-if (action === "list") console.log(JSON.stringify(missionDecisions(log, id)));
+const log = (action === "list" || action === "panel" ? evidence : customLog) ?? join(dirname(file), "decisions.jsonl");
+if (action === "panel") {
+  const panel = disciplinePanel({ ...process.env, PI_TASK_CONTRACT_FILE: file, PI_TASK_DISCIPLINE_LOG: log });
+  console.log(JSON.stringify(panel?.missionId === id ? panel : null));
+} else if (action === "list") console.log(JSON.stringify(missionDecisions(log, id)));
 else if (action === "request" && evidence) console.log(JSON.stringify(await requestReview(file, log, id, evidence)));
 else if ((action === "approve" || action === "reject") && evidence) {
   if (
