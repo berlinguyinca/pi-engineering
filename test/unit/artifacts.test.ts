@@ -12,14 +12,8 @@ import { readBootId, readProcessStartTime } from "../../src/platform/eventstore/
 
 const exec = promisify(execFile);
 
-/**
- * A category or lock directory swapped out after its descriptor was pinned must
- * never be operated on. Linux keeps the operation on the pinned inode through
- * /proc/self/fd; other platforms resolve plain paths, so they must detect the
- * substitution and refuse. Both outcomes are safe, so the swap-escape tests run
- * everywhere and assert the platform-specific half of that invariant.
- */
-const NON_LINUX_ONLY = process.platform === "linux" ? "path-based fallback exists for non-Linux hosts" : false;
+// Exercise the real pathname implementation on the Linux gate as well as Darwin.
+const pathnameFallback = { pathnameFallbackForTests: true } as const;
 
 function sha256(content: string): string {
   return createHash("sha256").update(content).digest("hex");
@@ -395,17 +389,17 @@ test("durable metadata binds every record to exact size and digest", async () =>
   }
 });
 
-test("path-based fallback round-trips artifacts without /proc", { skip: NON_LINUX_ONLY }, async () => {
+test("path-based fallback round-trips artifacts without /proc", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pi-eng-art-fallback-roundtrip-"));
   try {
     const root = join(dir, "artifacts");
-    const store = await ArtifactStore.create(root);
+    const store = await ArtifactStore.create(root, pathnameFallback);
     const mutable = await store.put("logs", "fallback", "payload", "summary");
     assert.equal(await store.readContentByUri(mutable.uri), "payload");
     const immutable = await store.putImmutable("logs", "fallback-immutable", "sealed", "sealed summary");
     store.verifyAndDispatch([immutable.uri], [`sha256:${sha256("sealed")}`], () => undefined);
     await store.delete(mutable.uri);
-    const reopened = await ArtifactStore.create(root);
+    const reopened = await ArtifactStore.create(root, pathnameFallback);
     assert.equal(await reopened.readContentByUri(mutable.uri), undefined);
     assert.equal(await reopened.readContentByUri(immutable.uri), "sealed");
   } finally {
@@ -413,59 +407,56 @@ test("path-based fallback round-trips artifacts without /proc", { skip: NON_LINU
   }
 });
 
-test(
-  "path-based fallback fails closed when a category is swapped for a symlink",
-  { skip: NON_LINUX_ONLY },
-  async () => {
-    const dir = await mkdtemp(join(tmpdir(), "pi-eng-art-fallback-swap-"));
-    try {
-      const root = join(dir, "artifacts");
-      const outside = join(dir, "outside");
-      await mkdir(outside);
-      const seed = await ArtifactStore.create(root);
-      const artifact = await seed.put("safe", "item", "trusted", "proof");
-      await writeFile(join(outside, `${artifact.id}.txt`), "outside", "utf8");
-      await writeFile(
-        join(outside, `${artifact.id}.json`),
-        JSON.stringify({
-          id: artifact.id,
-          category: "safe",
-          uri: artifact.uri,
-          size: 7,
-          sha256: sha256("outside"),
-          created_at: "2026-09-27T00:00:00.000Z",
-          summary: "outside",
-        }),
-        "utf8",
-      );
-      let swapped = false;
-      const store = await ArtifactStore.create(root, {
-        afterCategoryOpened: (kind: string, category: string) => {
-          if (swapped || kind !== "write" || category !== "safe") return;
-          swapped = true;
-          renameSync(join(root, "safe"), join(root, "safe-pinned"));
-          symlinkSync(outside, join(root, "safe"), "dir");
-        },
-      });
-      await assert.rejects(
-        () => store.put("safe", "item", "updated", "updated"),
-        /artifact integrity|symlink|symbolic links|ELOOP/i,
-        "the fallback must refuse to write through a swapped category",
-      );
-      // The pinned original category keeps the seed artifact untouched.
-      const pinned = await readdir(join(root, "safe-pinned"));
-      assert.ok(
-        pinned.some((entry) => entry.startsWith(artifact.id)),
-        "seed artifact must survive in the pinned category",
-      );
-      assert.equal(swapped, true, "the deterministic swap hook must exercise the race window");
-      assert.equal(await readFile(join(outside, `${artifact.id}.txt`), "utf8"), "outside");
-      assert.equal(JSON.parse(await readFile(join(outside, `${artifact.id}.json`), "utf8")).summary, "outside");
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
-  },
-);
+test("path-based fallback fails closed when a category is swapped for a symlink", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-eng-art-fallback-swap-"));
+  try {
+    const root = join(dir, "artifacts");
+    const outside = join(dir, "outside");
+    await mkdir(outside);
+    const seed = await ArtifactStore.create(root, pathnameFallback);
+    const artifact = await seed.put("safe", "item", "trusted", "proof");
+    await writeFile(join(outside, `${artifact.id}.txt`), "outside", "utf8");
+    await writeFile(
+      join(outside, `${artifact.id}.json`),
+      JSON.stringify({
+        id: artifact.id,
+        category: "safe",
+        uri: artifact.uri,
+        size: 7,
+        sha256: sha256("outside"),
+        created_at: "2026-09-27T00:00:00.000Z",
+        summary: "outside",
+      }),
+      "utf8",
+    );
+    let swapped = false;
+    const store = await ArtifactStore.create(root, {
+      ...pathnameFallback,
+      afterCategoryOpened: (kind: string, category: string) => {
+        if (swapped || kind !== "write" || category !== "safe") return;
+        swapped = true;
+        renameSync(join(root, "safe"), join(root, "safe-pinned"));
+        symlinkSync(outside, join(root, "safe"), "dir");
+      },
+    });
+    await assert.rejects(
+      () => store.put("safe", "item", "updated", "updated"),
+      /artifact integrity|symlink|symbolic links|ELOOP/i,
+      "the fallback must refuse to write through a swapped category",
+    );
+    // The pinned original category keeps the seed artifact untouched.
+    const pinned = await readdir(join(root, "safe-pinned"));
+    assert.ok(
+      pinned.some((entry) => entry.startsWith(artifact.id)),
+      "seed artifact must survive in the pinned category",
+    );
+    assert.equal(swapped, true, "the deterministic swap hook must exercise the race window");
+    assert.equal(await readFile(join(outside, `${artifact.id}.txt`), "utf8"), "outside");
+    assert.equal(JSON.parse(await readFile(join(outside, `${artifact.id}.json`), "utf8")).summary, "outside");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test("a swapped category is either survived on the pinned inode or refused, never written through", async () => {
   for (const operation of ["read", "write", "delete", "verify"] as const) {
