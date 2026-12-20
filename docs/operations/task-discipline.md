@@ -98,7 +98,14 @@ judged against whatever the provider returns at the moment they are evaluated.
 
 For mission workers PiWorkerExecutor binds a narrowed contract. Approve a
 change on the original trusted contract and reissue narrower worker contracts
-as needed. Existing worker copies do not inherit new privileges.
+as needed. A retry with identical settings reuses the private read-only file.
+A changed policy or task gets a separate file. Stop old workers before relying
+on a narrower revision. The state filesystem must support hard links for
+atomic publication. An unexpected file or a publication failure stops launch.
+The state root must belong to the user and exclude group and other writes.
+The task-discipline directories must be private (0700). Files are retained
+per distinct worker policy. Include this directory in state maintenance only
+after all workers have stopped and any required audit records are archived.
 
 ### Review a denied target
 

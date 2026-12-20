@@ -23,8 +23,8 @@
  * under the state root, and `FileContractProvider` protects the file itself
  * plus the parent contract and decision log passed to it.
  */
-import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   DefaultResourceLoader,
@@ -126,19 +126,58 @@ export function childContractForWorker(parent: TaskContract, req: WorkerScopeReq
   return parseContract({ ...child }) as TaskContract;
 }
 
-/** Host-owned location of a worker's contract: <stateRoot>/task-discipline/<worktree hash>/. */
-export function workerContractFile(stateRoot: string, cwd: string, taskId: string): string {
-  const key = createHash("sha256").update(`${cwd}\0${taskId}`).digest("hex").slice(0, 16);
+/** Host-owned location of a worker's contract: <stateRoot>/task-discipline/<worktree and policy hash>/. */
+export function workerContractFile(stateRoot: string, cwd: string, identity: string): string {
+  const key = createHash("sha256").update(`${cwd}\0${identity}`).digest("hex");
   return join(stateRoot, "task-discipline", key, "task-contract.json");
 }
 
-/** Write the derived contract where only the host can change it. */
+function contractBytes(child: TaskContract): string {
+  const published: Record<string, unknown> = {};
+  for (const field of CONTRACT_FIELDS) if (child[field] !== undefined) published[field] = child[field];
+  return `${JSON.stringify(published, null, 2)}\n`;
+}
+
+function verifyDirectory(dir: string, privateDir = true): void {
+  const st = lstatSync(dir);
+  if (
+    !st.isDirectory() ||
+    (st.mode & (privateDir ? 0o077 : 0o022)) !== 0 ||
+    (process.getuid && st.uid !== process.getuid()) ||
+    realpathSync(dir) !== dir
+  )
+    throw new WorkerScopeError("worker contract directory has unsafe permissions or location");
+}
+
+/** Publish only complete files. Concurrent launches can share identical bytes, never overwrite a live policy. */
 export function materializeWorkerContract(child: TaskContract, file: string): string {
   const dir = dirname(file);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const published: Record<string, unknown> = {};
-  for (const field of CONTRACT_FIELDS) if (child[field] !== undefined) published[field] = child[field];
-  writeFileSync(file, `${JSON.stringify(published, null, 2)}\n`, { mode: 0o400 });
+  verifyDirectory(dir);
+  const bytes = contractBytes(child);
+  const matches = () => {
+    const st = lstatSync(file, { throwIfNoEntry: false });
+    if (!st) return false;
+    if (
+      !st.isFile() ||
+      (process.getuid && st.uid !== process.getuid()) ||
+      (st.mode & 0o377) !== 0 ||
+      st.size !== Buffer.byteLength(bytes) ||
+      readFileSync(file, "utf8") !== bytes
+    )
+      throw new WorkerScopeError("worker contract differs or is not private and read-only");
+    return true;
+  };
+  if (matches()) return file;
+  const tmp = join(dir, randomUUID());
+  writeFileSync(tmp, bytes, { mode: 0o400, flag: "wx" });
+  try {
+    linkSync(tmp, file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST" || !matches()) throw error;
+  } finally {
+    unlinkSync(tmp);
+  }
   return file;
 }
 
@@ -193,10 +232,17 @@ export async function workerSessionGate(
   const parent = opts.provider.current();
   if (!parent) return undefined;
   const child = childContractForWorker(parent, req); // refuses rather than widens
-  const file = workerContractFile(resolveStateRoot(env), req.cwd, req.taskId);
+  const state = resolveStateRoot(env);
+  mkdirSync(state, { recursive: true, mode: 0o700 });
+  const root = realpathSync(state);
+  verifyDirectory(root, false);
+  const contracts = join(root, "task-discipline");
+  mkdirSync(contracts, { recursive: true, mode: 0o700 });
+  verifyDirectory(contracts);
+  const file = workerContractFile(root, req.cwd, contractBytes(child));
   materializeWorkerContract(child, file);
   const protectedFiles = [env.PI_TASK_CONTRACT_FILE, env.PI_TASK_DISCIPLINE_LOG].filter((p): p is string => !!p);
-  const extensions = await workerGateExtensions(file, opts, protectedFiles, req.cwd, agentDir);
+  const extensions = await workerGateExtensions(file, opts, [...protectedFiles, contracts], req.cwd, agentDir);
   if (extensions.errors.length > 0)
     throw new WorkerScopeError(
       `worker gate extension failed to load: ${extensions.errors[0]?.error ?? "unknown error"}`,
