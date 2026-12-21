@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-export const webRevision = "2970b991b846077bf0b5bfc801ed265998f0f0c5";
+export const webRevision = "b3cd2a9aaa719122062cd391a2a1353d083274af";
 const source = "https://github.com/berlinguyinca/pi-web-agent.git";
 const gateway = "https://llm.metabolomics.us/v1";
 
