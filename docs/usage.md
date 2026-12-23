@@ -1,5 +1,7 @@
 # Usage
 
+This is the full reference. New here? Start with the one-page [quick start](quickstart.md).
+
 `pi-engineering-runtime` runs as a pi extension inside a normal pi install and
 works in any git repository. It requires no GitHub, AutoSpec, InferWeave, or
 distributed infrastructure. The interactive pi session is used as usual; the
@@ -370,6 +372,24 @@ GitHub, follows it too: every 5 minutes the checkout is fetched and
 fast-forwarded (only when clean and strictly behind its upstream; a diverged
 or dirty checkout is never touched), and the new commit hot-reloads the
 session the same way. `PI_ENGINEERING_FOLLOW_REMOTE=0` turns the fetch off.
+
+### Session start time
+
+An installed version (`/pie update`) is built into one file,
+`.pi-engineering-runtime.v1.mjs` in its version directory, before it is
+validated: the validation child reloads the candidate from that file, so a
+build that does not work is never activated. Sessions then load that one file
+instead of about 500 sources. The build is made by the Host that runs the
+update, so the first version it appears in is the one installed *after* the
+Host itself has it. A version without the file, or whose file does not import,
+loads from its sources; the second case prints `runtime bundle not used`.
+`PI_ENGINEERING_BUNDLE=0` always loads the sources.
+
+A checkout is loaded from its sources, so that what runs is what you edit. Pi
+keeps its transpiled files under `$TMPDIR/jiti`; the first start after that
+directory was emptied (a reboot, usually) takes several seconds longer.
+`PI_ENGINEERING_BASELINE=0` skips the copy of the checkout made at start, which
+is what a failed reload rolls back to; it saves well under 0.1 s.
 
 ### Interrupting and cancelling a mission
 

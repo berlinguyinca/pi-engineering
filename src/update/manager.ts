@@ -26,6 +26,7 @@ import { MutationLockBusyError, type MutationLockHandle, type RuntimeMutationLoc
 import { readPreferences, writePreferences } from "./preferences.ts";
 import { parkedCandidate } from "./recovery.ts";
 import { describeMove } from "./reporting.ts";
+import { bundleStagedRuntime } from "./runtimeBundle.ts";
 import { type ActivationHost, runActivation } from "./transaction.ts";
 import { type ValidationMode, type ValidationStep, provisionDependencies, validateCandidate } from "./validate.ts";
 
@@ -401,6 +402,8 @@ export class UpdateManager {
     const deps = await provisionDependencies(staged, running?.root ?? null, {
       allowInstall: this.deps.allowDependencyInstall,
     });
+    // Before validation, whose reload check then runs the bundle the sessions will load.
+    const bundle = deps.status === "failed" ? [] : [await bundleStagedRuntime(staged, target.metadata.entry)];
     const validation =
       deps.status === "failed"
         ? { ok: false as const, steps: [deps] }
@@ -412,7 +415,7 @@ export class UpdateManager {
             stateDir: this.deps.stateDir(),
             mode: req.verify ?? this.deps.defaultValidation,
           });
-    const steps = [deps, ...validation.steps];
+    const steps = [deps, ...bundle, ...validation.steps];
     if (!validation.ok || !("migration" in validation) || !validation.migration) {
       await rm(staged, { recursive: true, force: true }).catch(() => {});
       const failed = steps.find((s) => s.status === "failed");

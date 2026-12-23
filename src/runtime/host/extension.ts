@@ -8,7 +8,8 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { readdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -357,12 +358,12 @@ export class EngineeringHostExtension {
   private releaseOwner?: () => void;
   private bridgeRef: RuntimeUpdateBridge | undefined;
   private pi: ExtensionAPI | undefined;
-  private readonly hostCommit: string | null;
+  /** The commit of the checkout this Host came from; read once, by the first {@link startupSources}. */
+  private hostCommit: string | null = null;
   private unpublishMaintenance: () => void = () => {};
 
   constructor(config: HostExtensionConfig) {
     this.config = config;
-    this.hostCommit = describeSource(config.packageRoot).commit;
     this.layout = new InstallLayout(config.installRoot);
     this.journal = new UpdateJournal(this.layout.journalFile);
     this.lock = new RuntimeMutationLock(this.layout.lockFile);
@@ -513,7 +514,6 @@ export class EngineeringHostExtension {
       getArgumentCompletions: (prefix: string) => this.pieCompletions(prefix),
       handler: (args, ctx) => this.pie(args, ctx as Ctx),
     });
-    cleanupDeadGenerationDirs(join(this.config.installRoot, "generations"));
     // Before anything loads: finish or undo a transaction a crash interrupted.
     this.recovery = await this.recoverOnStartup();
     const start = await this.startupSources();
@@ -535,6 +535,8 @@ export class EngineeringHostExtension {
     host.bridge.onHostEvent("session_shutdown", () => this.dispose());
     await this.retain().catch(() => {});
     if (result.ok) this.unpublishMaintenance = publishHostMaintenance(this.maintenanceProvider());
+    // Leftovers of finished processes: nobody waits for them, so neither does this session's start.
+    void cleanupDeadGenerationDirs(join(this.config.installRoot, "generations"));
   }
 
   /**
@@ -621,11 +623,12 @@ export class EngineeringHostExtension {
   private startSourceWatch(ctx: Ctx): void {
     if (this.sourceWatcher || this.config.autoReload !== true || !this.host) return;
     const host = this.host;
-    const source = this.reloadSource();
+    const active = host.activeGeneration()?.source;
     // An installed version only changes through an update, which hands over
     // itself; only a live checkout can move underneath a running Pi.
-    if (source.label.startsWith("installed:") || !existsSync(join(source.root, ".git"))) return;
-    const root = source.root;
+    if (!this.config.devSource && active?.label.startsWith("installed:")) return;
+    const root = this.config.devSource ?? active?.root ?? this.config.packageRoot;
+    if (!existsSync(join(root, ".git"))) return;
     // A checkout tracking a remote (a session on another host, cloned from
     // GitHub) is brought up to it first, every followRemoteIntervalMs; a
     // fast-forward moves HEAD and the poll below turns it into the reload.
@@ -654,7 +657,8 @@ export class EngineeringHostExtension {
     };
     this.sourceWatcher = new SourceWatcher({
       intervalMs: this.config.autoReloadIntervalMs ?? DEFAULT_AUTO_RELOAD_INTERVAL_MS,
-      baseline: host.activeGeneration()?.source.commit ?? source.commit ?? null,
+      // Null (started from a dirty tree) makes the first poll adopt HEAD.
+      baseline: active?.commit ?? null,
       fingerprint,
       onChange: async (next, previous) => {
         // Another handover is in flight, or the session is on its way out:
@@ -1016,6 +1020,7 @@ export class EngineeringHostExtension {
    */
   protected async startupSources(): Promise<RuntimeSource[]> {
     const sources: RuntimeSource[] = [];
+    if (this.config.devSource) this.hostCommit = (await describeSourceAsync(this.config.packageRoot)).commit;
     if (this.config.devSource) sources.push(await this.checkoutSource(this.config.devSource, "dev"));
     for (const pointer of ["current", "previous"] as const) {
       const dir = this.layout.readPointer(pointer);
@@ -1024,7 +1029,9 @@ export class EngineeringHostExtension {
       if (dir) sources.push(this.installedSource(dir));
     }
     if (!this.config.devSource) {
-      sources.push(await this.checkoutSource(this.config.packageRoot, "package", sources.length === 0));
+      const source = await this.checkoutSource(this.config.packageRoot, "package", sources.length === 0);
+      this.hostCommit = source.commit;
+      sources.push(source);
     }
     return sources;
   }
@@ -1910,21 +1917,16 @@ export function notify(ctx: Ctx | undefined, text: string, lvl = "info"): void {
   }
 }
 
-/** Remove generation directories of Pi processes that no longer exist. */
-export function cleanupDeadGenerationDirs(root: string): string[] {
+/** Remove generation directories of Pi processes that no longer exist. Never rejects. */
+export async function cleanupDeadGenerationDirs(root: string): Promise<string[]> {
   const removed: string[] = [];
-  let names: string[];
-  try {
-    names = readdirSync(root);
-  } catch {
-    return removed;
-  }
+  const names = await readdir(root).catch(() => []);
   for (const name of names) {
     const pid = Number(name.split("-")[0]);
     if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) continue;
     if (processAlive(pid)) continue;
     try {
-      rmSync(join(root, name), { recursive: true, force: true });
+      await rm(join(root, name), { recursive: true, force: true });
       removed.push(name);
     } catch {
       // Best effort: a directory we cannot remove is retried next startup.

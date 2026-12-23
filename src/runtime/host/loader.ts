@@ -11,13 +11,15 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
-import { cp, mkdir, readdir, readlink, rm, stat, symlink } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readlink, rm, stat, symlink } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { withoutInjectedConfig } from "../../git/gitEnvironment.ts";
 import { SourceCache } from "../../update/gitSource.ts";
+import { RUNTIME_BUNDLE } from "./bundleFile.ts";
 import { type EngineeringRuntimeModule, HOST_SUPPORTED_RUNTIME_APIS, isEngineeringRuntimeModule } from "./contract.ts";
+import { publishHostModules } from "./hostModules.ts";
 
 /** Top-level entries never copied into a generation snapshot. */
 const SNAPSHOT_EXCLUDE = new Set([".git", "node_modules", ".pi-eng", ".omc", "test", "docs", "coverage", "dist"]);
@@ -79,23 +81,7 @@ export async function snapshotRuntimeSource(
       }).trim();
       await new SourceCache(gitDir).exportTree(commit, dir);
       for (const excluded of SNAPSHOT_EXCLUDE) await rm(join(dir, excluded), { recursive: true, force: true });
-    } else
-      await cp(root, dir, {
-        recursive: true,
-        // Symlinks are copied as links; one escaping the source is rejected below.
-        verbatimSymlinks: true,
-        filter: async (src) => {
-          const rel = relative(root, src);
-          if (rel === "") return true;
-          const top = rel.split(sep)[0] as string;
-          if (SNAPSHOT_EXCLUDE.has(top)) return false;
-          if (basename(src) === "node_modules" && (await stat(src)).isDirectory()) {
-            dependencyParents.add(dirname(rel));
-            return false;
-          }
-          return !rel.endsWith(".zip");
-        },
-      });
+    } else await copySource(root, dir, "", dependencyParents);
     await rejectEscapingLinks(dir, dir, root, commit ? dependencyParents : undefined);
     for (const parent of dependencyParents) await linkDependencies(join(root, parent), join(dir, parent));
   } catch (error) {
@@ -103,6 +89,37 @@ export async function snapshotRuntimeSource(
     throw new RuntimeLoadError("snapshot", `could not snapshot ${root}: ${message(error)}`);
   }
   return dir;
+}
+
+/**
+ * Copy one directory of the source. Every session start does this (the rollback
+ * image of a checkout, the snapshot of an installed version), and `fs.cp` walks
+ * the tree one awaited entry at a time: 0.5-0.8 s for this package against
+ * about 30 ms here. Symlinks are copied as links; one escaping the source is
+ * rejected by the caller.
+ */
+async function copySource(root: string, dir: string, rel: string, dependencyParents: Set<string>): Promise<void> {
+  await mkdir(join(dir, rel), { recursive: true });
+  const entries = await readdir(join(root, rel), { withFileTypes: true });
+  // Settled, not raced: a copy still running after a rejection would recreate files in the directory the caller removes.
+  const copies = await Promise.allSettled(
+    entries.map(async (entry) => {
+      if (rel === "" && SNAPSHOT_EXCLUDE.has(entry.name)) return;
+      const path = join(rel, entry.name);
+      const from = join(root, path);
+      if (entry.name === "node_modules" && (await stat(from)).isDirectory()) {
+        dependencyParents.add(rel);
+        return;
+      }
+      if (entry.name.endsWith(".zip")) return;
+      if (entry.isDirectory()) await copySource(root, dir, path, dependencyParents);
+      else if (entry.isSymbolicLink()) await symlink(await readlink(from), join(dir, path));
+      else if (entry.isFile()) await copyFile(from, join(dir, path));
+      else throw new Error(`${path} is not a file, directory or symlink`);
+    }),
+  );
+  const failed = copies.find((c) => c.status === "rejected");
+  if (failed) throw failed.reason;
 }
 
 /**
@@ -174,7 +191,7 @@ export async function importRuntimeModule(
       existsSync(join(dir, "node_modules", "@earendil-works", "pi-coding-agent"))
     ) {
       const native: typeof import("./nativeImport.ts") = createRequire(entryPath)("./nativeImport.ts");
-      mod = await native.importGeneration(url.href);
+      mod = (await importBundle(dir, native.importGeneration)) ?? (await native.importGeneration(url.href));
     } else mod = await import(url.href);
   } catch (error) {
     throw new RuntimeLoadError("import", `could not import ${entryPath}: ${message(error)}`);
@@ -195,6 +212,19 @@ export async function importRuntimeModule(
     );
   }
   return resolved;
+}
+
+/** The snapshot's one-file build, or undefined to load its sources (no bundle, turned off, or it does not import). */
+async function importBundle(dir: string, load: (url: string) => Promise<unknown>): Promise<unknown> {
+  const bundle = join(dir, RUNTIME_BUNDLE);
+  if (process.env.PI_ENGINEERING_BUNDLE === "0" || !existsSync(bundle)) return undefined;
+  try {
+    await publishHostModules();
+    return await load(pathToFileURL(bundle).href);
+  } catch (error) {
+    process.stderr.write(`[pi-engineering] runtime bundle not used, loading sources: ${message(error)}\n`);
+    return undefined;
+  }
 }
 
 /** Load a source: snapshot unless `direct`, then import. */
