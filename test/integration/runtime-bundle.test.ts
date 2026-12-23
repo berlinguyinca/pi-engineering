@@ -13,8 +13,10 @@ import { pathToFileURL } from "node:url";
 import { DEFAULT_BUNDLE_ENTRY, RUNTIME_BUNDLE } from "../../src/runtime/host/bundleFile.ts";
 import { publishHostModules } from "../../src/runtime/host/hostModules.ts";
 import { importRuntimeModule, snapshotRuntimeSource } from "../../src/runtime/host/loader.ts";
+import { parseCandidateMetadata } from "../../src/update/metadata.ts";
 import { probeCandidate } from "../../src/update/probe.ts";
 import { buildRuntimeBundle, bundleStagedRuntime } from "../../src/update/runtimeBundle.ts";
+import { validateCandidate } from "../../src/update/validate.ts";
 
 const repo = resolve(import.meta.dirname, "../..");
 const root = mkdtempSync(join(tmpdir(), "rt-bundle-"));
@@ -85,6 +87,35 @@ test("a snapshot loads the bundle, and its sources when the bundle is turned off
   });
   assert.equal(typeof module?.createRuntime, "function");
   assert.match(said, /runtime bundle not used, loading sources: damaged bundle/);
+});
+
+test("validation runs the bundle, and drops one that fails instead of refusing the update", async () => {
+  const validate = async (name: string, bundle?: string) => {
+    const dir = await snapshotRuntimeSource(installed, join(root, "staging"), name);
+    if (bundle !== undefined) writeFileSync(join(dir, RUNTIME_BUNDLE), bundle);
+    const metadata = parseCandidateMetadata(readFileSync(join(dir, "package.json"), "utf8"), DEFAULT_BUNDLE_ENTRY);
+    const result = await validateCandidate({
+      dir,
+      metadata,
+      runningPiVersion: "1.8.0",
+      supportedRuntimeApis: [metadata.runtimeApi],
+      stateDir: null,
+      mode: "quick",
+    });
+    return { result, kept: existsSync(join(dir, RUNTIME_BUNDLE)) };
+  };
+
+  const good = await validate("good");
+  assert.equal(good.result.ok, true, JSON.stringify(good.result.steps));
+  assert.equal(good.kept, true);
+
+  const bad = await validate(
+    "bad",
+    'export const runtimeApi = 1;\nexport async function createRuntime() { throw new Error("bad build"); }\n',
+  );
+  assert.equal(bad.result.ok, true, JSON.stringify(bad.result.steps));
+  assert.equal(bad.kept, false);
+  assert.match(bad.result.steps.find((s) => s.name === "runtime bundle")?.detail ?? "", /dropped/);
 });
 
 test("each bundled source keeps its own import.meta.url and shares the host's packages", async () => {

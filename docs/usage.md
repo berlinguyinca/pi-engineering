@@ -377,8 +377,8 @@ session the same way. `PI_ENGINEERING_FOLLOW_REMOTE=0` turns the fetch off.
 
 An installed version (`/pie update`) is built into one file,
 `.pi-engineering-runtime.v1.mjs` in its version directory, before it is
-validated: the validation child reloads the candidate from that file, so a
-build that does not work is never activated. Sessions then load that one file
+validated: the validation child reloads the candidate from that file, and a
+build that fails there is dropped, leaving the sources. Sessions then load that one file
 instead of about 500 sources. The build is made by the Host that runs the
 update, so the first version it appears in is the one installed *after* the
 Host itself has it. A version without the file, or whose file does not import,

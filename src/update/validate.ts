@@ -21,6 +21,7 @@ import { copyFile, link, mkdir, mkdtemp, readdir, readlink, rm, symlink } from "
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { RUNTIME_BUNDLE } from "../runtime/host/bundleFile.ts";
 import { type CandidateMetadata, piCompatible } from "./metadata.ts";
 import type { ProbeReport } from "./probe.ts";
 import { type MigrationDecision, assessMigration, prepareMigration } from "./transaction.ts";
@@ -291,9 +292,20 @@ async function runCandidateChecks(
     const probe = fileURLToPath(new URL("./probe.ts", import.meta.url));
     const args = ["--no-warnings", probe, dir, metadata.entry, scratch];
     if (assessed.needed && opts.stateDir) args.push(opts.stateDir);
-    const r = await run(nodeBinary(), args, dir, 180_000, env);
-    const line = r.stdout.split("\n").find((l) => l.startsWith("PROBE "));
-    const report = line ? (JSON.parse(line.slice(6)) as ProbeReport) : null;
+    const runProbe = async () => {
+      const r = await run(nodeBinary(), args, dir, 180_000, env);
+      const line = r.stdout.split("\n").find((l) => l.startsWith("PROBE "));
+      return { r, report: line ? (JSON.parse(line.slice(6)) as ProbeReport) : null };
+    };
+    let { r, report } = await runProbe();
+    // The reload half of the probe runs the one-file build. A build that is at
+    // fault is dropped: the candidate stands or falls by its sources.
+    const bundle = join(dir, RUNTIME_BUNDLE);
+    if (!report?.ok && existsSync(bundle)) {
+      await rm(bundle, { force: true });
+      ({ r, report } = await runProbe());
+      if (report?.ok) steps.push({ name: "runtime bundle", status: "skipped", detail: "failed its reload; dropped" });
+    }
     if (!report) {
       steps.push({
         name: "runtime initialization test",

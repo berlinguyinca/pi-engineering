@@ -626,7 +626,7 @@ export class EngineeringHostExtension {
     const active = host.activeGeneration()?.source;
     // An installed version only changes through an update, which hands over
     // itself; only a live checkout can move underneath a running Pi.
-    if (!this.config.devSource && active?.label.startsWith("installed:")) return;
+    if (active?.label.startsWith("installed:")) return;
     const root = this.config.devSource ?? active?.root ?? this.config.packageRoot;
     if (!existsSync(join(root, ".git"))) return;
     // A checkout tracking a remote (a session on another host, cloned from
