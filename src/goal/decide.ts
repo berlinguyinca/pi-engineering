@@ -40,6 +40,7 @@ export function newGoal(input: NewGoal): GoalRecord {
     evaluator_errors: 0,
     last_checks: [],
     owner_instance: input.owner,
+    seal: "",
     created_at: input.now,
     updated_at: input.now,
   };
@@ -59,6 +60,8 @@ export interface SettleFacts {
   aborted: boolean;
   /** The outcome `agent_before_settle` recorded for this run; undefined when it never fired. */
   outcome: "completed" | "aborted" | "error" | undefined;
+  /** The run failed; a guard may then have aborted it to prevent a retry. */
+  failed: boolean;
   evaluating: boolean;
   queuedInput: boolean;
   missionRunning: boolean;
@@ -69,6 +72,8 @@ export type SettleStep = { do: "nothing" } | { do: "pause"; reason: PauseReason 
 /** What a settled run means for the goal, before any check runs. */
 export function onSettled(record: GoalRecord | undefined, facts: SettleFacts): SettleStep {
   if (record?.state !== "active") return { do: "nothing" };
+  if (facts.failed && (facts.aborted || facts.outcome !== "completed"))
+    return { do: "pause", reason: "inference_error" };
   if (facts.aborted || facts.outcome === "aborted") return { do: "pause", reason: "interrupted" };
   if (facts.evaluating || facts.queuedInput) return { do: "nothing" };
   // Not aborted and no outcome: the run threw before it reached the settle boundary.

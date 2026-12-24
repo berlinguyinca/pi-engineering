@@ -4,8 +4,14 @@
  *
  * A goal has one owner, the Pi process that may continue it. The claim is taken
  * under a file lock, so two processes on one session cannot both hold it.
+ *
+ * The file lies in the workspace, where the model can write, and its checks are
+ * run as shell commands. So each record carries a seal made with a key kept
+ * outside the workspace. A record whose seal does not match is paused until the
+ * operator resumes it. That notices an edit; it cannot stop a process that reads
+ * the key.
  */
-import { randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
@@ -68,6 +74,33 @@ export function ownerLiveness(owner: string): "alive" | "dead" | "unknown" {
   return startTimesMatch(value.start, now.value) ? "alive" : "dead";
 }
 
+const KEY_SLOT = Symbol.for("pi-engineering.goal-seal-key.v1");
+
+/** The seal key in `dir`, created on first use. Without a usable file the key lasts as long as this process. */
+export async function goalSealKey(dir: string): Promise<string> {
+  const file = join(dir, "goal-seal.key");
+  try {
+    await mkdir(dir, { recursive: true });
+    await writeFile(file, randomBytes(32).toString("hex"), { flag: "wx", mode: 0o600 }).catch((error) => {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    });
+    const key = (await readFile(file, "utf8")).trim();
+    if (key.length >= 64) return key;
+  } catch {
+    // Fall through: a goal then has to be confirmed after a restart.
+  }
+  const slots = globalThis as unknown as Record<symbol, string | undefined>;
+  slots[KEY_SLOT] ??= randomBytes(32).toString("hex");
+  return slots[KEY_SLOT];
+}
+
+function sealOf(record: GoalRecord, key: string): string {
+  const { seal: _seal, ...rest } = record;
+  return createHmac("sha256", key).update(JSON.stringify(rest)).digest("hex");
+}
+
+const isLive = (record: GoalRecord): boolean => record.state === "active" || record.state === "paused";
+
 const isCount = (v: unknown): boolean => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 const isOptional = (v: unknown, test: (v: unknown) => boolean): boolean => v === undefined || test(v);
 const isString = (v: unknown): boolean => typeof v === "string";
@@ -89,6 +122,7 @@ export function parseGoalRecord(text: string, sessionId: string): LoadedGoal {
     isString(raw.goal_id) &&
     isString(raw.condition) &&
     isString(raw.owner_instance) &&
+    isString(raw.seal) &&
     isString(raw.created_at) &&
     isString(raw.updated_at) &&
     STATES.includes(raw.state as string) &&
@@ -118,6 +152,8 @@ export function parseGoalRecord(text: string, sessionId: string): LoadedGoal {
 
 export interface GoalStoreOptions {
   instance?: string;
+  /** Seal key; see goalSealKey. */
+  key?: string;
   liveness?: typeof ownerLiveness;
   now?: () => Date;
 }
@@ -129,6 +165,7 @@ export class GoalStore {
   private readonly sessionId: string;
   private readonly liveness: typeof ownerLiveness;
   private readonly now: () => Date;
+  private readonly key: string;
 
   constructor(repoRoot: string, sessionId: string, opts: GoalStoreOptions = {}) {
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(sessionId)) throw new Error("the session id cannot name a goal file");
@@ -137,6 +174,7 @@ export class GoalStore {
     this.sessionId = sessionId;
     this.instance = opts.instance ?? goalInstance();
     this.liveness = opts.liveness ?? ownerLiveness;
+    this.key = opts.key ?? "";
     this.now = opts.now ?? (() => new Date());
   }
 
@@ -159,8 +197,16 @@ export class GoalStore {
     return this.locked(async () => {
       const loaded = await this.load();
       if (loaded.kind !== "ok") return loaded;
+      const intact = this.isIntact(loaded.record);
+      // Nobody runs a finished goal; it is only shown.
+      if (intact && !isLive(loaded.record)) return { kind: "owned", record: loaded.record };
       const elsewhere = this.otherOwner(loaded.record, opts.takeover === true);
       if (elsewhere) return elsewhere;
+      if (!intact) {
+        const { proof: _proof, ...rest } = loaded.record;
+        const held = { ...rest, state: "paused", pause_reason: "changed_outside" } as const;
+        return { kind: "owned", record: await this.write({ ...held, owner_instance: this.instance }, false) };
+      }
       if (loaded.record.owner_instance === this.instance) return { kind: "owned", record: loaded.record };
       return { kind: "owned", record: await this.write({ ...loaded.record, owner_instance: this.instance }) };
     });
@@ -172,8 +218,7 @@ export class GoalStore {
       const loaded = await this.load();
       if (loaded.kind === "unreadable") return loaded;
       if (loaded.kind === "ok") {
-        const live = loaded.record.state === "active" || loaded.record.state === "paused";
-        const elsewhere = live ? this.otherOwner(loaded.record, opts.takeover === true) : undefined;
+        const elsewhere = isLive(loaded.record) ? this.otherOwner(loaded.record, opts.takeover === true) : undefined;
         if (elsewhere) return elsewhere;
       }
       return { kind: "owned", record: await this.write({ ...record, owner_instance: this.instance }) };
@@ -200,7 +245,7 @@ export class GoalStore {
     await this.locked(async () => {
       const loaded = await this.load();
       if (loaded.kind !== "ok" || loaded.record.owner_instance !== this.instance) return;
-      await this.write({ ...loaded.record, owner_instance: "" });
+      await this.write({ ...loaded.record, owner_instance: "" }, this.isIntact(loaded.record));
     });
   }
 
@@ -211,8 +256,14 @@ export class GoalStore {
     return { kind: "elsewhere", record, takeover: liveness === "unknown" };
   }
 
-  private async write(record: GoalRecord): Promise<GoalRecord> {
+  private isIntact(record: GoalRecord): boolean {
+    return record.seal === sealOf(record, this.key);
+  }
+
+  /** `seal: false` keeps the seal that did not match, so an edited record stays recognisable. */
+  private async write(record: GoalRecord, seal = true): Promise<GoalRecord> {
     const next = { ...record, updated_at: this.now().toISOString() };
+    if (seal) next.seal = sealOf(next, this.key);
     await atomicWriteFile(this.path, `${JSON.stringify(next, null, 2)}\n`);
     return next;
   }

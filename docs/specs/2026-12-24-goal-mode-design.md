@@ -135,7 +135,8 @@ goal:
 model's opinion is never presented as proof.
 
 Pause reasons: `operator`, `interrupted`, `no_progress`, `max_turns`,
-`max_tokens`, `evaluator_error`, `inference_error`, `owned_elsewhere`.
+`max_tokens`, `evaluator_error`, `inference_error`, `owned_elsewhere`,
+`changed_outside`.
 
 ### 5.2 When a turn ends
 
@@ -157,7 +158,9 @@ the prompt is done.
 In `agent_settled`, evaluate these in order and stop at the first match:
 
 1. No goal, or not `active`: do nothing.
-2. The run was aborted (Esc), according to `agent_settled.aborted` or the
+2. The run failed and a guard then aborted it (the terminal refusal guard and the
+   generation guard do): pause, `inference_error`, with the reason. Pi reports
+   this like Esc. Otherwise, if the run was aborted (Esc), according to `agent_settled.aborted` or the
    recorded outcome: pause, `interrupted`. This comes before queued input, which
    would otherwise hide the interrupt.
 3. An evaluation is already running: do nothing.
@@ -180,7 +183,10 @@ After an operator prompt, the goal is evaluated when that turn settles.
 Check the goal ID and state again after every `await`. If the operator cleared,
 paused or replaced the goal meanwhile, discard the result.
 
-The first turn starts when the goal is set. It counts as turn 1.
+The first turn starts when the goal is set, or once the session is idle: a queued
+message could not be withdrawn by `/goal clear`, and Pi refuses one during a
+compaction. It counts as turn 1. If no turn starts although the session is idle,
+pause, `inference_error`; Pi reports a refused prompt only as an extension error.
 
 ### 5.3 Evaluator
 
@@ -244,6 +250,11 @@ The `[goal]` prefix lets other handlers tell these turns from operator prompts.
 - Run checks with `sanitizeVerifierEnv`, as verification already does.
 - Pass check output through `redactSecrets` (`src/platform/redact.ts`) before it
   reaches a model or the goal file. `CommandVerifier` does not redact.
+- The goal file lies where the model can write. Seal it with a keyed digest whose
+  key is kept outside the workspace. When the seal does not match on loading,
+  pause as `changed_outside`, show the checks and run none until the operator
+  resumes. This detects an edit; it is no protection from a process that reads
+  the key.
 
 ## 6. Persistence
 
@@ -271,6 +282,7 @@ interface GoalRecord {
   last_reason?: string;
   last_checks: { command: string; exit_code: number; artifact_uri: string }[];
   owner_instance: string;                 // process instance, see session control
+  seal: string;                           // keyed digest of the other fields (5.6)
   created_at: string;
   updated_at: string;
 }
@@ -278,7 +290,8 @@ interface GoalRecord {
 
 | Event | Behavior |
 |---|---|
-| Compaction | No effect. The next continuation restates the goal. |
+| Compaction | No effect. The next continuation restates the goal. A manual `/compact` aborts a running turn; the goal continues when it is done. |
+| Leaving the session mid-turn | Pi aborts the turn first, which looks like Esc. The goal stays `active`. |
 | Hot reload | The new generation reads the file on the replayed `session_start`. |
 | Session resumed | An `active` goal is restored with its counters and announced. It continues after the next settle; it does not start a turn by itself. |
 | Pi died mid-turn | `sessionAutoResume` re-prompts as it does today; the goal is evaluated when that turn settles. |
