@@ -3,6 +3,7 @@
  * the thing itself. Each result carries a `VerifyDetails`, so a hook can read the verdict from
  * `tool_result` without parsing the text.
  */
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { defineTool } from "@earendil-works/pi-coding-agent";
@@ -47,7 +48,7 @@ export function buildVerifyTools(outRoot = join(homedir(), ".pi", "pi-engineerin
           routes: params.routes,
           reference: params.reference,
           maxPages: params.max_pages,
-          outDir: join(outRoot, new Date().toISOString().replace(/[:.]/g, "-")),
+          outDir: join(outRoot, `${new Date().toISOString().replace(/[:.]/g, "-")}-${randomUUID().slice(0, 4)}`),
           signal,
         });
         const loaded = r.pages.filter((p) => typeof p.status === "number" && p.status >= 200 && p.status < 300);

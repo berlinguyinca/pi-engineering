@@ -12,7 +12,7 @@
  */
 import { posix } from "node:path";
 import { parseShell } from "../taskDiscipline/shell.ts";
-import { isTestPath, stubMarker } from "./standin.ts";
+import { CODE_EXTENSIONS, isTestPath, stubMarker } from "./standin.ts";
 
 export type HintRule = "stub" | "deployed-edit" | "dependency" | "identity" | "report-file";
 
@@ -36,7 +36,7 @@ const HINTS: Record<HintRule, string> = {
     "Status report files clutter the repository and go stale. Put the report in your final message or the pull request instead, and remove this file.",
 };
 
-const CODE_FILE = /\.(py|pyi|ts|tsx|js|mjs|cjs|jsx|go|rs|scala|java|kt|rb|php|cs|c|cc|cpp|h|hpp|swift|vue|svelte)$/i;
+const CODE_FILE = new RegExp(`\\.(${CODE_EXTENSIONS.join("|")})$`, "i");
 const MANIFEST = /(^|\/)(requirements[^/]*\.txt|pyproject\.toml|package\.json)$/;
 /** Where services are installed. A checkout in someone's home directory is ordinary remote work. */
 const DEPLOYED = /^\/(opt|srv|var\/www|usr\/local|usr\/share)\//;
@@ -57,6 +57,7 @@ export interface ShellCall {
   host?: string;
 }
 
+const ENV_VALUE_OPTION = /^-[uC]$/;
 const SUDO_VALUE_OPTION = /^-[A-Za-z]*[ugCDhpRrTt]$/;
 /** ssh options that take their value as the next word (ssh(1)). */
 const SSH_VALUE_OPTION = /^-[A-Za-z]*[BbcDEeFIiJLlmOopQRSWw]$/;
@@ -78,7 +79,8 @@ export function shellCalls(line: string, host?: string, depth = 0): ShellCall[] 
     let words = argv;
     for (;;) {
       if (words[0] === "sudo") words = words.slice(firstOperand(words, 1, SUDO_VALUE_OPTION));
-      else if (/^(env|command|exec|nohup|time)$/.test(words[0] ?? "")) words = words.slice(1);
+      else if (words[0] === "env") words = words.slice(firstOperand(words, 1, ENV_VALUE_OPTION));
+      else if (/^(command|exec|nohup|time)$/.test(words[0] ?? "")) words = words.slice(1);
       else if (/^[A-Za-z_]\w*=/.test(words[0] ?? "")) words = words.slice(1);
       else break;
     }
@@ -90,7 +92,9 @@ export function shellCalls(line: string, host?: string, depth = 0): ShellCall[] 
     } else if (/^(ba|z|da)?sh$/.test(name) && /^-[a-z]*c$/.test(args[0] ?? "")) {
       calls.push(...shellCalls(args[1] ?? "", host, depth + 1).map((c) => ({ ...c, cwd: c.cwd ?? cwd })));
     } else {
-      const writes = redirects.filter((r) => /^\d?&?>[>|]?$/.test(r.op)).map((r) => r.target);
+      const writes = redirects
+        .filter((r) => /^[01&]?>[>|]?$/.test(r.op) && !r.target.startsWith("/dev/"))
+        .map((r) => r.target);
       if (name === "tee") writes.push(...args.filter((a) => !a.startsWith("-")));
       calls.push({
         name,
@@ -145,7 +149,7 @@ function droppedDependency(call: ShellCall): string | undefined {
 
 function bashFindings(command: string): Finding[] {
   const calls = shellCalls(command);
-  const freshRepository = calls.some((c) => c.name === "git" && c.args.includes("init"));
+  const freshRepository = /\bmktemp\b/.test(command) || calls.some((c) => c.name === "git" && c.args.includes("init"));
   const found: Finding[] = [];
   for (const call of calls) {
     const add = (rule: HintRule, target: string) =>
@@ -154,7 +158,7 @@ function bashFindings(command: string): Finding[] {
     for (const path of call.writes) {
       if (standIn(path, call.stdin)) add("stub", path);
       else if (call.host && CODE_FILE.test(path) && DEPLOYED.test(absolute(path))) add("deployed-edit", path);
-      if (reportFile(path)) add("report-file", path);
+      if (reportFile(path) && !TEMPORARY.test(absolute(path))) add("report-file", path);
     }
     if (call.host) {
       for (const path of editedInPlace(call)) if (DEPLOYED.test(absolute(path))) add("deployed-edit", path);
@@ -163,7 +167,8 @@ function bashFindings(command: string): Finding[] {
     }
     const manifest = droppedDependency(call);
     if (manifest) add("dependency", manifest);
-    if (call.name === "git" && !freshRepository && !TEMPORARY.test(call.cwd ?? "")) {
+    const repository = (call.args[0] === "-C" ? call.args[1] : call.cwd) ?? "";
+    if (call.name === "git" && !freshRepository && !TEMPORARY.test(repository)) {
       const at = call.args.findIndex((a) => /^user\.(email|name)$/.test(a));
       const reads = call.args.some((a) => /^--(get|unset|list)/.test(a));
       if (call.args.includes("config") && at > 0 && call.args[at + 1] && !reads) add("identity", "git config user");

@@ -12,7 +12,7 @@
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Browser } from "playwright";
+import type { Browser, BrowserContext } from "playwright";
 import { launchChromium } from "../cav/browser.ts";
 import { stopReason } from "./stubScan.ts";
 
@@ -24,6 +24,8 @@ export interface WebPage {
   title: string;
   textChars: number;
   shots: { desktop?: string; phone?: string };
+  /** The address answered, but not with the page that was asked for. */
+  problem?: string;
 }
 
 export interface WebReport {
@@ -76,6 +78,12 @@ export function routeOf(start: string, url: string): string {
   return p.replace(/\/$/, "") || "/";
 }
 
+/** http and https, with and without "www.", and the names of this machine are one site. */
+function site(url: string): string {
+  const host = new URL(url).hostname.replace(/^www\./, "");
+  return /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(host) ? "localhost" : host;
+}
+
 async function crawl(
   browser: Browser,
   start: string,
@@ -86,9 +94,12 @@ async function crawl(
   signal: AbortSignal,
 ): Promise<{ pages: WebPage[]; unvisited: number }> {
   await mkdir(outDir, { recursive: true });
-  const origin = new URL(start).origin;
+  const origins = new Set([new URL(start).origin]);
   // Routes resolve under the start URL, so a site mounted at /app/ is checked at /app/about.
-  const queue = [start, ...routes.map((r) => routeUrl(start, r))];
+  const named = routes.map((r) => routeUrl(start, r));
+  const queue = [start, ...named];
+  /** Where the start URL ends up. */
+  let landing = start;
   const seen = new Set<string>();
   // Named routes are always opened; the limit is for what the crawl finds.
   const limit = maxPages + routes.length;
@@ -109,19 +120,20 @@ async function crawl(
     for (const [name, viewport] of Object.entries(VIEWPORTS) as Array<
       [keyof typeof VIEWPORTS, { width: number; height: number }]
     >) {
-      const ctx = await browser.newContext({ viewport });
-      const pg = await ctx.newPage();
-      if (name === "desktop") {
-        pg.on("console", (m) => {
-          if (m.type() === "error") page.consoleErrors.push(m.text().slice(0, 300));
-        });
-        pg.on("pageerror", (e) => page.consoleErrors.push(`pageerror: ${String(e).slice(0, 300)}`));
-        pg.on("response", (r) => {
-          if (r.status() >= 400) page.failedRequests.push(`${r.status()} ${r.url()}`);
-        });
-        pg.on("requestfailed", (r) => page.failedRequests.push(`FAILED ${r.url()}`));
-      }
+      let ctx: BrowserContext | undefined;
       try {
+        ctx = await browser.newContext({ viewport });
+        const pg = await ctx.newPage();
+        if (name === "desktop") {
+          pg.on("console", (m) => {
+            if (m.type() === "error") page.consoleErrors.push(m.text().slice(0, 300));
+          });
+          pg.on("pageerror", (e) => page.consoleErrors.push(`pageerror: ${String(e).slice(0, 300)}`));
+          pg.on("response", (r) => {
+            if (r.status() >= 400) page.failedRequests.push(`${r.status()} ${r.url()}`);
+          });
+          pg.on("requestfailed", (r) => page.failedRequests.push(`FAILED ${r.url()}`));
+        }
         // "load", then a short best-effort idle: SSE/websocket/polling apps never reach networkidle.
         const resp = await pg.goto(url, { waitUntil: "load", timeout: timeoutMs });
         await pg.waitForLoadState("networkidle", { timeout: 3_000 }).catch(() => undefined);
@@ -129,28 +141,38 @@ async function crawl(
           page.status = resp?.status() ?? "no response";
           page.title = await pg.title();
           page.textChars = (await pg.innerText("body").catch(() => "")).trim().length;
+          const end = pg.url().split("#")[0] ?? "";
+          if (url === start) {
+            landing = end;
+            if (site(end) === site(start)) origins.add(new URL(end).origin);
+            else page.problem = `leads to another site, ${new URL(end).origin}`;
+          } else if (named.includes(url) && end !== url && end === landing)
+            page.problem = "leads back to the start page";
           const links = await pg.$$eval("a[href]", (els) => els.map((e) => (e as unknown as { href: string }).href));
           for (const l of links) {
             try {
               const u = new URL(l);
-              if (u.origin === origin && (u.protocol === "http:" || u.protocol === "https:")) queue.push(u.toString());
+              if (origins.has(u.origin) && (u.protocol === "http:" || u.protocol === "https:"))
+                queue.push(u.toString());
             } catch {
               // not a URL
             }
           }
         }
-        const shot = join(outDir, `${slug(url)}.${name}.png`);
+        const shot = join(outDir, `${String(pages.length + 1).padStart(2, "0")}-${slug(url)}.${name}.png`);
         await pg.screenshot({ path: shot, fullPage: true });
         page.shots[name] = shot;
       } catch (e) {
         // A linked file is not a page to look at.
-        if (String(e).includes("Download is starting")) page.status = "download";
+        if (String(e).includes("Download is starting"))
+          page.status = url === start ? "a download, not a page" : "download";
         else if (name === "desktop")
           page.status = `ERROR ${e instanceof Error ? (e.message.split("\n")[0] ?? "").slice(0, 200) : String(e)}`;
       } finally {
-        await ctx.close();
+        await ctx?.close().catch(() => undefined);
       }
     }
+    if (signal.aborted) break; // this page was cut off; what was checked before it is reported
     page.failedRequests = [...new Set(page.failedRequests)];
     pages.push(page);
   }
@@ -164,6 +186,7 @@ export function webDefects(pages: WebPage[]): string[] {
     if (p.status === "download") continue;
     const ok = typeof p.status === "number" && p.status >= 200 && p.status < 300;
     if (!ok) out.push(`${p.url}: status ${p.status}`);
+    if (p.problem) out.push(`${p.url}: ${p.problem}`);
     if (p.consoleErrors.length > 0)
       out.push(`${p.url}: ${p.consoleErrors.length} console error(s), first: ${p.consoleErrors[0]}`);
     const failed = p.failedRequests.filter((r) => !r.endsWith(` ${p.url}`));

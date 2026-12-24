@@ -60,6 +60,39 @@ test("verify_web says when linked pages were left out", async () => {
   assert.match(formatWebReport(r), /2 more linked page\(s\) not opened/);
 });
 
+test("verify_web follows a redirect within the site, and says when an address leads elsewhere", async () => {
+  const to = (location: string) => ({ body: "", status: 302, headers: { location } });
+  const home = { body: `<a href="/broken">Broken</a>${text("The real home page of the service.")}` };
+  const target = (await serve({ "/": home })).replace("127.0.0.1", "localhost");
+  const url = await serve({ "/": to(`${target}/`) });
+  const moved = await verifyWeb({ url, outDir: join(work, "web-moved") });
+  assert.match(moved.defects.join("\n"), /localhost:\d+\/broken: status 404/);
+
+  const own = await serve({ "/": { body: text("The home page of the service.") }, "/compare": to("/"), "/x": to("/") });
+  const back = await verifyWeb({ url: `${own}/`, routes: ["/compare"], outDir: join(work, "web-back") });
+  assert.match(back.defects.join("\n"), /\/compare: leads back to the start page/);
+
+  const file = await verifyWeb({ url: `${reference}/app/data.csv`, outDir: join(work, "web-file") });
+  assert.equal(file.ok, false, "a download is not a website");
+});
+
+test("verify_web gives each page its own screenshot, and a time limit keeps what was checked", async () => {
+  const links = '<a href="/a/b">1</a> <a href="/a_b">2</a>';
+  const pages = { "/": { body: links + text("The home page.") }, "/a/b": { body: text("The first page.") } };
+  const url = await serve({ ...pages, "/a_b": { body: text("The second page.") } });
+  const r = await verifyWeb({ url: `${url}/`, outDir: join(work, "web-shots") });
+  assert.equal(new Set(r.pages.map((p) => p.shots.desktop)).size, 3);
+
+  const slow = await serve({
+    "/": { body: `<a href="${"/slow"}">s</a>${text("The home page.")}` },
+    "/slow": { hang: true },
+  });
+  const cut = await verifyWeb({ url: `${slow}/`, outDir: join(work, "web-cut"), totalMs: 6_000 });
+  assert.equal(cut.ok, false);
+  assert.equal(cut.pages[0]?.status, 200);
+  assert.match(cut.error ?? "", /time limit/);
+});
+
 test("cancelling stops every tool at once, and what did not finish is not a pass", async () => {
   const pending = await fakeGh("cancel", `echo '[{"name":"ci","state":"PENDING","bucket":"pending"}]'`);
   const started = Date.now();

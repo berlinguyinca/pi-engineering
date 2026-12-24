@@ -8,6 +8,12 @@
 /** A file carrying this marker may describe stand-ins, as this one does. */
 export const ALLOW_STUB_TEXT = "pi-delivery: allow-stub-text";
 
+/** Extensions of source files. */
+export const CODE_EXTENSIONS =
+  "py pyi ts tsx mts cts js mjs cjs jsx go rs scala sc java kt kts rb php cs c cc cpp h hpp swift vue svelte".split(
+    " ",
+  );
+
 /** Tests, fixtures and files named as test doubles. Match against a path relative to the project. */
 const TEST_PATH =
   /(^|\/)(tests?|__tests__|spec|specs|e2e|fixtures?|testdata|test_data|testing|testutils?|mocks?|__mocks__|fakes?|stubs?|\.storybook)(\/|$)|(^|\/)(test_[^/]*|[^/]*_test\.[a-z]+|[^/]*\.(test|spec|stories)\.[a-z]+|conftest\.py|(mock|fake|stub)s?_[^/]*|[^/]*_(mock|fake|stub)s?\.[a-z]+)$/i;
@@ -19,10 +25,10 @@ export function isTestPath(path: string): boolean {
 /**
  * Text that declares itself a stand-in for real behaviour. Deliberately about
  * self-description ("Stub denoise module", "returns all peaks as kept", "mock for now"), not
- * about any use of the word: `mockito`, a `MockServer` import or `const dummy = 1` do not match.
+ * about any use of the word: a "gRPC stub for the billing service", `mockito`, a `MockServer` import or `const dummy = 1` do not match.
  */
 const SELF_DESCRIPTION: RegExp[] = [
-  /\b(stub|stubbed|mock|mocked|fake|dummy)\b[^\n;=(){}.,|]{0,40}\b(module|implementation|impl|function|backend|engine|service|response|result|for now|compat(ibility)?)\b/gi,
+  /\b(stub|stubbed|mock|mocked|fake|dummy)\b(?! service worker)(?:(?!\b(?:for (?!now)|to |of |timers?\b))[^\n;=(){}.,|]){0,40}\b(module|implementation|impl|function|backend|engine|service|response|result|for now|compat(ibility)?)\b/gi,
   /\b(for now|temporar(y|ily)|until (the )?real)\b[^\n]{0,40}\b(stub|mock|fake|hard-?coded?|dummy)\b/gi,
   /__version__\s*=\s*["'][^"']*-(stub|mock|fake)["']/gi,
   /\breturns? (all|every) [a-z ]{0,20}\bas kept\b/gi,
