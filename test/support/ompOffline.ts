@@ -17,6 +17,12 @@ import {
 
 export const OFFLINE_MODEL = "pelocal/scripted";
 
+/**
+ * How long a real omp may take to start in tests. The 15 s product default is too short for a busy CI agent, and
+ * missing it silently selects the legacy path. A hang still fails; only the wait is longer.
+ */
+export const OMP_START_TIMEOUT_MS = 60_000;
+
 export interface OfflineOmp {
   readonly server: ScriptedModelServer;
   readonly home: string;
@@ -67,6 +73,7 @@ export function offlineEnv(home: string, real: { bin: string; args: string }): N
     PI_ENGINEERING_OMP_BIN_ARGS: real.args,
     PI_ENGINEERING_OMP_MODEL: OFFLINE_MODEL,
     PI_ENGINEERING_OMP_HOME: home,
+    PI_ENGINEERING_OMP_TIMEOUT_MS: String(OMP_START_TIMEOUT_MS),
     HOME: home,
     // omp reads its agent dir from these; the test runner points them at a Pi profile.
     PI_CODING_AGENT_DIR: join(home, ".omp", "agent"),

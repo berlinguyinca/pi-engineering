@@ -16,7 +16,13 @@ import { OMP_HOME_ENV, OMP_MODEL_ENV, selectOmpWorker } from "../../src/omp/sele
 import { EngineeringRuntime } from "../../src/runtime/EngineeringRuntime.ts";
 import { CommandVerifier } from "../../src/verify/Verifier.ts";
 import { makeFixtureRepo } from "../fixtures/make-fixture.ts";
-import { type EngineerScript, engineerModelScript, realOmpEnv, startOfflineOmp } from "../support/ompOffline.ts";
+import {
+  type EngineerScript,
+  OMP_START_TIMEOUT_MS,
+  engineerModelScript,
+  realOmpEnv,
+  startOfflineOmp,
+} from "../support/ompOffline.ts";
 import type { ModelScript } from "../support/scriptedModelServer.ts";
 
 const real = realOmpEnv();
@@ -242,6 +248,7 @@ describe("omp worker lifecycle (real omp)", { skip }, () => {
       model: offline.env[OMP_MODEL_ENV],
       home: offline.env[OMP_HOME_ENV],
       env: counted.env,
+      startTimeoutMs: OMP_START_TIMEOUT_MS,
     });
     return { worker, offline, counted };
   }
