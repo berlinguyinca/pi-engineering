@@ -934,12 +934,21 @@ had none, so a goal without `--check` rests on a model's opinion.
 - `/goal pause` lets the current turn finish and stops a running check. Esc during
   a turn pauses the goal too. `/goal resume` continues, `/goal clear` removes it.
 - Your own prompts always go first; the goal is evaluated when that turn ends.
+- A goal set or resumed while something runs starts once the session is idle.
+  If Pi refuses to start the turn (an expired login, say), the goal pauses.
+- `/compact` during a goal turn cuts the turn off; the goal goes on afterwards.
 - A goal pauses by itself after three turns without progress: same working tree,
   same failing checks, same verdict and no new tool call. It also pauses when
   the turn fails for good or when it cannot be evaluated twice in a row.
 - `--max-turns` and `--max-tokens` are optional, hold across a resume and are not
   set by default. There is no time limit. Tokens include the evaluator's.
 - `pi -p '/goal ...'` works: Pi exits when the goal stops, and the result is on stderr.
+
+The goal file is sealed with a key in Pi's agent directory (`goal-seal.key`).
+If something else edits the file, the goal pauses with `changed_outside` when it
+is next loaded and shows its checks; `/goal resume` accepts them. The same
+happens when the key is gone. This notices an edit by the model's tools, but does
+not stop a process that reads the key.
 
 A goal grants no permission: every guard still applies, and a permission prompt
 waits for you as usual. Checks come only from your command, never from the model.

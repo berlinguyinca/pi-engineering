@@ -37,6 +37,10 @@ export interface GoalDependencies {
   workspace(cwd: string): string;
   runChecks: CheckRunner;
   loadConfig(): Promise<{ config: GoalConfig; notes: string[] }>;
+  /** The key that seals goal files, kept outside the workspace. */
+  sealKey(): Promise<string>;
+  /** How long a sent message may take to start a turn. */
+  startGraceMs?: number;
 }
 
 type CommandHandler = (args: string, ctx: ExtensionCommandContext) => Promise<void>;
@@ -44,6 +48,8 @@ type CommandHandler = (args: string, ctx: ExtensionCommandContext) => Promise<vo
 export interface GoalMode {
   /** Wrap a command that works while the session is idle: the goal is evaluated when it ends. */
   duringCommand(handler: CommandHandler): CommandHandler;
+  /** A guard is about to abort the current turn; without this it would look like the operator's Esc. */
+  turnFailed(why: string): void;
 }
 
 const PAUSED: Record<PauseReason, string> = {
@@ -55,11 +61,21 @@ const PAUSED: Record<PauseReason, string> = {
   evaluator_error: "the goal could not be evaluated",
   inference_error: "the turn failed",
   owned_elsewhere: "another Pi process runs this goal",
+  changed_outside: "its file was changed by something other than goal mode",
 };
 
 const IDLE_POLL_MS = 100;
+const START_GRACE_MS = 15_000;
 /** Headless: how long the session may sit idle before `/goal` returns although the goal is still active. */
-const HEADLESS_IDLE_MS = 10_000;
+const HEADLESS_IDLE_MS = 60_000;
+/**
+ * Pi aborts a running turn itself before it quits, switches the session or runs
+ * a manual compaction, and reports that like Esc. What follows an abort this
+ * closely was not typed after it. Quitting gets longer, because a wrong guess
+ * is harmless there: a resumed session waits for the operator anyway.
+ */
+const ABORT_BY_QUIT_MS = 2_000;
+const ABORT_BY_COMPACTION_MS = 500;
 
 const headless = (ctx: ExtensionContext): boolean => ctx.mode === "print" || ctx.mode === "json";
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -84,6 +100,13 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
   /** A run settled while a mission command was running. */
   let owed = false;
   let unknownUsageTold = false;
+  /** Why the current run failed, when the model or a guard ended it. */
+  let failure: string | undefined;
+  /** When an abort last paused the goal, and the goal as it was. */
+  let interrupted: { at: number; record: GoalRecord } | undefined;
+  /** A message that waits for the session to become idle, or for its turn to start. */
+  let outgoing: { goalId: string; sent: boolean } | undefined;
+  let running = false;
   let shownStatus: string | undefined;
 
   const say = (ctx: ExtensionContext, text: string, level: "info" | "warning" | "error" = "info") => {
@@ -112,6 +135,9 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
   };
 
   const forgetTurn = () => {
+    outgoing = undefined;
+    interrupted = undefined;
+    failure = undefined;
     outcome = undefined;
     usage = [];
     newToolCall = false;
@@ -154,6 +180,49 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
       }`,
       reason === "operator" ? "info" : "warning",
     );
+  };
+
+  /**
+   * Send `text` for the current goal once the session is idle: a queued message
+   * could not be withdrawn when the goal is cleared, and Pi refuses one during a
+   * compaction. Pause when no turn comes of it. Never rejects.
+   */
+  const deliver = async (ctx: ExtensionContext, goalId: string, text: string): Promise<void> => {
+    const mine = { goalId, sent: false };
+    outgoing = mine;
+    try {
+      while (!ctx.isIdle()) {
+        await sleep(IDLE_POLL_MS);
+        if (outgoing !== mine) return;
+      }
+      usage = [];
+      mine.sent = true;
+      pi.sendUserMessage(text, { deliverAs: "followUp" });
+      let idleSince = Date.now();
+      while (Date.now() - idleSince < (deps.startGraceMs ?? START_GRACE_MS)) {
+        await sleep(IDLE_POLL_MS);
+        // `agent_start` clears it; so does whatever stops or replaces the goal.
+        if (outgoing !== mine) return;
+        if (!ctx.isIdle()) idleSince = Date.now();
+      }
+      outgoing = undefined;
+      if (record?.goal_id === goalId && record.state === "active")
+        await pause(
+          ctx,
+          { ...record, last_reason: "Pi did not start the turn; see its error message" },
+          "inference_error",
+        );
+    } catch (error) {
+      if (outgoing === mine) outgoing = undefined;
+      if (store) console.error(`[pi-engineering] goal: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
+  /** The goal as it was before an abort paused it no longer than `withinMs` ago, if nothing changed it since. */
+  const cutOffTurn = (withinMs: number): GoalRecord | undefined => {
+    if (!interrupted || Date.now() - interrupted.at > withinMs) return undefined;
+    const same = record?.goal_id === interrupted.record.goal_id && record.pause_reason === "interrupted";
+    return same ? interrupted.record : undefined;
   };
 
   const evaluatorCall = (ctx: ExtensionContext): EvaluatorCall => {
@@ -201,7 +270,9 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
     try {
       showStatus(ctx);
       const turn = await observe(ctx, goal, signal);
-      const applied = applyTurn(record ?? goal, turn, config.noProgressTurns);
+      // Whatever cleared, paused or replaced the goal meanwhile wins.
+      if (record?.goal_id !== goal.goal_id || record.state !== "active") return;
+      const applied = applyTurn(record, turn, config.noProgressTurns);
       if (applied.action.do === "continue") {
         // An operator prompt still on its way in, or a compaction, goes first. A
         // prompt aborts this evaluation when its run starts.
@@ -213,27 +284,32 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
       newToolCall = false;
       if (applied.action.do === "pause") return await pause(ctx, applied.record, applied.action.reason);
       const saved = await commit(applied.record);
-      signal.throwIfAborted();
-      evaluation = undefined;
+      if (applied.action.do === "continue" && signal.aborted) {
+        // A prompt came first, so the turn just counted does not start.
+        if (record === applied.record) record = { ...record, turns: goal.turns };
+        return;
+      }
+      if (saved && record !== applied.record) return; // cleared or replaced while it was written
+      if (evaluation === run) evaluation = undefined;
       showStatus(ctx);
       if (!saved) return say(ctx, "The goal was changed by another Pi process; this one stopped.", "warning");
       if (applied.action.do === "continue") {
-        pi.sendUserMessage(continuationMessage(applied.record, applied.action.reason), { deliverAs: "followUp" });
+        void deliver(ctx, goal.goal_id, continuationMessage(applied.record, applied.action.reason));
         return;
       }
+      const turns = applied.record.turns === 1 ? "1 turn" : `${applied.record.turns} turns`;
       const why = applied.record.last_reason ? `\n${applied.record.last_reason}` : "";
       if (applied.record.state === "impossible") say(ctx, `Goal stopped: it cannot be achieved.${why}`, "warning");
-      else if (applied.record.proof === "verified")
-        say(ctx, `Goal met after ${applied.record.turns} turns, verified by its checks.${why}`);
-      else say(ctx, `Goal met after ${applied.record.turns} turns, as judged by a model; no check proved it.${why}`);
+      else if (applied.record.proof === "verified") say(ctx, `Goal met after ${turns}, verified by its checks.${why}`);
+      else say(ctx, `Goal met after ${turns}, as judged by a model; no check proved it.${why}`);
     } catch (error) {
       if (signal.aborted) return;
       const message = redactSecrets(error instanceof Error ? error.message : String(error));
       try {
         if (record?.goal_id === goal.goal_id)
           await pause(ctx, { ...record, last_reason: message.slice(0, MAX_REASON_CHARS) }, "evaluator_error");
-      } catch (failure) {
-        console.error(`[pi-engineering] goal: ${failure instanceof Error ? failure.message : String(failure)}`);
+      } catch (second) {
+        console.error(`[pi-engineering] goal: ${second instanceof Error ? second.message : String(second)}`);
       }
     } finally {
       if (evaluation === run) evaluation = undefined;
@@ -260,7 +336,7 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
       const loaded = await deps.loadConfig();
       config = loaded.config;
       for (const note of loaded.notes) say(ctx, note, "warning");
-      store = new GoalStore(deps.repoRoot(ctx.cwd), sessionId);
+      store = new GoalStore(deps.repoRoot(ctx.cwd), sessionId, { key: await deps.sealKey() });
       accept(await store.claim());
     } catch (error) {
       say(ctx, `Goal mode is not available: ${error instanceof Error ? error.message : String(error)}`, "warning");
@@ -274,11 +350,22 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
         ctx,
         `Goal restored at turn ${record.turns}: ${record.condition}\nIt goes on after your next prompt, or with /goal resume.`,
       );
-    if (record?.state === "paused") say(ctx, `Goal paused (${record.pause_reason}): ${record.condition}`);
+    if (record?.state === "paused" && record.pause_reason === "changed_outside")
+      say(
+        ctx,
+        `The goal is paused because ${PAUSED.changed_outside}. /goal resume accepts it as it is now:\n${describe()}`,
+        "warning",
+      );
+    else if (record?.state === "paused") say(ctx, `Goal paused (${record.pause_reason}): ${record.condition}`);
   });
 
   pi.on("session_shutdown", async (event, ctx) => {
     cancelEvaluation();
+    outgoing = undefined;
+    // Pi aborted the turn in order to leave; the goal itself goes on when the session is resumed.
+    const cut = event.reason === "reload" ? undefined : cutOffTurn(ABORT_BY_QUIT_MS);
+    if (cut) await commit(cut);
+    interrupted = undefined;
     const leaving = store;
     store = undefined;
     accept({ kind: "none" });
@@ -288,8 +375,24 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
     if (event.reason !== "reload") await leaving?.release().catch(() => {});
   });
 
+  // Pi aborted the turn to compact at the operator's request. The goal goes on afterwards.
+  pi.on("session_before_compact", async (event, ctx) => {
+    const cut = event.reason === "manual" ? cutOffTurn(ABORT_BY_COMPACTION_MS) : undefined;
+    interrupted = undefined;
+    if (!cut) return;
+    if (!(await commit(cut))) return;
+    showStatus(ctx);
+    say(ctx, "The goal goes on after the compaction.");
+    void deliver(ctx, cut.goal_id, continuationMessage(cut, "The last turn was cut off by a compaction."));
+  });
+
   pi.on("agent_start", () => {
+    running = true;
     outcome = undefined;
+    failure = undefined;
+    interrupted = undefined;
+    // A message still waiting for idle stays: this run is another one.
+    if (outgoing?.sent) outgoing = undefined;
     // The goal is evaluated when this run settles.
     cancelEvaluation();
   });
@@ -300,7 +403,11 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
   });
 
   pi.on("message_end", (event) => {
-    if (record?.state === "active" && event.message.role === "assistant") usage.push(event.message);
+    if (record?.state !== "active" || event.message.role !== "assistant") return;
+    usage.push(event.message);
+    if (event.message.stopReason === "error")
+      failure = redactSecrets(event.message.errorMessage ?? "the model request failed").slice(0, MAX_REASON_CHARS);
+    else if (event.message.stopReason !== "aborted") failure = undefined;
   });
 
   pi.on("tool_execution_start", (event) => {
@@ -312,6 +419,7 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
   });
 
   pi.on("agent_settled", async (event, ctx) => {
+    running = false;
     if (elsewhere && store) {
       // The other process may have ended since.
       accept(await store.claim());
@@ -321,19 +429,33 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
     const step = onSettled(record, {
       aborted: event.aborted,
       outcome,
+      failed: failure !== undefined,
       evaluating: evaluation !== undefined,
       queuedInput: ctx.hasPendingMessages(),
       missionRunning: commandsRunning > 0,
     });
-    record = addTokens(record, reportedTokens(usage));
+    // The goal's own message still waits for this run to end: it was not the goal's turn.
+    const foreign = outgoing !== undefined && step.do !== "pause";
+    if (step.do === "pause") outgoing = undefined;
+    const settled = addTokens(record, foreign ? null : reportedTokens(usage));
     usage = [];
+    if (foreign) return;
+    if (step.do === "pause") {
+      const reason = step.reason === "inference_error" && failure ? { last_reason: failure } : {};
+      await pause(ctx, { ...settled, ...reason }, step.reason);
+      if (step.reason === "interrupted") interrupted = { at: Date.now(), record: settled };
+      return;
+    }
+    // Saved at once: the evaluation may be cut off by leaving the session.
+    if (!(await commit(settled)))
+      return say(ctx, "The goal was changed by another Pi process; this one stopped.", "warning");
+    if (record !== settled) return;
     if (record.max_tokens !== undefined && record.tokens === null && !unknownUsageTold) {
       unknownUsageTold = true;
       say(ctx, "This provider reports no token usage, so --max-tokens cannot be enforced.", "warning");
     }
-    if (step.do === "pause") return pause(ctx, record, step.reason);
-    if (step.do === "evaluate") return startEvaluation(ctx);
-    owed = commandsRunning > 0;
+    if (commandsRunning > 0) owed = true;
+    else if (step.do === "evaluate") return startEvaluation(ctx);
   });
 
   /** Headless: Pi exits when the command returns, so wait for the goal to stop. */
@@ -342,7 +464,8 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
     // `evaluation` stays set until the result is saved, right before it is reported.
     while (record?.state === "active" || evaluation) {
       if (evaluation || !ctx.isIdle()) idleSince = Date.now();
-      if (Date.now() - idleSince > HEADLESS_IDLE_MS) return;
+      if (Date.now() - idleSince > HEADLESS_IDLE_MS)
+        return say(ctx, "The goal is still active, but nothing works on it any more.", "warning");
       await sleep(IDLE_POLL_MS);
     }
     // A pause is reported after it is written.
@@ -394,33 +517,46 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
   ) => {
     const target = store;
     if (!target) return say(ctx, "Goal mode is not available in this session.", "error");
-    const replaced = record?.state === "active" || record?.state === "paused";
+    const old = record;
+    const replaced = old?.state === "active" || old?.state === "paused";
+    // From here on the old goal is gone: its turn may settle while the new one is written.
     cancelEvaluation();
+    forgetTurn();
+    record = undefined;
     await writes;
     const now = new Date().toISOString();
-    const claim = await target.create(
-      newGoal({
-        goalId: randomUUID(),
-        sessionId: ctx.sessionManager.getSessionId(),
-        owner: target.instance,
-        condition: wanted.condition,
-        checks: wanted.checks,
-        ...(wanted.maxTurns !== undefined ? { maxTurns: wanted.maxTurns } : {}),
-        ...(wanted.maxTokens !== undefined ? { maxTokens: wanted.maxTokens } : {}),
-        now,
-      }),
-    );
+    const wantedGoal = newGoal({
+      goalId: randomUUID(),
+      sessionId: ctx.sessionManager.getSessionId(),
+      owner: target.instance,
+      condition: wanted.condition,
+      checks: wanted.checks,
+      ...(wanted.maxTurns !== undefined ? { maxTurns: wanted.maxTurns } : {}),
+      ...(wanted.maxTokens !== undefined ? { maxTokens: wanted.maxTokens } : {}),
+      now,
+    });
+    let claim: ClaimResult;
+    try {
+      claim = await target.create(wantedGoal);
+    } catch (error) {
+      if (store === target) record = old;
+      const kept = replaced ? " The previous goal is still set; /goal resume continues it." : "";
+      return say(
+        ctx,
+        `The goal was not set: ${error instanceof Error ? error.message : String(error)}.${kept}`,
+        "error",
+      );
+    }
     if (claim.kind === "elsewhere") {
       accept(claim);
       return heldElsewhere(ctx);
     }
     if (claim.kind !== "owned")
       return say(ctx, `The goal was not set: ${target.path} cannot be used. Move it away first.`, "error");
-    forgetTurn();
     accept(claim);
     showStatus(ctx);
     say(ctx, `${replaced ? "Goal replaced" : "Goal set"}: ${wanted.condition}`);
-    pi.sendUserMessage(startMessage(claim.record), { deliverAs: "followUp" });
+    void deliver(ctx, claim.record.goal_id, startMessage(claim.record));
     if (headless(ctx)) await untilStopped(ctx);
   };
 
@@ -430,8 +566,8 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
       if (elsewhere) return heldElsewhere(ctx);
     }
     if (!record) return say(ctx, "No goal is set.", "error");
-    const busy = !ctx.isIdle();
-    if (record.state === "active" && (busy || evaluation)) return say(ctx, "The goal is already running.");
+    if (record.state === "active" && (running || evaluation || outgoing))
+      return say(ctx, "The goal is already running.");
     const resumed = resumeGoal(record);
     if (!resumed.ok) return say(ctx, `The goal was not resumed: ${resumed.error}.`, "error");
     // A run that is already going is the goal's next turn.
@@ -440,8 +576,8 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
     showStatus(ctx);
     if (!saved) return say(ctx, "The goal was not resumed: its file has changed.", "error");
     say(ctx, `Goal resumed: ${next.condition}`);
-    if (busy) return;
-    pi.sendUserMessage(continuationMessage(next, next.last_reason ?? "Not evaluated yet."), { deliverAs: "followUp" });
+    if (running) return;
+    void deliver(ctx, next.goal_id, continuationMessage(next, next.last_reason ?? "Not evaluated yet."));
     if (headless(ctx)) await untilStopped(ctx);
   };
 
@@ -456,12 +592,15 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
       const command = parseGoalCommand(args);
       if (command.kind === "invalid") return say(ctx, `${command.error}\n${GOAL_USAGE}`, "error");
       if (command.kind === "status") return say(ctx, describe());
+      interrupted = undefined;
       if (command.kind === "set") return setGoal(ctx, command);
       if (command.kind === "resume") return resume(ctx);
       if (elsewhere) return heldElsewhere(ctx);
       if (!record || (record.state !== "active" && record.state !== "paused"))
         return say(ctx, "No goal is running.", "error");
+      if (command.kind === "pause" && record.state === "paused") return say(ctx, describe());
       cancelEvaluation();
+      outgoing = undefined;
       if (command.kind === "pause") return pause(ctx, record, "operator");
       const cleared = await commit({ ...record, state: "cleared" });
       showStatus(ctx);
@@ -470,8 +609,15 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
   });
 
   return {
+    turnFailed: (why) => {
+      failure = why;
+    },
     duringCommand: (handler) => async (args, ctx) => {
       commandsRunning++;
+      if (evaluation) {
+        cancelEvaluation();
+        owed = true;
+      }
       try {
         await handler(args, ctx);
       } finally {

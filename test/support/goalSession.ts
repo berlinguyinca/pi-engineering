@@ -42,7 +42,8 @@ export interface GoalSession {
   cwd: string;
   session: Awaited<ReturnType<typeof createAgentSession>>["session"];
   model: ScriptedModelServer;
-  goalMode: GoalMode;
+  /** The goal mode of the current extension generation. */
+  goalMode(): GoalMode;
   notices: string[];
   /** The last text of the goal status line. */
   status(): string | undefined;
@@ -67,6 +68,8 @@ export async function startGoalSession(
     extra?: (pi: ExtensionAPI) => void;
     cwd?: string;
     sessionManager?: SessionManager;
+    /** Extension errors the test provokes; any other fails it. */
+    expectedError?: RegExp;
   } = {},
 ): Promise<GoalSession> {
   const root = mkdtempSync(join(tmpdir(), "pi-goal-session-"));
@@ -115,6 +118,8 @@ export async function startGoalSession(
           runChecks: verifierCheckRunner(async () => {
             throw new Error("no artifact store in this test");
           }),
+          sealKey: async () => "test-key",
+          startGraceMs: 1_000,
           loadConfig: async () => ({ config: { ...DEFAULT_GOAL_CONFIG, ...opts.config }, notes: [] }),
           ...opts.deps,
         });
@@ -151,7 +156,9 @@ export async function startGoalSession(
   await session.bindExtensions({
     mode: opts.mode ?? "rpc",
     uiContext: ui as never,
-    onError: (error) => errors.push(error.error),
+    onError: ({ error }) => {
+      if (!opts.expectedError?.test(error)) errors.push(error);
+    },
   });
   const store = new GoalStore(cwd, session.sessionManager.getSessionId());
   const record = async () => {
@@ -171,7 +178,7 @@ export async function startGoalSession(
     cwd,
     session,
     model,
-    goalMode: goalMode as GoalMode,
+    goalMode: () => goalMode as GoalMode,
     notices,
     status: () => status,
     prompts: () => model.turns.filter((turn) => !isEvaluator(turn)).map((turn) => turn.user),
@@ -179,10 +186,14 @@ export async function startGoalSession(
     record,
     until,
     stopped: async () => {
-      await until("the goal to stop", async () => session.isIdle && (await record()).state !== "active");
+      // The status line changes after the file, together with the notice.
+      const reported = () => !status?.startsWith("goal: turn");
+      await until("the goal to stop", async () => session.isIdle && reported() && (await record()).state !== "active");
       return record();
     },
     close: async () => {
+      // As Pi does: it aborts a running turn before it leaves the session.
+      await session.abort();
       await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
       session.dispose();
       await model.close();

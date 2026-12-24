@@ -236,7 +236,7 @@ describe("goal mode", () => {
   it("waits for a mission command and evaluates when it ends", async () => {
     await withGoal({ evaluator: () => verdict("met") }, {}, async (goal) => {
       let finish = () => {};
-      const mission = goal.goalMode.duringCommand(
+      const mission = goal.goalMode().duringCommand(
         () =>
           new Promise<void>((resolve) => {
             finish = resolve;
