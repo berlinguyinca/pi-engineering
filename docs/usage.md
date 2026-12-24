@@ -1109,6 +1109,10 @@ on by default):
   read-only status query (`gh pr checks`, `gh run view`, `git status`,
   `squeue`, …, optionally after `sleep N &&`) is polling and gets ten times
   that limit.
+- An identical call that also returned a byte-identical result
+  `PI_TOOL_CALL_IDENTICAL_RESULT_BLOCK` times in a row (default 3) is blocked
+  before that limit. A result that differs starts the count again, and status
+  polling is exempt. `0` leaves only the limit above.
 - When a blocked identical call is regenerated again anyway, after
   `PI_TOOL_CALL_TERMINATE_AFTER_REPEATED_BLOCKS` consecutive blocks (default 3)
   the block also sets `terminate`, which stops the agent loop after the current
@@ -1129,7 +1133,8 @@ on by default):
 `PI_TOOL_CALL_GUARD=0` turns the guard off.
 
 Env knobs: `PI_TOOL_CALL_GUARD`, `PI_REPEATED_TOOL_CALL_LIMIT`,
-`PI_BASH_TEST_TIMEOUT_SEC`, `PI_TOOL_CALL_TERMINATE_AFTER_REPEATED_BLOCKS`.
+`PI_BASH_TEST_TIMEOUT_SEC`, `PI_TOOL_CALL_TERMINATE_AFTER_REPEATED_BLOCKS`,
+`PI_TOOL_CALL_IDENTICAL_RESULT_BLOCK`.
 
 ### Work status row: idle-session limit
 
