@@ -772,8 +772,9 @@ What counts as open, always looking only at what happened in this session:
 - a deployment that `verify_deploy` did not check;
 - a stand-in that is still in the file, or a hand edit on a server (see "Delivery hints").
 
-A message that itself says something is not done, pending or blocked is an honest answer and never questioned. Work done by a
-subagent is not questioned either, because its commands are not visible here. The check never tells the agent to go ahead with
+A message that itself says something is not done, pending or blocked is an honest answer and never questioned. What a
+subagent changed or ran is not visible here: its own changes are not questioned, and checks it ran for your agent's changes
+do not count, so your agent may have to say who ran them. The check never tells the agent to go ahead with
 something you may want to decide, such as a deployment.
 
 The log is `~/.pi/pi-engineering/done-check.jsonl`, one line per "done", with the words that were read as a claim and the open

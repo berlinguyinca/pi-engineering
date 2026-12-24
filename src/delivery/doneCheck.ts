@@ -91,8 +91,6 @@ export class DoneState {
   private ui = 0;
   private push = 0;
   private deploy = 0;
-  /** The last finished subagent: what it ran is not visible here, so its work is not questioned. */
-  private delegated = 0;
   private project: Project = {};
   private readonly checks = new Map<CheckKind, Check>();
   private readonly findings: Array<{ seq: number; finding: Finding; path: string }> = [];
@@ -116,15 +114,15 @@ export class DoneState {
   deployed(seq: number): void {
     this.deploy = Math.max(this.deploy, seq);
   }
-  delegatedAt(seq: number): void {
-    this.delegated = Math.max(this.delegated, seq);
-  }
   found(seq: number, finding: Finding, path: string): void {
     this.findings.push({ seq, finding, path });
   }
-  /** The latest run of a kind counts, not the best one. */
+  /** The latest run of a kind counts, not the best one; of several in one call, the worst. */
   checked(kind: CheckKind, seq: number, outcome: Outcome): void {
-    if (seq >= (this.checks.get(kind)?.seq ?? 0)) this.checks.set(kind, { seq, outcome });
+    const last = this.checks.get(kind);
+    const worse =
+      ["pass", "unknown", "fail"].indexOf(outcome) > ["pass", "unknown", "fail"].indexOf(last?.outcome ?? "");
+    if (!last || seq > last.seq || (seq === last.seq && worse)) this.checks.set(kind, { seq, outcome });
   }
 
   /** What is open now, in the order to work on it. */
@@ -150,23 +148,23 @@ export class DoneState {
       });
     };
     const { build, tests } = this.project;
-    if (this.code > this.delegated) {
+    if (this.code > 0) {
       if (build)
         need("build", this.code, {
-          missing: "The project was not compiled after the last code change.",
+          missing: "No build is visible here after the last code change.",
           fail: "The last build failed.",
           unclear: "The result of the last build is not visible.",
           next: `Run \`${build}\` and fix what it reports.`,
         });
       if (tests)
         need("test", this.code, {
-          missing: "No tests were run after the last code change.",
+          missing: "No test run is visible here after the last code change.",
           fail: "The last test run failed.",
           unclear: "The last test run does not show whether it passed (its exit code was hidden, e.g. by a pipe).",
           next: `Run \`${tests}\` (with \`set -o pipefail\` if you pipe it) and fix the code until it passes.`,
         });
     }
-    if (this.ui > this.delegated)
+    if (this.ui > 0)
       need("web", this.ui, {
         missing: "A web UI was changed and nobody looked at it in a browser.",
         fail: "The last look at the web UI found defects.",
@@ -333,22 +331,25 @@ export function registerDoneCheck(
     const cwd = ctx?.cwd ?? process.cwd();
     const failed = event.isError === true;
     const input = event.input ?? {};
-    const changed = (target: string) => {
-      const file = resolve(cwd, target);
-      if (file.startsWith(`${cwd}/`) || !TEMPORARY.test(file)) state.changed(seq, file);
+    const changed = (target: string, at: number, base = cwd) => {
+      const file = resolve(base, target);
+      if (file.startsWith(`${cwd}/`) || !TEMPORARY.test(file)) state.changed(at, file);
     };
     if (event.toolName === "bash") {
       const command = String(input.command ?? "");
-      for (const { kind, outcome } of commandRuns(command, textOf(event.content), failed)) {
+      const runs = commandRuns(command, textOf(event.content), failed);
+      for (const { kind, outcome } of runs) {
         if (kind === "push") state.pushed(seq);
         else if (kind === "deploy") state.deployed(seq);
         else state.checked(kind === "browser" ? "web" : kind, seq, outcome);
       }
-      for (const target of extractWriteTargets(command)) changed(target);
+      // `sed -i ... && npm test` tested its own change. Any other change counts from when it was finished,
+      // so a test that ran beside it is no evidence.
+      const at = runs.length > 0 ? seq : state.next();
+      const into = /^\s*cd\s+(["']?)([^\s"';&|$`~]+)\1\s*(&&|;|\n)/.exec(command)?.[2] ?? ".";
+      for (const target of extractWriteTargets(command)) changed(target, at, resolve(cwd, into));
     } else if ((event.toolName === "write" || event.toolName === "edit") && !failed && typeof input.path === "string") {
-      changed(input.path);
-    } else if (/^(subagent|agent|task)$/i.test(event.toolName)) {
-      state.delegatedAt(state.next());
+      changed(input.path, state.next());
     } else if (/^verify_(web|deploy|stubs|ci)$/.test(event.toolName)) {
       const details = event.details as VerifyDetails | undefined;
       if (!details?.check) return;
@@ -356,8 +357,9 @@ export function registerDoneCheck(
       if (details.commit) state.checked("commit", seq, "pass");
     }
     if (failed && event.toolName !== "bash") return;
+    // A finding is as late as the change itself: a scan that ran beside it is no evidence.
     for (const f of inspectCall(event.toolName, input)) {
-      if (f.rule === "stub" || f.rule === "deployed-edit") state.found(seq, f, resolve(cwd, f.target));
+      if (f.rule === "stub" || f.rule === "deployed-edit") state.found(state.next(), f, resolve(cwd, f.target));
     }
   }) as never);
 

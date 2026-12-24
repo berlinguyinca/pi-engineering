@@ -77,6 +77,22 @@ test("test runs and builds are recognised in the forms agents use", () => {
     "set -e; npm test; echo ok": "test:pass",
     "ssh dev 'cd repo && npm test'": "test:pass",
     "gh pr checks 5 --watch": "ci:pass",
+    "pnpm --filter app test": "test:pass",
+    "pnpm -w test": "test:pass",
+    "npm --prefix web test": "test:pass",
+    "npm -w pkg run build": "build:pass",
+    "yarn workspace web test": "test:pass",
+    "uv run --extra dev pytest": "test:pass",
+    "uv run --group dev python3.12 -m pytest": "test:pass",
+    "python -u -m pytest": "test:pass",
+    "python manage.py test": "test:pass",
+    "cargo +nightly test": "test:pass build:pass",
+    "go -C x test ./...": "test:pass build:pass",
+    "docker compose exec -T web pytest": "test:pass",
+    "docker run --rm -v .:/app img npm test": "test:pass",
+    "env -u X npm test": "test:pass",
+    "npx nx test app": "test:pass",
+    "npx turbo run build test": "test:pass build:pass",
   };
   for (const [line, want] of Object.entries(expected)) assert.equal(runs(line), want, line);
   assert.equal(runs("npm test", "", true), "test:fail");
@@ -98,6 +114,9 @@ test("reading about tests or deployments is not running them", () => {
     "./deploy.sh --dry-run",
     "systemctl status svc",
     "git push --dry-run",
+    "sudo systemctl start postgresql",
+    "docker compose exec db psql -c 'select 1'",
+    "python script.py -m pytest",
     "git -C repo push --delete origin old",
   ])
     assert.equal(runs(line), "", line);
@@ -119,9 +138,36 @@ test("when the exit code is hidden, the printed summary decides", () => {
   assert.equal(runs("npm test || true", ""), "test:unknown");
   assert.equal(runs("ssh dev 'npm test; ls'", "a.js"), "test:unknown");
   assert.equal(runs("cd repo; npm test", ""), "test:pass");
+  assert.equal(runs("npm test # the unit suite", ""), "test:pass");
+  assert.equal(runs("npm run build &&\n  npm test", ""), "build:pass test:pass");
+  assert.equal(runs(piped, "✔ reports 2 errors (3ms)\nℹ fail 0"), "test:pass");
   assert.equal(runs("set -o pipefail; npm test | tail -5", "bye"), "test:pass");
   assert.equal(runs("npx tsc --noEmit | head", ""), "build:pass");
   assert.equal(runs("npx tsc --noEmit | head", "a.ts(1,2): error TS2322: no"), "build:fail");
+});
+
+test("exit 0 does not speak for a command that came before, was negated or substituted", () => {
+  const tsError = "src/a.ts(1,2): error TS2322: no\n# fail 0";
+  assert.equal(runs("npm run build; npm test", tsError), "build:fail test:pass");
+  assert.equal(runs("npm test; npm run lint", "# fail 3"), "test:fail");
+  assert.equal(runs("npm test\nnpm run lint", "# fail 3"), "test:fail");
+  assert.equal(runs("pytest tests/a; pytest tests/b", "1 failed in 1s\n2 passed in 1s"), "test:fail test:pass");
+  assert.equal(runs("npm test & npm run build", ""), "test:unknown build:pass");
+  for (const line of ["! npm test", "echo $(npm test)", "if npm test; then echo ok; fi", "ssh dev 'npm test; ls'; ls"])
+    assert.equal(runs(line, "bye"), "test:unknown", line);
+});
+
+test("a failed chain blames only the step that failed", () => {
+  const chain = "npm run build && npm test && git push";
+  assert.equal(runs(chain, "5 passing\n ! [rejected] main -> main", true), "build:pass test:pass");
+  assert.equal(runs("npm run build && npm test", "# fail 2", true), "build:pass test:fail");
+  assert.equal(runs("npm run build && npm test", "a.ts(1,2): error TS2322: no", true), "build:fail test:unknown");
+  assert.equal(runs("cd web && npm test", "", true), "test:fail");
+  assert.equal(runs("npm test && npx eslint .", "# fail 0\nx is unused", true), "test:pass");
+  assert.equal(
+    runs("git push && gh pr create --fill", "  abc..def  x -> x\nalready exists", true),
+    "push:pass push:pass",
+  );
 });
 
 test("pushes and deployments count when they went through", () => {
@@ -232,12 +278,28 @@ test("code without a test run after it: sent back once, then the operator is tol
   const s = session();
   await s.bash("npm test");
   await s.write("a.js");
-  assert.match((await s.settle("Done.")) ?? "", /1\. No tests were run after the last code change\. Run `npm test`/);
+  assert.match(
+    (await s.settle("Done.")) ?? "",
+    /1\. No test run is visible here after the last code change\. Run `npm test`/,
+  );
   assert.equal(await s.settle("Really done."), undefined, "the same item is not raised twice");
-  assert.match(s.notices[0] ?? "", /^Not verified: No tests were run/);
+  assert.match(s.notices[0] ?? "", /^Not verified: No test run is visible/);
   await s.prompt();
   assert.equal(await s.settle("Done."), undefined, "nor on the next prompt");
   assert.equal(s.notices.length, 1);
+});
+
+test("a failure is not hidden by a later run in the same call", async () => {
+  const s = session();
+  await s.write("a.js");
+  await s.bash("npm run test:a; npm run test:b", "# fail 2\n# fail 0");
+  assert.match((await s.settle("Done.")) ?? "", /The last test run failed/);
+});
+
+test("a file written after `cd` belongs to the project it is in", async () => {
+  const s = session("guide", { "svc/pyproject.toml": "[tool.pytest.ini_options]\n" });
+  await s.bash("cd svc && echo 1 > a.py");
+  assert.match((await s.settle("Done.")) ?? "", /Run `pytest`/);
 });
 
 test("evidence after the last change settles it, in any common form", async () => {
@@ -271,7 +333,13 @@ test("a test that started before a parallel write is not evidence for it", async
   await s.emit("tool_call", run);
   await s.write("a.js");
   await s.emit("tool_result", run);
-  assert.match((await s.settle("Done.")) ?? "", /No tests were run/);
+  assert.match((await s.settle("Done.")) ?? "", /No test run is visible/);
+  const edit = session();
+  await edit.emit("tool_call", { toolCallId: "e", toolName: "write" });
+  await edit.bash("npm test");
+  const input = { path: "a.js", content: "1" };
+  await edit.emit("tool_result", { toolCallId: "e", toolName: "write", input });
+  assert.match((await edit.settle("Done.")) ?? "", /No test run is visible/, "nor one that ran beside a slower write");
 });
 
 test("nothing is asked when the session changed nothing that needs it", async () => {
@@ -281,9 +349,15 @@ test("nothing is asked when the session changed nothing that needs it", async ()
   await s.bash("cat docs/deploy.md; echo hi > /tmp/x.js");
   await s.call("write", { path: "/tmp/scratch.js", content: "1" });
   assert.equal(await s.settle("Done."), undefined);
-  await s.write("a.js");
   await s.call("subagent", { task: "fix and test it" });
-  assert.equal(await s.settle("Done."), undefined, "a subagent's own checks are not visible");
+  assert.equal(await s.settle("Done."), undefined, "what a subagent changed is not visible");
+  await s.write("a.js");
+  await s.call("subagent", { task: "review it" });
+  assert.match(
+    (await s.settle("Done.")) ?? "",
+    /No test run is visible/,
+    "but it does not vouch for the agent's change",
+  );
 });
 
 test("the operator's decisions stay theirs: a question or an open point is never answered with 'go on'", async () => {
