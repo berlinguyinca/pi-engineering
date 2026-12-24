@@ -6,7 +6,7 @@
  * under a file lock, so two processes on one session cannot both hold it.
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { readBootId, readProcessStartTime, startTimesMatch } from "../platform/processIncarnation.ts";
@@ -219,6 +219,10 @@ export class GoalStore {
 
   private async locked<T>(fn: () => Promise<T>): Promise<T> {
     await mkdir(this.dir, { recursive: true, mode: 0o700 });
+    // The runtime ignores its state directory when it opens; a goal may be set before that.
+    await writeFile(join(this.dir, "..", ".gitignore"), "*\n", { flag: "wx" }).catch((error) => {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    });
     return withFileLock(`${this.path}.lock`, fn);
   }
 }

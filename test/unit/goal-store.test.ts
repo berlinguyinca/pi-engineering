@@ -21,6 +21,7 @@ describe("goal store", () => {
     assert.equal(existsSync(join(dir, ".pi-eng")), false, "no goal leaves no trace");
     assert.equal((await store.create(goal())).kind, "owned");
     assert.equal(statSync(store.path).mode & 0o777, 0o600);
+    assert.equal(readFileSync(join(dir, ".pi-eng", ".gitignore"), "utf8"), "*\n");
     const again = await new GoalStore(dir, "s1", { instance: "A" }).claim();
     assert.ok(again.kind === "owned" && again.record.condition === "it works");
     assert.deepEqual(await new GoalStore(dir, "s2", { instance: "A" }).claim(), { kind: "none" }, "G-13");
