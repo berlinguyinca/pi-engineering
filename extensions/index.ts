@@ -71,6 +71,7 @@ import { RepoKeyResolver } from "../src/git/repoKey.ts";
 import { loadGoalConfig } from "../src/goal/config.ts";
 import { type GoalMode, installGoalMode } from "../src/goal/install.ts";
 import { enclosingCheckout, verifierCheckRunner } from "../src/goal/observe.ts";
+import { goalSealKey } from "../src/goal/store.ts";
 import { GenerationGuard } from "../src/guard/GenerationGuard.ts";
 import { RECOVERY_PROMPT, TOOL_TRANSITION_RULE, buildDegenerationEvent } from "../src/guard/RecoveryController.ts";
 import { resolveGuardConfig } from "../src/guard/config.ts";
@@ -1438,6 +1439,7 @@ export function registerEngineering(pi: ExtensionAPI) {
         feed.kind === "delta" ? interactiveGuard.feed(feed.text) : interactiveGuard.feedSnapshot(feed.text);
       if (decision.abort) {
         interactiveGuardAborted = true;
+        goalMode?.turnFailed("the generation guard stopped runaway output");
         // Abort the current generation.
         ctx.abort();
         // Notify the user.
@@ -2967,6 +2969,7 @@ ${RECOVERY_PROMPT}`;
           workspace: runtimeCwd,
           runChecks: verifierCheckRunner(async (cwd) => (await getRuntimeByCwd(cwd)).artifacts),
           loadConfig: () => loadGoalConfig(getAgentDir()),
+          sealKey: () => goalSealKey(getAgentDir()),
         })
       : undefined;
   const whileIdle: GoalMode["duringCommand"] = (handler) => goalMode?.duringCommand(handler) ?? handler;

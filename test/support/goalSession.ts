@@ -68,6 +68,8 @@ export async function startGoalSession(
     extra?: (pi: ExtensionAPI) => void;
     cwd?: string;
     sessionManager?: SessionManager;
+    /** Extension errors the test provokes; any other fails it. */
+    expectedError?: RegExp;
   } = {},
 ): Promise<GoalSession> {
   const root = mkdtempSync(join(tmpdir(), "pi-goal-session-"));
@@ -116,6 +118,8 @@ export async function startGoalSession(
           runChecks: verifierCheckRunner(async () => {
             throw new Error("no artifact store in this test");
           }),
+          sealKey: async () => "test-key",
+          startGraceMs: 1_000,
           loadConfig: async () => ({ config: { ...DEFAULT_GOAL_CONFIG, ...opts.config }, notes: [] }),
           ...opts.deps,
         });
@@ -152,7 +156,9 @@ export async function startGoalSession(
   await session.bindExtensions({
     mode: opts.mode ?? "rpc",
     uiContext: ui as never,
-    onError: (error) => errors.push(error.error),
+    onError: ({ error }) => {
+      if (!opts.expectedError?.test(error)) errors.push(error);
+    },
   });
   const store = new GoalStore(cwd, session.sessionManager.getSessionId());
   const record = async () => {
@@ -186,6 +192,8 @@ export async function startGoalSession(
       return record();
     },
     close: async () => {
+      // As Pi does: it aborts a running turn before it leaves the session.
+      await session.abort();
       await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
       session.dispose();
       await model.close();

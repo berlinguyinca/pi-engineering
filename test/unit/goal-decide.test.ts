@@ -21,6 +21,7 @@ const goal = (over: Partial<GoalRecord> = {}): GoalRecord => ({
 const settled: SettleFacts = {
   aborted: false,
   outcome: "completed",
+  failed: false,
   evaluating: false,
   queuedInput: false,
   missionRunning: false,
@@ -53,6 +54,12 @@ describe("goal: a settled run", () => {
   it("pauses when inference failed for good (G-16)", () => {
     for (const outcome of ["error", undefined] as const)
       assert.deepEqual(onSettled(goal(), { ...settled, outcome }), { do: "pause", reason: "inference_error" });
+  });
+
+  it("tells a failure that a guard aborted from Esc", () => {
+    const failed = { ...settled, aborted: true, outcome: undefined, failed: true };
+    assert.deepEqual(onSettled(goal(), failed), { do: "pause", reason: "inference_error" });
+    assert.deepEqual(onSettled(goal(), { ...settled, failed: true }), { do: "evaluate" }, "a recovered failure");
   });
 
   it("waits for queued input, a running evaluation and a running mission (G-07)", () => {

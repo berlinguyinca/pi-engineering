@@ -72,6 +72,22 @@ describe("goal durability", () => {
     }
   });
 
+  it("goes on after a reload that came before the goal's first turn", async () => {
+    const goal = await startGoalSession({ evaluator: () => verdict("met") }, { expectedError: /not now/ });
+    try {
+      const session = goal.session as unknown as { _validateModelAndAuth?: unknown };
+      session._validateModelAndAuth = () => Promise.reject(new Error("not now"));
+      await goal.session.prompt("/goal it works");
+      await settle();
+      delete session._validateModelAndAuth;
+      assert.equal(goal.prompts().length, 0);
+      await goal.session.reload();
+      assert.equal((await goal.stopped()).state, "met");
+    } finally {
+      await goal.close();
+    }
+  });
+
   it("gives a forked session no goal (G-13)", async () => {
     const { cwd, sessions } = project();
     const parent = await startGoalSession(

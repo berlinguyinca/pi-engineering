@@ -10,7 +10,9 @@ export type PauseReason =
   | "max_tokens"
   | "evaluator_error"
   | "inference_error"
-  | "owned_elsewhere";
+  | "owned_elsewhere"
+  /** The goal file was edited by something other than goal mode. */
+  | "changed_outside";
 
 export interface GoalCheckResult {
   command: string;
@@ -43,6 +45,8 @@ export interface GoalRecord {
   last_checks: GoalCheckResult[];
   /** The Pi process that may continue this goal; empty when released (see store.ts). */
   owner_instance: string;
+  /** Keyed digest of the other fields, so an edit of the file is noticed (see store.ts). */
+  seal: string;
   created_at: string;
   updated_at: string;
 }

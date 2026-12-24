@@ -4,7 +4,7 @@ import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { newGoal } from "../../src/goal/decide.ts";
-import { GoalStore, goalInstance, ownerLiveness, parseGoalRecord } from "../../src/goal/store.ts";
+import { GoalStore, goalInstance, goalSealKey, ownerLiveness, parseGoalRecord } from "../../src/goal/store.ts";
 
 const root = () => mkdtempSync(join(tmpdir(), "goal-store-"));
 const goal = (goalId = "g1", sessionId = "s1") =>
@@ -76,6 +76,49 @@ describe("goal store", () => {
     for (const change of [{ turns: "1" }, { checks: [1] }, { state: "done" }, { last_checks: [null] }, { tokens: -1 }])
       assert.equal(parseGoalRecord(JSON.stringify({ ...goal(), ...change }), "s1").kind, "unreadable");
     assert.equal(parseGoalRecord(JSON.stringify(goal()), "other").kind, "unreadable");
+  });
+
+  it("holds a goal whose file was edited until the operator accepts it", async () => {
+    const dir = root();
+    const open = (instance: string, key = "k") => new GoalStore(dir, "s1", { instance, key, liveness: dead });
+    await open("A").create(goal());
+    const edited = { ...JSON.parse(readFileSync(open("A").path, "utf8")), checks: ["true"] };
+    writeFileSync(open("A").path, JSON.stringify(edited));
+    // Neither releasing nor claiming it makes the edit look genuine.
+    await open("A").release();
+    for (const instance of ["B", "C"]) {
+      const claim = await open(instance).claim();
+      assert.ok(claim.kind === "owned");
+      assert.deepEqual([claim.record.state, claim.record.pause_reason], ["paused", "changed_outside"]);
+      await open(instance).release();
+    }
+    const last = await open("D").claim();
+    assert.ok(last.kind === "owned");
+    await open("D").save({ ...last.record, state: "active", pause_reason: undefined });
+    const accepted = await open("E").claim();
+    assert.ok(accepted.kind === "owned" && accepted.record.state === "active");
+    const otherKey = await open("F", "another key").claim();
+    assert.ok(otherKey.kind === "owned" && otherKey.record.pause_reason === "changed_outside");
+  });
+
+  it("shows a finished goal to every process, whoever ran it", async () => {
+    const dir = root();
+    const a = new GoalStore(dir, "s1", { instance: "A", liveness: alive });
+    await a.create(goal());
+    await a.save({ ...goal(), state: "met", proof: "judged" });
+    const seen = await new GoalStore(dir, "s1", { instance: "B", liveness: alive }).claim();
+    assert.ok(seen.kind === "owned" && seen.record.state === "met");
+  });
+
+  it("keeps one private seal key per directory, and one per process without a usable one", async () => {
+    const dir = root();
+    const key = await goalSealKey(dir);
+    assert.equal(await goalSealKey(dir), key);
+    assert.equal(statSync(join(dir, "goal-seal.key")).mode & 0o777, 0o600);
+    assert.notEqual(await goalSealKey(root()), key);
+    writeFileSync(join(dir, "file"), "");
+    const fallback = await goalSealKey(join(dir, "file"));
+    assert.ok(fallback.length >= 64 && fallback === (await goalSealKey(join(dir, "file"))));
   });
 
   it("refuses a session id that is not a plain file name", () => {

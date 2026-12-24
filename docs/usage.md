@@ -934,6 +934,9 @@ had none, so a goal without `--check` rests on a model's opinion.
 - `/goal pause` lets the current turn finish and stops a running check. Esc during
   a turn pauses the goal too. `/goal resume` continues, `/goal clear` removes it.
 - Your own prompts always go first; the goal is evaluated when that turn ends.
+- A goal set or resumed while something runs starts once the session is idle.
+  If Pi refuses to start the turn (an expired login, say), the goal pauses.
+- `/compact` during a goal turn cuts the turn off; the goal goes on afterwards.
 - A goal pauses by itself after three turns without progress: same working tree,
   same failing checks, same verdict and no new tool call. It also pauses when
   the turn fails for good or when it cannot be evaluated twice in a row.
@@ -946,12 +949,19 @@ compaction, `/reload`, a runtime update and closing Pi:
 
 - A resumed session shows its goal, with the turns and tokens used so far, and
   goes on after your next prompt or `/goal resume`. It does not start by itself.
+  Closing Pi in the middle of a turn does not pause the goal.
 - A reload that cuts off an evaluation starts it again.
 - A forked or new session has no goal.
 - When two Pi processes have the same session open, only the one that owns the
   goal continues it. The other shows `owned_elsewhere` and takes over once the
   owner leaves the session or its process ends. If the owner ran on another host,
   use `/goal resume` to take over.
+
+The goal file is sealed with a key in Pi's agent directory (`goal-seal.key`).
+If something else edits the file, the goal pauses with `changed_outside` when it
+is next loaded and shows its checks; `/goal resume` accepts them. The same
+happens when the key is gone. This notices an edit by the model's tools, but does
+not stop a process that reads the key.
 
 A goal grants no permission: every guard still applies, and a permission prompt
 waits for you as usual. Checks come only from your command, never from the model.
