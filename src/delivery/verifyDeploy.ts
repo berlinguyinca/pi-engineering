@@ -10,6 +10,7 @@
  * pi-delivery: allow-stub-text
  */
 import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 import { connect } from "node:tls";
 
 export interface DeployCheck {
@@ -46,7 +47,17 @@ async function fetchStatus(
 ): Promise<{ status: number; body: string; location?: string }> {
   const limits = [AbortSignal.timeout(timeoutMs), ...(signal ? [signal] : [])];
   const res = await fetch(url, { redirect: "manual", signal: AbortSignal.any(limits), ...init });
-  const body = await res.text().catch(() => "");
+  // A few kilobytes answer every question here; an endless or huge body is not read.
+  let body = "";
+  const decoder = new TextDecoder();
+  try {
+    for await (const chunk of res.body ?? []) {
+      body += decoder.decode(chunk, { stream: true });
+      if (body.length > 200_000) break;
+    }
+  } catch {
+    // cut off: what arrived is judged
+  }
   return { status: res.status, body, location: res.headers.get("location") ?? undefined };
 }
 
@@ -54,17 +65,25 @@ function tlsInfo(
   host: string,
   port: number,
   timeoutMs: number,
+  signal: AbortSignal | undefined,
 ): Promise<{ authorized: boolean; error?: string; validTo?: string }> {
   return new Promise((resolve) => {
-    const sock = connect({ host, port, servername: host, timeout: timeoutMs, rejectUnauthorized: false }, () => {
-      const cert = sock.getPeerCertificate();
-      resolve({
-        authorized: sock.authorized,
-        error: sock.authorizationError ? String(sock.authorizationError) : undefined,
-        validTo: cert?.valid_to,
-      });
-      sock.end();
-    });
+    const sock = connect(
+      { host, port, servername: isIP(host) ? undefined : host, timeout: timeoutMs, rejectUnauthorized: false },
+      () => {
+        const cert = sock.getPeerCertificate();
+        resolve({
+          authorized: sock.authorized,
+          error: sock.authorizationError ? String(sock.authorizationError) : undefined,
+          validTo: cert?.valid_to,
+        });
+        sock.end();
+      },
+    );
+    const stop = () => sock.destroy(new Error("stopped"));
+    if (signal?.aborted) stop();
+    signal?.addEventListener("abort", stop, { once: true });
+    sock.on("close", () => signal?.removeEventListener("abort", stop));
     sock.on("error", (e) => resolve({ authorized: false, error: e.message }));
     sock.on("timeout", () => {
       sock.destroy();
@@ -78,36 +97,39 @@ export async function verifyDeploy(opts: VerifyDeployOptions): Promise<DeployRep
   if (!/^https?:\/\//i.test(opts.url) || !URL.canParse(opts.url))
     return { ok: false, url: opts.url, checks: [{ name: "url", ok: false, detail: "needs an http(s) URL" }] };
   const u = new URL(opts.url);
+  const host = u.hostname.replace(/^\[|\]$/g, ""); // an IPv6 address stands in brackets
   const healthPath = opts.healthPath ?? "/healthz";
   const checks: DeployCheck[] = [];
   const add = (name: string, ok: boolean, detail: string) => checks.push({ name, ok, detail });
 
   try {
-    const addrs = await lookup(u.hostname, { all: true });
+    const addrs = await lookup(host, { all: true });
     add("dns", addrs.length > 0, `${u.hostname} -> ${addrs.map((a) => a.address).join(", ")}`);
   } catch (e) {
     add("dns", false, `${u.hostname} does not resolve (${e instanceof Error ? e.message : String(e)})`);
   }
 
   if (u.protocol === "https:") {
-    const t = await tlsInfo(u.hostname, Number(u.port || 443), timeoutMs);
+    const t = await tlsInfo(host, Number(u.port || 443), timeoutMs, opts.signal);
     const days = t.validTo ? Math.floor((Date.parse(t.validTo) - Date.now()) / 86_400_000) : -1;
     add(
       "tls",
       t.authorized && days > 7,
       t.authorized ? `valid until ${t.validTo} (${days} days)` : `certificate does not verify: ${t.error ?? "unknown"}`,
     );
-    try {
-      const http = await fetchStatus(`http://${u.host}/`, timeoutMs, opts.signal);
-      const redirects = http.status >= 300 && http.status < 400 && (http.location ?? "").startsWith("https://");
-      add(
-        "http->https",
-        redirects,
-        `http://${u.host}/ answered ${http.status}${http.location ? ` -> ${http.location}` : ""}`,
-      );
-    } catch (e) {
-      add("http->https", false, `http://${u.host}/ unreachable (${e instanceof Error ? e.message : String(e)})`);
-    }
+    // Plain http lives on port 80; a service on a port of its own has no address to redirect from.
+    if (!u.port)
+      try {
+        const http = await fetchStatus(`http://${u.host}/`, timeoutMs, opts.signal);
+        const redirects = http.status >= 300 && http.status < 400 && (http.location ?? "").startsWith("https://");
+        add(
+          "http->https",
+          redirects,
+          `http://${u.host}/ answered ${http.status}${http.location ? ` -> ${http.location}` : ""}`,
+        );
+      } catch (e) {
+        add("http->https", false, `http://${u.host}/ unreachable (${e instanceof Error ? e.message : String(e)})`);
+      }
   } else if (!opts.internal) {
     add(
       "tls",
@@ -142,7 +164,7 @@ export async function verifyDeploy(opts: VerifyDeployOptions): Promise<DeployRep
   }
   const selfDescribed = bodies.join("\n");
   if (
-    /["']?(mode|backend|implementation|engine|status)["']?\s*[:=]\s*["']?(stub|mock|fake|dummy)\b|-(stub|mock|fake)\b|\b(stub|mock|fake) (module|implementation|backend|mode)\b/i.test(
+    /["']?(mode|backend|implementation|engine|status)["']?\s*[:=]\s*["']?(stub|mock|fake|dummy)\b|\d[\w.]*-(stub|mock|fake)\b|\b(stub|mock|fake) (module|implementation|backend|mode)\b/i.test(
       selfDescribed,
     )
   ) {

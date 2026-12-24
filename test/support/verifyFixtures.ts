@@ -17,13 +17,14 @@ after(async () => {
   await rm(work, { recursive: true, force: true });
 });
 
-type Page = { type?: string; body: string; headers?: Record<string, string> };
+type Page = { type?: string; body?: string; headers?: Record<string, string>; status?: number; hang?: boolean };
 /** Serves `pages`; without any it accepts requests and never answers. */
 export async function serve(pages: Record<string, Page> | undefined): Promise<string> {
   const server = createServer((req, res) => {
     if (!pages) return;
     const page = pages[req.url ?? "/"];
-    res.writeHead(page ? 200 : 404, { "content-type": page?.type ?? "text/html", ...page?.headers });
+    if (page?.hang) return;
+    res.writeHead(page ? (page.status ?? 200) : 404, { "content-type": page?.type ?? "text/html", ...page?.headers });
     res.end(page?.body ?? "not found");
   });
   servers.push(server);

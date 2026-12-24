@@ -8,7 +8,7 @@
  * a clean result for something it did not look at.
  */
 import { spawn } from "node:child_process";
-import { ALLOW_STUB_TEXT, isTestPath, stubMarker } from "./standin.ts";
+import { ALLOW_STUB_TEXT, CODE_EXTENSIONS, isTestPath, stubMarker } from "./standin.ts";
 
 export interface StubHit {
   file: string;
@@ -25,13 +25,11 @@ export interface StubReport {
 
 const CANDIDATE = "stub|mock|fake|dummy|for now|temporar|as kept";
 const MAX_CANDIDATES = 20_000;
-const INCLUDES = ["py", "ts", "tsx", "js", "mjs", "go", "rs", "scala", "java", "kt", "rb", "vue", "svelte"]
-  .map((e) => `--include='*.${e}'`)
-  .join(" ");
+const INCLUDES = CODE_EXTENSIONS.map((e) => `--include='*.${e}'`).join(" ");
 /** Installed or generated code; tests are left out by `isTestPath`. */
-const EXCLUDES = ["node_modules", ".git", ".venv", "venv", "vendor", "dist", "build", "site-packages", "__pycache__"]
-  .map((d) => `--exclude-dir='${d}'`)
-  .join(" ");
+const SKIPPED = ["node_modules", ".git", ".venv", "venv", "vendor", "dist", "build", "site-packages", "__pycache__"];
+const EXCLUDES = SKIPPED.map((d) => `--exclude-dir='${d}'`).join(" ");
+const PRUNE = SKIPPED.map((d) => `-name '${d}'`).join(" -o ");
 /** Between the files that carry the allow marker and the candidate lines. */
 const SEPARATOR = "--pi-delivery-candidates--";
 
@@ -39,12 +37,24 @@ function shellQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-/** grep exits 1 for "no match" and 2 or more when it could not read something. */
+/**
+ * grep exits 1 for "no match" and 2 or more when it could not read something. `grep -r` follows only
+ * the links it is given, so links that lead out of the tree are named after ".".
+ */
 function grepScript(dir: string): string {
   return `cd -- ${shellQuote(dir)} || exit 3
-grep -rlIF ${INCLUDES} ${EXCLUDES} -e '${ALLOW_STUB_TEXT}' .; [ $? -le 1 ] || exit 4
+root=$(pwd -P); set -f; IFS='
+'
+links=$(find . \\( ${PRUNE} \\) -prune -o -type l -print)
+set -- .
+for link in $links; do
+  to=$(readlink -f "$link") && [ -e "$to" ] || continue
+  case "$to/" in "$root"/*) ;; *) set -- "$@" "$link" ;; esac
+done
+[ -n "$(grep -rlI ${INCLUDES} ${EXCLUDES} -e '' "$@" | head -n 1)" ] || { echo 'no source files there' >&2; exit 5; }
+grep -rlIF ${INCLUDES} ${EXCLUDES} -e '${ALLOW_STUB_TEXT}' "$@"; [ $? -le 1 ] || exit 4
 echo '${SEPARATOR}'
-grep -rnIiE ${INCLUDES} ${EXCLUDES} -e '${CANDIDATE}' .; [ $? -le 1 ] || exit 4
+grep -rnIiE ${INCLUDES} ${EXCLUDES} -e '${CANDIDATE}' "$@"; [ $? -le 1 ] || exit 4
 exit 0
 `;
 }
