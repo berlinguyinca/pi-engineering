@@ -1,6 +1,6 @@
 # Goal mode and persistence
 
-Status: in implementation. Written against `c6e6387`; section 8 was checked
+Status: implemented. Written against `c6e6387`; section 8 was checked
 against Pi 1.8.0 afterwards, which changed section 5.2.
 
 This document is a self-contained handoff. It explains what Claude's goal and
@@ -279,7 +279,7 @@ interface GoalRecord {
 | Event | Behavior |
 |---|---|
 | Compaction | No effect. The next continuation restates the goal. |
-| Hot reload | The new generation reads the file on the replayed `session_start`. |
+| Hot reload | The new generation reads the file on the replayed `session_start`. If the reload cut off an evaluation, it starts that again, because no further settle would. |
 | Session resumed | An `active` goal is restored with its counters and announced. It continues after the next settle; it does not start a turn by itself. |
 | Pi died mid-turn | `sessionAutoResume` re-prompts as it does today; the goal is evaluated when that turn settles. |
 | Session forked | The fork has a new session ID, so it has no goal. |

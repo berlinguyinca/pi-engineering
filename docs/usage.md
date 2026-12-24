@@ -941,6 +941,18 @@ had none, so a goal without `--check` rests on a model's opinion.
   set by default. There is no time limit. Tokens include the evaluator's.
 - `pi -p '/goal ...'` works: Pi exits when the goal stops, and the result is on stderr.
 
+The goal is stored in `.pi-eng/goals/<session-id>.json`, so it survives
+compaction, `/reload`, a runtime update and closing Pi:
+
+- A resumed session shows its goal, with the turns and tokens used so far, and
+  goes on after your next prompt or `/goal resume`. It does not start by itself.
+- A reload that cuts off an evaluation starts it again.
+- A forked or new session has no goal.
+- When two Pi processes have the same session open, only the one that owns the
+  goal continues it. The other shows `owned_elsewhere` and takes over once the
+  owner leaves the session or its process ends. If the owner ran on another host,
+  use `/goal resume` to take over.
+
 A goal grants no permission: every guard still applies, and a permission prompt
 waits for you as usual. Checks come only from your command, never from the model.
 The verifier's hang guard applies, so a check that goes silent for too long fails.

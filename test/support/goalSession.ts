@@ -42,7 +42,8 @@ export interface GoalSession {
   cwd: string;
   session: Awaited<ReturnType<typeof createAgentSession>>["session"];
   model: ScriptedModelServer;
-  goalMode: GoalMode;
+  /** The goal mode of the current extension generation. */
+  goalMode(): GoalMode;
   notices: string[];
   /** The last text of the goal status line. */
   status(): string | undefined;
@@ -171,7 +172,7 @@ export async function startGoalSession(
     cwd,
     session,
     model,
-    goalMode: goalMode as GoalMode,
+    goalMode: () => goalMode as GoalMode,
     notices,
     status: () => status,
     prompts: () => model.turns.filter((turn) => !isEvaluator(turn)).map((turn) => turn.user),
@@ -179,7 +180,9 @@ export async function startGoalSession(
     record,
     until,
     stopped: async () => {
-      await until("the goal to stop", async () => session.isIdle && (await record()).state !== "active");
+      // The status line changes after the file, together with the notice.
+      const reported = () => !status?.startsWith("goal: turn");
+      await until("the goal to stop", async () => session.isIdle && reported() && (await record()).state !== "active");
       return record();
     },
     close: async () => {

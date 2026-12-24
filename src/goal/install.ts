@@ -61,6 +61,13 @@ const IDLE_POLL_MS = 100;
 /** Headless: how long the session may sit idle before `/goal` returns although the goal is still active. */
 const HEADLESS_IDLE_MS = 10_000;
 
+/**
+ * The goal whose evaluation a hot reload cut off. No further settle would come
+ * to restart it, so the next generation, in the same process, picks it up.
+ */
+const CUT_OFF = Symbol.for("pi-engineering.goal-cut-off.v1");
+const shared = globalThis as unknown as Record<symbol, string | undefined>;
+
 const headless = (ctx: ExtensionContext): boolean => ctx.mode === "print" || ctx.mode === "json";
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -248,7 +255,9 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
 
   // Session start waits for this, so it reads two small files and starts no process
   // unless there is a goal.
-  pi.on("session_start", async (_event, ctx) => {
+  pi.on("session_start", async (event, ctx) => {
+    const cutOff = shared[CUT_OFF];
+    delete shared[CUT_OFF];
     cancelEvaluation();
     forgetTurn();
     store = undefined;
@@ -269,6 +278,12 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
     showStatus(ctx);
     if (fileError) say(ctx, `The goal file ${store.path} was left alone and is not used: ${fileError}.`, "warning");
     if (elsewhere) say(ctx, "This session's goal is run by another Pi process, so this one does not continue it.");
+    if (event.reason === "reload" && record?.state === "active") {
+      if (record.goal_id !== cutOff || !ctx.isIdle()) return;
+      // What the turn called is not known here any more; give it the benefit of the doubt.
+      newToolCall = true;
+      return startEvaluation(ctx);
+    }
     if (record?.state === "active")
       say(
         ctx,
@@ -278,6 +293,8 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
   });
 
   pi.on("session_shutdown", async (event, ctx) => {
+    if (event.reason === "reload" && record?.state === "active" && (evaluation || owed))
+      shared[CUT_OFF] = record.goal_id;
     cancelEvaluation();
     const leaving = store;
     store = undefined;
