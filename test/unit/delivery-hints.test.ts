@@ -33,6 +33,7 @@ test("other forms of the same moves", () => {
   assert.deepEqual(bash("grep -vi mcp requirements.txt > r2.txt"), ["dependency"]);
   assert.deepEqual(bash("sed -i.bak '/mcp/d' requirements.txt"), ["dependency"]);
   assert.deepEqual(bash("git config --global user.name Bot"), ["identity"]);
+  assert.deepEqual(bash("env -u GIT_DIR git config user.name Bot"), ["identity"]);
   assert.deepEqual(bash("echo done > DEPLOYMENT_COMPLETE.md"), ["report-file"]);
   const edits = [{ oldText: "a", newText: "# mock response for now" }];
   assert.deepEqual(rules("edit", { path: "src/a.py", edits }), ["stub"]);
@@ -58,6 +59,10 @@ test("ordinary work gets no hint", () => {
     "grep -v '^#' requirements.txt > /tmp/reqs.txt",
     "grep -v '^$' requirements.txt > /tmp/reqs.txt",
     "grep -v mcp requirements.txt",
+    "grep -v mcp requirements.txt 2>/dev/null",
+    "git -C /tmp/r config user.email t@example.com",
+    'cd "$(mktemp -d)" && git clone -q /srv/x . && git config user.email t@example.com',
+    "cd /tmp && echo x > DONE.md",
     "sed -i '/^#/d' requirements.txt",
     "cat > tests/test_a.py <<'EOF'\n# mock response for now\nEOF",
   ])
