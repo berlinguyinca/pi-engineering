@@ -99,7 +99,8 @@ function sameStart(a: string, b: string): boolean {
 /**
  * Terminate what a finished command left in its process group: SIGTERM now,
  * then SIGKILL after a grace period to exactly the processes seen now (same
- * pid AND start time, see sameStart), so a reused pid or pgid is never hit. The escalation
+ * pid AND start time, see sameStart), so a reused pid is never hit.
+ * Without a second listing the whole group gets it, if it still exists. The escalation
  * timer is unref'd and outlives the stage, so a child that ignores SIGTERM is
  * still killed. Returns how many processes were left behind.
  */

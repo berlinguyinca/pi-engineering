@@ -11,7 +11,6 @@
  * a version without a bundle, or whose bundle does not import, loads from them.
  */
 
-import { existsSync } from "node:fs";
 import { readFile, rename, rm } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import type { Plugin } from "esbuild";
@@ -95,8 +94,9 @@ const require = __createRequire(import.meta.url);`,
 export async function bundleStagedRuntime(dir: string, entry: string): Promise<ValidationStep> {
   const name = "runtime bundle";
   if (entry !== DEFAULT_BUNDLE_ENTRY) return { name, status: "skipped", detail: `custom entry ${entry}` };
-  if (existsSync(join(dir, RUNTIME_BUNDLE))) return { name, status: "passed", detail: "present" };
   try {
+    // Always built from these sources: one that came with the tree could be from others.
+    await rm(join(dir, RUNTIME_BUNDLE), { force: true });
     await buildRuntimeBundle(dir);
     return { name, status: "passed" };
   } catch (error) {

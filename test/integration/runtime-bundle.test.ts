@@ -13,6 +13,7 @@ import { pathToFileURL } from "node:url";
 import { DEFAULT_BUNDLE_ENTRY, RUNTIME_BUNDLE } from "../../src/runtime/host/bundleFile.ts";
 import { publishHostModules } from "../../src/runtime/host/hostModules.ts";
 import { importRuntimeModule, snapshotRuntimeSource } from "../../src/runtime/host/loader.ts";
+import { InstallLayout } from "../../src/update/installLayout.ts";
 import { parseCandidateMetadata } from "../../src/update/metadata.ts";
 import { probeCandidate } from "../../src/update/probe.ts";
 import { buildRuntimeBundle, bundleStagedRuntime } from "../../src/update/runtimeBundle.ts";
@@ -109,13 +110,36 @@ test("validation runs the bundle, and drops one that fails instead of refusing t
   assert.equal(good.result.ok, true, JSON.stringify(good.result.steps));
   assert.equal(good.kept, true);
 
-  const bad = await validate(
-    "bad",
-    'export const runtimeApi = 1;\nexport async function createRuntime() { throw new Error("bad build"); }\n',
-  );
-  assert.equal(bad.result.ok, true, JSON.stringify(bad.result.steps));
-  assert.equal(bad.kept, false);
-  assert.match(bad.result.steps.find((s) => s.name === "runtime bundle")?.detail ?? "", /dropped/);
+  for (const [name, bundle] of [
+    [
+      "does-not-start",
+      'export const runtimeApi = 1;\nexport async function createRuntime() { throw new Error("bad build"); }\n',
+    ],
+    ["does-not-import", 'throw new Error("bad build");\n'],
+  ] as const) {
+    const bad = await validate(name, bundle);
+    assert.equal(bad.result.ok, true, `${name}: ${JSON.stringify(bad.result.steps)}`);
+    assert.equal(bad.kept, false, name);
+    assert.match(bad.result.steps.find((s) => s.name === "runtime bundle")?.detail ?? "", /dropped/, name);
+  }
+});
+
+test("a version already installed takes over the validated state of the bundle", async () => {
+  const layout = new InstallLayout(join(root, "install"));
+  const stage = (name: string, bundle?: string) =>
+    fixture(`install/staging/${name}`, { "a.ts": "a", ...(bundle ? { [RUNTIME_BUNDLE]: bundle } : {}) });
+  const target = await layout.install(stage("s1"), "0.0.1-aaaaaaaaaaaa");
+  await layout.install(stage("s2", "built"), "0.0.1-aaaaaaaaaaaa");
+  assert.equal(readFileSync(join(target, RUNTIME_BUNDLE), "utf8"), "built");
+  await layout.install(stage("s3"), "0.0.1-aaaaaaaaaaaa");
+  assert.equal(existsSync(join(target, RUNTIME_BUNDLE)), false, "a dropped build is dropped there too");
+  assert.equal(readFileSync(join(target, "a.ts"), "utf8"), "a");
+});
+
+test("esbuild is optional: a dependency tree without it must not refuse an update", () => {
+  const pkg = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
+  assert.equal(pkg.dependencies.esbuild, undefined);
+  assert.equal(typeof pkg.optionalDependencies.esbuild, "string");
 });
 
 test("each bundled source keeps its own import.meta.url and shares the host's packages", async () => {
@@ -135,7 +159,7 @@ test("each bundled source keeps its own import.meta.url and shares the host's pa
 });
 
 test("a version that cannot be bundled is reported, leaves nothing behind and still installs", async () => {
-  const dir = fixture("invalid", { [DEFAULT_BUNDLE_ENTRY]: "export const = ;\n" });
+  const dir = fixture("invalid", { [DEFAULT_BUNDLE_ENTRY]: "export const = ;\n", [RUNTIME_BUNDLE]: "stale" });
   const step = await bundleStagedRuntime(dir, DEFAULT_BUNDLE_ENTRY);
   assert.equal(step.status, "skipped");
   assert.match(step.detail ?? "", /loads from sources/);

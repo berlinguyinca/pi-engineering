@@ -293,7 +293,7 @@ async function runCandidateChecks(
     const args = ["--no-warnings", probe, dir, metadata.entry, scratch];
     if (assessed.needed && opts.stateDir) args.push(opts.stateDir);
     const runProbe = async () => {
-      const r = await run(nodeBinary(), args, dir, 180_000, env);
+      const r = await run(nodeBinary(), args, dir, 180_000, { ...env, PI_ENGINEERING_BUNDLE: "strict" });
       const line = r.stdout.split("\n").find((l) => l.startsWith("PROBE "));
       return { r, report: line ? (JSON.parse(line.slice(6)) as ProbeReport) : null };
     };

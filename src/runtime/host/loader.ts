@@ -214,7 +214,11 @@ export async function importRuntimeModule(
   return resolved;
 }
 
-/** The snapshot's one-file build, or undefined to load its sources (no bundle, turned off, or it does not import). */
+/**
+ * The snapshot's one-file build, or undefined to load its sources (no bundle,
+ * turned off, or it does not import). Update validation sets "strict", so that
+ * a build that does not import is reported there instead of hidden by the fallback.
+ */
 async function importBundle(dir: string, load: (url: string) => Promise<unknown>): Promise<unknown> {
   const bundle = join(dir, RUNTIME_BUNDLE);
   if (process.env.PI_ENGINEERING_BUNDLE === "0" || !existsSync(bundle)) return undefined;
@@ -222,6 +226,7 @@ async function importBundle(dir: string, load: (url: string) => Promise<unknown>
     await publishHostModules();
     return await load(pathToFileURL(bundle).href);
   } catch (error) {
+    if (process.env.PI_ENGINEERING_BUNDLE === "strict") throw error;
     process.stderr.write(`[pi-engineering] runtime bundle not used, loading sources: ${message(error)}\n`);
     return undefined;
   }
