@@ -35,6 +35,7 @@ import { formatCompositionReport } from "../src/context/compositionReport.ts";
 import { registerHistoryTrim } from "../src/context/historyTrimExtension.ts";
 import { type InferweaveProvider, createInferweaveProvider, inferweaveConfigFromEnv } from "../src/context/provider.ts";
 import { contextReading, planModelSwitch } from "../src/context/usage.ts";
+import { registerDeliveryHints } from "../src/delivery/hints.ts";
 import { buildVerifyTools } from "../src/delivery/tools.ts";
 import { delegationAdvice } from "../src/execution/delegation.ts";
 import { gatewayWaitLabel } from "../src/gateway/admissionNotice.ts";
@@ -1345,6 +1346,9 @@ export function registerEngineering(pi: ExtensionAPI) {
     // Local Docker unavailable: guide (never block) toward `pe-remote-docker`
     // (src/remoteDocker/guidance.ts; skill-packs/pe-remote-docker).
     registerRemoteDockerGuidance(pi);
+    // Hints on moves that end in a fake delivery: stand-ins, hand-edited deployments
+    // (src/delivery/hints.ts; docs/usage.md, "Delivery hints"). Never blocks.
+    registerDeliveryHints(pi as never);
     // A model the operator marked review-only must not implement (#727): while
     // this session's LIVE model is in `models.review_only`, its own mutating
     // calls are blocked; reads, tests/CI and the review tools are untouched.
