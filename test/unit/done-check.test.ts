@@ -388,11 +388,29 @@ test("UI changes need a look, deployments a check from outside", async () => {
   await s.bash("ssh prod sudo systemctl restart svc");
   const message = (await s.settle("🎉 Deployment complete")) ?? "";
   assert.match(message, /1\. A web UI was changed.*\n2\. Something was deployed/);
-  await s.verify({ check: "web", status: "pass" });
+  await s.verify({ check: "web", status: "pass", target: "http://localhost:3000/" });
   await s.verify({ check: "deploy", status: "pass" });
   assert.equal(await s.settle("Done."), undefined);
   await s.prompt();
   assert.equal(s.notices.length, 0);
+});
+
+test("a public site shows a UI change only after it was shipped", async () => {
+  const look = { check: "web", status: "pass" } as const;
+  for (const target of ["http://localhost:3000/", "http://10.0.0.5/", "http://devbox:8080/", "http://box.x.ts.net/"]) {
+    const s = session();
+    await s.write("index.html");
+    await s.verify({ ...look, target });
+    assert.equal(await s.settle("Done."), undefined, target);
+  }
+  const s = session();
+  await s.write("index.html");
+  await s.verify({ ...look, target: "https://example.com/" });
+  assert.match((await s.settle("Done.")) ?? "", /a public site that does not have it yet/);
+  await s.bash("./deploy.sh");
+  await s.verify({ ...look, target: "https://example.com/" });
+  await s.verify({ check: "deploy", status: "pass", target: "https://example.com/" });
+  assert.equal(await s.settle("Done."), undefined);
 });
 
 test("a stand-in is open until the file no longer contains it, a hand edit until a commit is live", async () => {

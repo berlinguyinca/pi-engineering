@@ -767,7 +767,8 @@ What counts as open, always looking only at what happened in this session:
 - code changed in a project with a build or tests, and no build or test run followed, or the latest one failed. The project is
   read from the nearest manifest above the changed file. Any test run counts; it does not have to be the whole suite. For a
   piped run (`npm test | tail`) the printed summary decides;
-- a UI file changed, and neither `verify_web` nor a Playwright test looked at it;
+- a UI file changed, and neither `verify_web` nor a Playwright test looked at it. A public address counts only
+  after a push or deployment;
 - a push whose CI result was not checked, or code changed after it. No CI counts as settled;
 - a deployment that `verify_deploy` did not check;
 - a stand-in that is still in the file, or a hand edit on a server (see "Delivery hints").

@@ -69,6 +69,15 @@ export function projectOf(file: string): Project {
   }
 }
 
+/** A server on this machine or a private network may serve the working copy; a public site serves what was shipped. */
+function publicSite(url: string): boolean {
+  if (!URL.canParse(url)) return false;
+  const host = new URL(url).hostname;
+  const isPrivate =
+    /^(127|10|192\.168|172\.(1[6-9]|2\d|3[01])|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])|0)\.|^\[|\.(local|localhost|internal|lan|ts\.net)$/;
+  return host.includes(".") && !isPrivate.test(host);
+}
+
 export interface Problem {
   code: string;
   /** The change or check it is about: the same item is raised only once. */
@@ -125,6 +134,11 @@ export class DoneState {
     if (!last || seq > last.seq || (seq === last.seq && worse)) this.checks.set(kind, { seq, outcome });
   }
 
+  /** Did anything leave this machine after the last UI change? Else a public site cannot show it. */
+  uiShipped(): boolean {
+    return Math.max(this.push, this.deploy) > this.ui;
+  }
+
   /** What is open now, in the order to work on it. */
   problems(): Problem[] {
     const out: Problem[] = [];
@@ -168,7 +182,8 @@ export class DoneState {
       need("web", this.ui, {
         missing: "A web UI was changed and nobody looked at it in a browser.",
         fail: "The last look at the web UI found defects.",
-        unclear: "The last look at the web UI did not finish.",
+        unclear:
+          "The last look at the web UI did not show the change: it did not finish, or it was a public site that does not have it yet.",
         next: "Open the changed pages with verify_web, look at the screenshots and fix the defects.",
         tool: "verify_web",
       });
@@ -353,7 +368,9 @@ export function registerDoneCheck(
     } else if (/^verify_(web|deploy|stubs|ci)$/.test(event.toolName)) {
       const details = event.details as VerifyDetails | undefined;
       if (!details?.check) return;
-      state.checked(details.check, seq, OUTCOME[details.status]);
+      const elsewhere = details.check === "web" && publicSite(details.target) && !state.uiShipped();
+      const outcome = OUTCOME[details.status];
+      state.checked(details.check, seq, elsewhere && outcome === "pass" ? "unknown" : outcome);
       if (details.commit) state.checked("commit", seq, "pass");
     }
     if (failed && event.toolName !== "bash") return;
