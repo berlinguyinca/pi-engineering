@@ -89,6 +89,8 @@ export async function selectOmpWorker(
     model,
     home,
     env,
+    // One operator setting for both: a host too slow to negotiate in the default is too slow to start a worker in it.
+    startTimeoutMs: config.timeoutMs,
   });
   return { executor: new FallbackWorkerExecutor(omp, legacy), selection: { path: "omp" } };
 }

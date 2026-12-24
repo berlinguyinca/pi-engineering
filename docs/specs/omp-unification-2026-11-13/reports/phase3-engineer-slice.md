@@ -39,7 +39,7 @@ returns the legacy executor with a deterministic reason (`disabled: ...`, `binar
 | `PI_ENGINEERING_OMP_BIN`, `_BIN_ARGS` | Launch command and (whitespace-split) arguments; `_BIN_ARGS` is new |
 | `PI_ENGINEERING_OMP_MODEL` | `provider/id` for `--model` (also for the handshake: omp will not start without a model) |
 | `PI_ENGINEERING_OMP_HOME` | HOME for the worker process (isolation / offline mode) |
-| `PI_ENGINEERING_OMP_TIMEOUT_MS` | Negotiation budget (existing) |
+| `PI_ENGINEERING_OMP_TIMEOUT_MS` | Budget for the negotiation and for each worker start; default 15 s |
 
 ## Context firewall: every OMP setting used
 
