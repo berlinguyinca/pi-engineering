@@ -16,6 +16,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import {
   compactSessionHandoff,
   effectiveCompaction,
+  herdrCancelsCompaction,
   readUserCompactionValues,
   shouldAutoCompact,
   tunedCompactionTokens,
@@ -188,4 +189,11 @@ test("handoff compaction shares one safe event result and never falls back to ra
     compactSessionHandoff({ ...event }, ctx, settings, async () => undefined),
     /native preparation unavailable/,
   );
+});
+
+test("herdrCancelsCompaction: threshold and overflow are cancelled in a herdr pane, manual is not", () => {
+  assert.equal(herdrCancelsCompaction("threshold"), true);
+  assert.equal(herdrCancelsCompaction("overflow"), true);
+  assert.equal(herdrCancelsCompaction("manual"), false);
+  assert.equal(herdrCancelsCompaction(undefined), false);
 });
