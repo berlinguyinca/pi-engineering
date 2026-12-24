@@ -14,7 +14,7 @@ import { MISSION_DEPTH_ENV } from "../../src/orchestration/missionMode.ts";
 import { EngineeringRuntime } from "../../src/runtime/EngineeringRuntime.ts";
 import { CommandVerifier } from "../../src/verify/Verifier.ts";
 import { makeFixtureRepo } from "../fixtures/make-fixture.ts";
-import { realOmpEnv, startOfflineOmp } from "../support/ompOffline.ts";
+import { OMP_START_TIMEOUT_MS, realOmpEnv, startOfflineOmp } from "../support/ompOffline.ts";
 import type { ScriptReply, ScriptTurn } from "../support/scriptedModelServer.ts";
 
 const real = realOmpEnv();
@@ -64,6 +64,7 @@ describe("PE tools exposed to a real omp worker as host tools", { skip }, () => 
         model: offline.env[OMP_MODEL_ENV],
         home: offline.env[OMP_HOME_ENV],
         env: offline.env,
+        startTimeoutMs: OMP_START_TIMEOUT_MS,
       }),
       verifier: new CommandVerifier(),
     });
@@ -122,6 +123,7 @@ describe("PE tools exposed to a real omp worker as host tools", { skip }, () => 
         model: offline.env[OMP_MODEL_ENV],
         home: offline.env[OMP_HOME_ENV],
         env: offline.env,
+        startTimeoutMs: OMP_START_TIMEOUT_MS,
       }),
       verifier: new CommandVerifier(),
     });
@@ -167,6 +169,7 @@ describe("PE tools exposed to a real omp worker as host tools", { skip }, () => 
         model: offline.env[OMP_MODEL_ENV],
         home: offline.env[OMP_HOME_ENV],
         env: offline.env,
+        startTimeoutMs: OMP_START_TIMEOUT_MS,
       }),
       verifier: new CommandVerifier(),
     });
