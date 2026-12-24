@@ -710,7 +710,28 @@ Worker isolation and verified worker packs are unchanged.
 
 ## Lean tool set (`PI_ENGINEERING_TOOLS`)
 
-Every active tool's declaration (name, description, schema) is resent on every request, so the model sees only the engineering tools that earn that cost. `PI_ENGINEERING_TOOLS=lean` (default) declares `ledger_claim` and `ledger_evidence` (the claim count rule demands an `EVID-` id, and `ledger_evidence` is the only tool that mints one). `ledger_read`, `artifact_read`, `repo_search`, `symbol`, `tests_for` and `subagent` stay registered with exposure `deferred`: not declared, but callable from `codemode` scripts (`searchTools()`, `describeTool()`, `tools.<name>()`) and findable by pi's `tool_search`. `PI_ENGINEERING_TOOLS=all` declares all of them; `/engineering-tools all|lean|status` switches the running session. Only this extension's tools are ever changed; pi's own and other extensions' tools are left as they are. Mission worker sessions always get the full set.
+Every active tool's declaration (name, description, schema) is resent on every request, so the model sees only the engineering tools that earn that cost. `PI_ENGINEERING_TOOLS=lean` (default) declares `ledger_claim` and `ledger_evidence` (the claim count rule demands an `EVID-` id, and `ledger_evidence` is the only tool that mints one). `ledger_read`, `artifact_read`, `repo_search`, `symbol`, `tests_for`, `subagent` and the `verify_*` tools stay registered with exposure `deferred`: not declared, but callable from `codemode` scripts (`searchTools()`, `describeTool()`, `tools.<name>()`) and findable by pi's `tool_search`. `PI_ENGINEERING_TOOLS=all` declares all of them; `/engineering-tools all|lean|status` switches the running session. Only this extension's tools are ever changed; pi's own and other extensions' tools are left as they are. Mission worker sessions always get the full set.
+
+## Verify tools (`verify_web`, `verify_deploy`, `verify_stubs`, `verify_ci`)
+
+Four tools that check finished work instead of taking the model's word for it (`src/delivery/`). They report and never change
+or block anything. Like the other deferred tools (see "Lean tool set") they are callable from `codemode` and with
+`tool_search`, and `/engineering-tools all` declares them. Esc stops each of them at once. A check that could not finish is
+never a pass.
+
+- `verify_web(url, routes?, reference?, max_pages?)`: opens every same-origin page it can reach, and every route you name, in
+  headless Chromium. It reports HTTP errors, console errors, failed requests and near-empty pages, and saves desktop and phone
+  screenshots under `~/.pi/pi-engineering/verify/<time>/`. Routes resolve under the start URL (`/app/` + `/about` is
+  `/app/about`). With `reference`, pages that work there but not here are defects. It stops after 10 minutes.
+- `verify_deploy(url, routes?, expect_commit?, mcp_url?, health_path?, internal?)`: checks DNS, the TLS certificate (more than
+  7 days left), the HTTP to HTTPS redirect, the health path (default `/healthz`), each route, the live commit (in the health
+  response, `/version` or `/v1/capabilities`), that the service does not call itself a stub, and MCP `initialize`.
+  `internal: true` skips the TLS and redirect checks for a plain-http service on a private network.
+- `verify_stubs(path, host?)`: finds shipped code that describes itself as a stand-in ("stub module", "mock response for now"),
+  locally or over `ssh` where the service runs. Tests, fixtures and files named as test doubles are left out. A file that only
+  describes stand-ins can carry the comment `pi-delivery: allow-stub-text`.
+- `verify_ci(pr?, timeout_minutes?)`: waits for the pull request's checks through `gh pr checks` (default 30 minutes) and lists
+  them. Without a pull request, or in a repository without CI, the answer is NOT APPLICABLE; a timeout is UNKNOWN.
 
 ## Concurrency caps, cooldown scope and stall detection
 

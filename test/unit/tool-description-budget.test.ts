@@ -7,11 +7,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildSubagentTool } from "../../extensions/subagent/tool.ts";
+import { buildVerifyTools } from "../../src/delivery/tools.ts";
 import { buildCoreTools } from "../../src/tools/coreTools.ts";
 import { LEAN_ACTIVE_TOOLS } from "../../src/tools/leanTools.ts";
 
 const CHARS_PER_TOKEN = 3.9;
-const tools = [...buildCoreTools(() => null), buildSubagentTool({})];
+const tools = [...buildCoreTools(() => null), buildSubagentTool({}), ...buildVerifyTools()];
 const declared = (t: { name: string; description: string; parameters: unknown }): number =>
   JSON.stringify({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } })
     .length;
@@ -25,6 +26,10 @@ const PER_TOOL_CHARS: Record<string, number> = {
   symbol: 380,
   tests_for: 300,
   subagent: 1200,
+  verify_web: 800,
+  verify_deploy: 850,
+  verify_stubs: 520,
+  verify_ci: 450,
 };
 
 test("every tool is covered by a budget", () => {
