@@ -301,6 +301,8 @@ Keep the decision logic pure, so nearly everything is testable without Pi.
 | `src/goal/decide.ts` | Pure function: record plus observations in, next record plus action out |
 | `src/goal/evaluator.ts` | Prompt construction, model call, reply parsing |
 | `src/goal/store.ts` | Atomic load and save, ownership |
+| `src/goal/config.ts` | The `goal` block of `engineering.yaml` |
+| `src/goal/observe.ts` | Runs the checks; fingerprints the working tree; collects the evidence |
 | `src/goal/install.ts` | The only file that touches Pi: command, `session_start`, `agent_before_settle`, `agent_settled` |
 
 Register it from `extensions/index.ts` beside the other commands. Do not retain

@@ -903,6 +903,7 @@ rather than a branch name that could move after verification.
 | `/tournament G [n]` | Candidate tournament: n independent implementations, verify+review each, promote the deterministic winner (default 3, `--parallel` opt-in). |
 | `/plan G`      | Decompose `G` into a dependency-aware task DAG (recorded in the ledger). |
 | `/execute [plan]` | Execute a planned task DAG in dependency order via the engineer pipeline. |
+| `/goal [options] -- <condition>` | Keep this session working until the condition holds. `/goal` shows it; `/goal pause`, `resume`, `clear`. See "Goal mode". |
 | `/review`      | Fresh independent review of the latest candidate.             |
 | `/challenge`   | Clean-room challenge of the current approach (fresh context, no prior reasoning). |
 | `/verify [full]` | Detect a verification profile and run it, recording evidence (`full` = lint + test:full). |
@@ -910,6 +911,46 @@ rather than a branch name that could move after verification.
 | `/context`     | Show active context usage, ledger size, artifact count, budgets. |
 | `/roadmap-status` | Show derived Roadmap 1.0 completion status for this repository. |
 | `/engineering admission` | Show a live InferWeave admission-retry summary (retries, waited time, reasons, saturation). |
+
+## Goal mode
+
+`/goal` keeps the interactive session working, turn after turn, until a condition
+holds. It adds no planner, workers or worktrees; use `/engineer` or `/mission`
+for those.
+
+```
+/goal --check "npm run typecheck" --check "npm run test:unit" -- the ledger rejects duplicate event ids
+/goal --max-turns 20 -- every TODO in src/ledger is resolved
+```
+
+After each turn the checks run in order in the session's working directory. If
+one fails, its output goes back to the session and the next turn starts; no model
+is asked. If all pass, a model judges the condition from the session's recent
+output. A goal ends as **verified** when it had checks and as **judged** when it
+had none, so a goal without `--check` rests on a model's opinion.
+
+- `--` separates options from the condition and is only needed with options.
+- `/goal` shows the state, turns, tokens, each check's last result and the last reason.
+- `/goal pause` lets the current turn finish and stops a running check. Esc during
+  a turn pauses the goal too. `/goal resume` continues, `/goal clear` removes it.
+- Your own prompts always go first; the goal is evaluated when that turn ends.
+- A goal pauses by itself after three turns without progress: same working tree,
+  same failing checks, same verdict and no new tool call. It also pauses when
+  the turn fails for good or when it cannot be evaluated twice in a row.
+- `--max-turns` and `--max-tokens` are optional, hold across a resume and are not
+  set by default. There is no time limit. Tokens include the evaluator's.
+- `pi -p '/goal ...'` works: Pi exits when the goal stops, and the result is on stderr.
+
+A goal grants no permission: every guard still applies, and a permission prompt
+waits for you as usual. Checks come only from your command, never from the model.
+The verifier's hang guard applies, so a check that goes silent for too long fails.
+
+```yaml
+# ~/.pi/agent/engineering.yaml
+goal:
+  evaluator_model: ""      # provider/id; empty means the session model
+  no_progress_turns: 3     # 2 to 20
+```
 
 ## External mission entry (AutoSpec adapter)
 
@@ -1855,6 +1896,7 @@ State lives in `<repoRoot>/.pi-eng/` and is git-ignored:
 ```
 .pi-eng/ledger.jsonl            append-only event stream (work items, candidates, entities)
 .pi-eng/artifacts/              candidate diffs, verification logs, scout context
+.pi-eng/goals/                  one goal per session (`/goal`)
 .pi-eng/roadmap/evidence.jsonl  regenerated roadmap evidence (bound to commit SHAs)
 ```
 
