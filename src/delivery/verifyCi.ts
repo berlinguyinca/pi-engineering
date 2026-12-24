@@ -31,7 +31,10 @@ export interface VerifyCiOptions {
   pr?: string;
   timeoutMs?: number;
   pollMs?: number;
-  /** CI can take a moment to register after a push: "no checks" is believed only after this long. */
+  /**
+   * CI can take a moment to register after a push. "No checks" is believed only after this long, and a
+   * pass only when no further check has appeared for half of it.
+   */
   graceMs?: number;
   signal?: AbortSignal;
   /** The GitHub CLI to run. */
@@ -60,6 +63,9 @@ export async function verifyCi(opts: VerifyCiOptions): Promise<CiReport> {
   const started = Date.now();
   const deadline = started + (opts.timeoutMs ?? 30 * 60_000);
   const pollMs = opts.pollMs ?? 30_000;
+  const graceMs = opts.graceMs ?? 120_000;
+  let names = "";
+  let namesSince = started;
   const report = (status: CiStatus, checks: CiCheck[], reason?: string): CiReport => ({
     status,
     target,
@@ -77,12 +83,20 @@ export async function verifyCi(opts: VerifyCiOptions): Promise<CiReport> {
     const checks = parseChecks(r.out);
     let waitingFor: string;
     if (checks && checks.length > 0) {
-      if (!checks.some((c) => c.bucket === "pending"))
-        return report(checks.every((c) => c.bucket === "pass" || c.bucket === "skipping") ? "pass" : "fail", checks);
-      waitingFor = "checks are still pending";
+      const now = checks
+        .map((c) => c.name)
+        .sort()
+        .join("\n");
+      if (now !== names) namesSince = Date.now();
+      names = now;
+      if (checks.some((c) => c.bucket === "pending")) waitingFor = "checks are still pending";
+      else if (!checks.every((c) => c.bucket === "pass" || c.bucket === "skipping")) return report("fail", checks);
+      else if (Date.now() - namesSince < graceMs / 2) waitingFor = "more checks may still register";
+      else if (checks.some((c) => c.bucket === "pass")) return report("pass", checks);
+      else return report("not_applicable", checks, "every check was skipped");
     } else if (checks || /no checks reported/i.test(r.err)) {
       waitingFor = "the pull request has no CI checks";
-      if (Date.now() - started >= (opts.graceMs ?? 120_000)) return report("not_applicable", [], waitingFor);
+      if (Date.now() - started >= graceMs) return report("not_applicable", [], waitingFor);
     } else if (/no pull requests? found/i.test(r.err)) {
       return report("not_applicable", [], "there is no pull request for this branch");
     } else {

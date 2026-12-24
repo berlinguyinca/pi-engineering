@@ -722,16 +722,19 @@ never a pass.
 - `verify_web(url, routes?, reference?, max_pages?)`: opens every same-origin page it can reach, and every route you name, in
   headless Chromium. It reports HTTP errors, console errors, failed requests and near-empty pages, and saves desktop and phone
   screenshots under `~/.pi/pi-engineering/verify/<time>/`. Routes resolve under the start URL (`/app/` + `/about` is
-  `/app/about`). With `reference`, pages that work there but not here are defects. It stops after 10 minutes.
+  `/app/about`). With `reference`, pages that work there but not here are defects. A redirect is
+  followed within the site (http/https, `www.`); one that leads to another site is a defect. It stops after 10 minutes and
+  reports what it checked until then.
 - `verify_deploy(url, routes?, expect_commit?, mcp_url?, health_path?, internal?)`: checks DNS, the TLS certificate (more than
-  7 days left), the HTTP to HTTPS redirect, the health path (default `/healthz`), each route, the live commit (in the health
+  7 days left), the HTTP to HTTPS redirect (not for a URL with its own port), the health path (default `/healthz`), each route, the live commit (in the health
   response, `/version` or `/v1/capabilities`), that the service does not call itself a stub, and MCP `initialize`.
   `internal: true` skips the TLS and redirect checks for a plain-http service on a private network.
 - `verify_stubs(path, host?)`: finds shipped code that describes itself as a stand-in ("stub module", "mock response for now"),
   locally or over `ssh` where the service runs. Tests, fixtures and files named as test doubles are left out. A file that only
-  describes stand-ins can carry the comment `pi-delivery: allow-stub-text`.
+  describes stand-ins can carry the comment `pi-delivery: allow-stub-text`. A directory without source files is an error, not a
+  clean result.
 - `verify_ci(pr?, timeout_minutes?)`: waits for the pull request's checks through `gh pr checks` (default 30 minutes) and lists
-  them. Without a pull request, or in a repository without CI, the answer is NOT APPLICABLE; a timeout is UNKNOWN.
+  them. It passes only when no new check has appeared for a minute, because CI registers its checks one by one. Without a pull request, or in a repository without CI, or when every check was skipped, the answer is NOT APPLICABLE; a timeout is UNKNOWN.
 
 ## Concurrency caps, cooldown scope and stall detection
 
