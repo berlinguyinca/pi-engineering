@@ -200,7 +200,7 @@ export class ToolCallGuard {
         block: true,
         reason: `${
           identicalResultEarly
-            ? `Blocked: this ${toolName} call returned a byte-identical result ${this.identicalResultRun} times in a row; running it again cannot change anything. Inspect the previous result and change approach.`
+            ? `Blocked: this ${toolName} call returned a byte-identical result ${this.identicalResultRun + 1} times in a row; running it again cannot change anything. Inspect the previous result and change approach.`
             : `Blocked: identical ${toolName} call (same arguments) repeated ${this.identicalRun} times in a row. Its result will not change; inspect the previous result and change approach.`
         }${this.previousResultNote(signature)}${
           escalate
@@ -246,7 +246,7 @@ export class ToolCallGuard {
     // A block's own message must not replace the real result it would quote.
     if (!text.startsWith("Blocked:")) {
       const signature = `${toolName}\u0000${stableStringify(input)}`;
-      if (this.lastResult?.signature === signature) {
+      if (this.lastResult?.signature === signature && this.lastResult.text === text) {
         this.identicalResultRun += 1;
       } else {
         this.identicalResultRun = 0;

@@ -1,5 +1,7 @@
 # Usage
 
+This is the full reference. New here? Start with the one-page [quick start](quickstart.md).
+
 `pi-engineering-runtime` runs as a pi extension inside a normal pi install and
 works in any git repository. It requires no GitHub, AutoSpec, InferWeave, or
 distributed infrastructure. The interactive pi session is used as usual; the
@@ -370,6 +372,24 @@ GitHub, follows it too: every 5 minutes the checkout is fetched and
 fast-forwarded (only when clean and strictly behind its upstream; a diverged
 or dirty checkout is never touched), and the new commit hot-reloads the
 session the same way. `PI_ENGINEERING_FOLLOW_REMOTE=0` turns the fetch off.
+
+### Session start time
+
+An installed version (`/pie update`) is built into one file,
+`.pi-engineering-runtime.v1.mjs` in its version directory, before it is
+validated: the validation child reloads the candidate from that file, and a
+build that fails there is dropped, leaving the sources. Sessions then load that one file
+instead of about 500 sources. The build is made by the Host that runs the
+update, so the first version it appears in is the one installed *after* the
+Host itself has it. A version without the file, or whose file does not import,
+loads from its sources; the second case prints `runtime bundle not used`.
+`PI_ENGINEERING_BUNDLE=0` always loads the sources.
+
+A checkout is loaded from its sources, so that what runs is what you edit. Pi
+keeps its transpiled files under `$TMPDIR/jiti`; the first start after that
+directory was emptied (a reboot, usually) takes several seconds longer.
+`PI_ENGINEERING_BASELINE=0` skips the copy of the checkout made at start, which
+is what a failed reload rolls back to; it saves well under 0.1 s.
 
 ### Interrupting and cancelling a mission
 
@@ -1089,6 +1109,10 @@ on by default):
   read-only status query (`gh pr checks`, `gh run view`, `git status`,
   `squeue`, …, optionally after `sleep N &&`) is polling and gets ten times
   that limit.
+- An identical call that also returned a byte-identical result
+  `PI_TOOL_CALL_IDENTICAL_RESULT_BLOCK` times in a row (default 3) is blocked
+  before that limit. A result that differs starts the count again, and status
+  polling is exempt. `0` leaves only the limit above.
 - When a blocked identical call is regenerated again anyway, after
   `PI_TOOL_CALL_TERMINATE_AFTER_REPEATED_BLOCKS` consecutive blocks (default 3)
   the block also sets `terminate`, which stops the agent loop after the current
@@ -1109,7 +1133,8 @@ on by default):
 `PI_TOOL_CALL_GUARD=0` turns the guard off.
 
 Env knobs: `PI_TOOL_CALL_GUARD`, `PI_REPEATED_TOOL_CALL_LIMIT`,
-`PI_BASH_TEST_TIMEOUT_SEC`, `PI_TOOL_CALL_TERMINATE_AFTER_REPEATED_BLOCKS`.
+`PI_BASH_TEST_TIMEOUT_SEC`, `PI_TOOL_CALL_TERMINATE_AFTER_REPEATED_BLOCKS`,
+`PI_TOOL_CALL_IDENTICAL_RESULT_BLOCK`.
 
 ### Work status row: idle-session limit
 

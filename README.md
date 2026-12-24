@@ -65,6 +65,8 @@ first durable operation.
 pi install /absolute/path/to/pi-engineering-runtime
 ```
 
+Then read the one-page [quick start](docs/quickstart.md); [docs/usage.md](docs/usage.md) is the full reference.
+
 ## Commands
 
 | Command            | Purpose                                                        |

@@ -268,3 +268,17 @@ test("the live extension's tool_call hook applies the guard", async () => {
   }
   assert.ok(typeof input.timeout === "number", "default timeout applied through the live hook");
 });
+
+test("identical calls whose results keep changing are left to the count limit", () => {
+  const guard = new ToolCallGuard(guardConfig({ maxIdenticalConsecutive: 8 }));
+  const call = (result: string) => {
+    const verdict = guard.onToolCall("read", { path: "growing.log" });
+    if (!verdict) guard.onToolResult("read", { path: "growing.log" }, false, result);
+    return verdict;
+  };
+  for (let i = 1; i <= 5; i++) assert.equal(call(`${i} lines`), undefined, `call ${i} brought something new`);
+  // Once the result settles, the streak counts from there.
+  assert.equal(call("5 lines"), undefined);
+  assert.equal(call("5 lines"), undefined);
+  assert.match(call("5 lines")?.reason ?? "", /byte-identical result 3 times/);
+});

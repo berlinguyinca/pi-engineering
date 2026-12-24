@@ -19,6 +19,7 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
 import { mkdir, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { RUNTIME_BUNDLE } from "../runtime/host/bundleFile.ts";
 
 export type PointerName = "current" | "previous";
 
@@ -218,7 +219,11 @@ export class InstallLayout {
     await mkdir(this.versionsDir, { recursive: true });
     if (existsSync(target)) {
       // Same id means same version + commit: the content is identical. Keep the
-      // installed tree (it may be the one running) and drop the new copy.
+      // installed tree (it may be the one running) and drop the new copy. Only
+      // the one-file build is not part of that identity: take the state just validated.
+      const bundle = join(stagedDir, RUNTIME_BUNDLE);
+      if (existsSync(bundle)) await rename(bundle, join(target, RUNTIME_BUNDLE));
+      else await rm(join(target, RUNTIME_BUNDLE), { force: true });
       await rm(stagedDir, { recursive: true, force: true });
       return target;
     }

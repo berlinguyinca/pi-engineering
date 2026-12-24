@@ -580,6 +580,55 @@ describe("leftover background processes after verification (PR #106 re-review)",
   }
 });
 
+describe("a child ignoring SIGTERM is killed even when the second process listing differs", () => {
+  // Calls: 1 watchdog baseline, 2 at SIGTERM, 3 at SIGKILL. A start time is derived from the clock and the
+  // uptime, so two listings of one process can be a second apart; a listing can also fail on a busy host.
+  for (const [label, third] of [
+    [
+      "start time one second later",
+      `ps "$@" | awk '{ split($8, t, ":"); $8 = sprintf("%s:%s:%02d", t[1], t[2], t[3] + 1); print }'`,
+    ],
+    ["listing fails", "exit 1"],
+  ] as const) {
+    it(label, async () => {
+      const dir = await makeProject({
+        "package.json": JSON.stringify({
+          scripts: { test: "trap '' TERM; sleep 47 >/dev/null 2>&1 & echo $! > bg.pid; echo started" },
+        }),
+      });
+      const bin = join(dir, "fake-bin");
+      const path = process.env.PATH;
+      const alive = (pid: number): boolean => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      let pid = 0;
+      try {
+        await mkdir(bin);
+        const script = `#!/bin/sh\nPATH=\${PATH#*:}\necho x >> "${dir}/ps-calls"\n[ "$(wc -l < "${dir}/ps-calls")" -lt 3 ] && exec ps "$@"\n${third}\n`;
+        await writeFile(join(bin, "ps"), script, { mode: 0o755 });
+        const store = await ArtifactStore.create(join(dir, "artifacts"));
+        const v = new CommandVerifier();
+        const profile = await v.detect(dir);
+        process.env.PATH = `${bin}:${path}`;
+        await v.run(dir, profile, store);
+        pid = Number(await readFile(join(dir, "bg.pid"), "utf-8"));
+        for (let i = 0; i < 100 && alive(pid); i++) await new Promise((r) => setTimeout(r, 100));
+        assert.equal((await readFile(join(dir, "ps-calls"), "utf-8")).trim().split("\n").length, 3);
+        assert.equal(alive(pid), false, "the background child is gone after verification");
+      } finally {
+        process.env.PATH = path;
+        if (pid && alive(pid)) process.kill(pid, "SIGKILL");
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
 test("verifier stage child env drops PI_ENGINEERING_* state vars and sets the verifier marker (CI-004/RESOURCE-003)", async () => {
   const dir = await makeProject({
     "package.json": JSON.stringify({ scripts: { test: 'node -e "process.exit(0)"' } }),

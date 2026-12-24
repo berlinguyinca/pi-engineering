@@ -77,5 +77,8 @@
     "playwright": "^1.63.0",
     "pngjs": "^7.0.0",
     "yaml": "^2.9.0"
+  },
+  "optionalDependencies": {
+    "esbuild": "^0.28.2"
   }
 }

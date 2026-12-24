@@ -89,9 +89,18 @@ function processGroupMembers(pgid: number): GroupMember[] | null {
 }
 
 /**
+ * Whether two `ps` start times are one process. `ps` derives them from the
+ * clock and the uptime, so the same process can be reported a second apart.
+ */
+function sameStart(a: string, b: string): boolean {
+  return a === b || Math.abs(Date.parse(a) - Date.parse(b)) <= 1_000;
+}
+
+/**
  * Terminate what a finished command left in its process group: SIGTERM now,
  * then SIGKILL after a grace period to exactly the processes seen now (same
- * pid AND start time), so a reused pid or pgid is never hit. The escalation
+ * pid AND start time, see sameStart), so a reused pid is never hit.
+ * Without a second listing the whole group gets it, if it still exists. The escalation
  * timer is unref'd and outlives the stage, so a child that ignores SIGTERM is
  * still killed. Returns how many processes were left behind.
  */
@@ -109,8 +118,9 @@ function reapLeftovers(pgid: number): number {
     return 0;
   }
   const escalate = setTimeout(() => {
-    if (members === null) {
-      // No process listing: fall back to the group, if it still exists.
+    const current = members && processGroupMembers(pgid);
+    if (!members || !current) {
+      // No process listing (now or then): fall back to the group, if it still exists.
       try {
         process.kill(-pgid, "SIGKILL");
       } catch {
@@ -118,9 +128,8 @@ function reapLeftovers(pgid: number): number {
       }
       return;
     }
-    const current = processGroupMembers(pgid) ?? [];
     for (const member of current) {
-      if (!members.some((seen) => seen.pid === member.pid && seen.started === member.started)) continue;
+      if (!members.some((seen) => seen.pid === member.pid && sameStart(seen.started, member.started))) continue;
       try {
         process.kill(member.pid, "SIGKILL");
       } catch {
