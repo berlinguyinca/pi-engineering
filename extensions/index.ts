@@ -35,6 +35,7 @@ import { formatCompositionReport } from "../src/context/compositionReport.ts";
 import { registerHistoryTrim } from "../src/context/historyTrimExtension.ts";
 import { type InferweaveProvider, createInferweaveProvider, inferweaveConfigFromEnv } from "../src/context/provider.ts";
 import { contextReading, planModelSwitch } from "../src/context/usage.ts";
+import { registerDoneCheck } from "../src/delivery/doneCheck.ts";
 import { registerDeliveryHints } from "../src/delivery/hints.ts";
 import { buildVerifyTools } from "../src/delivery/tools.ts";
 import { delegationAdvice } from "../src/execution/delegation.ts";
@@ -1349,6 +1350,9 @@ export function registerEngineering(pi: ExtensionAPI) {
     // Hints on moves that end in a fake delivery: stand-ins, hand-edited deployments
     // (src/delivery/hints.ts; docs/usage.md, "Delivery hints"). Never blocks.
     registerDeliveryHints(pi as never);
+    // "Done" compared with what was built, tested and checked since the last change; only
+    // logs unless PI_DONE_CHECK=guide (src/delivery/doneCheck.ts; docs/usage.md, "Done check").
+    registerDoneCheck(pi as never);
     // A model the operator marked review-only must not implement (#727): while
     // this session's LIVE model is in `models.review_only`, its own mutating
     // calls are blocked; reads, tests/CI and the review tools are untouched.
