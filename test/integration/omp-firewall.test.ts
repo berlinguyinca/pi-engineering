@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { OmpWorkerExecutor } from "../../src/omp/OmpWorkerExecutor.ts";
-import { OFFLINE_MODEL, realOmpEnv, startOfflineOmp } from "../support/ompOffline.ts";
+import { OFFLINE_MODEL, OMP_START_TIMEOUT_MS, realOmpEnv, startOfflineOmp } from "../support/ompOffline.ts";
 import type { ScriptReply, ScriptTurn } from "../support/scriptedModelServer.ts";
 
 const real = realOmpEnv();
@@ -89,7 +89,7 @@ async function bareFirstTurn(
         child.stdin?.write(`${JSON.stringify({ id: "p", type: "prompt", message: "hi" })}\n`);
     }
   });
-  const deadline = Date.now() + 60_000;
+  const deadline = Date.now() + OMP_START_TIMEOUT_MS;
   while (!firstTurn() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
   child.kill("SIGKILL");
   return firstTurn();
@@ -109,7 +109,7 @@ describe("omp context firewall (real omp, offline)", { skip }, () => {
       model: OFFLINE_MODEL,
       home: offline.home,
       env: offline.env,
-      startTimeoutMs: 60_000,
+      startTimeoutMs: OMP_START_TIMEOUT_MS,
     });
     const run = await exec.run({
       role: "scout",

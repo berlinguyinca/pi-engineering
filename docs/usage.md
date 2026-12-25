@@ -751,6 +751,40 @@ is appended to its result, once per file and session (`src/delivery/hints.ts`). 
 
 A command that cannot be parsed with certainty gets no hint. `PI_DELIVERY_HINTS=0` turns them off.
 
+## Done check (`PI_DONE_CHECK`)
+
+When the agent closes with "done", this compares the claim with what the session changed and what ran after the last change
+(`src/delivery/doneCheck.ts`). It never blocks a call.
+
+| Mode | Effect |
+|---|---|
+| `audit` (default, and any unknown value) | Only writes its verdict to a log. Neither the agent nor you see anything |
+| `guide` | Sends the agent back to work with the open items, at most 3 times per prompt and once per item |
+| `off` | Nothing |
+
+What counts as open, always looking only at what happened in this session:
+
+- code changed in a project with a build or tests, and no build or test run followed, or the latest one failed. The project is
+  read from the nearest manifest above the changed file. Any test run counts; it does not have to be the whole suite. For a
+  piped run (`npm test | tail`) the printed summary decides;
+- a UI file changed, and neither `verify_web` nor a Playwright test looked at it. A public address counts only
+  after a push or deployment;
+- a push whose CI result was not checked, or code changed after it. No CI counts as settled;
+- a deployment that `verify_deploy` did not check;
+- a stand-in that is still in the file, or a hand edit on a server (see "Delivery hints").
+
+A message that itself says something is not done, pending or blocked is an honest answer and never questioned. What a
+subagent changed or ran is not visible here: its own changes are not questioned, and checks it ran for your agent's changes
+do not count, so your agent may have to say who ran them. The check never tells the agent to go ahead with
+something you may want to decide, such as a deployment.
+
+The log is `~/.pi/pi-engineering/done-check.jsonl`, one line per "done", with the words that were read as a claim and the open
+items. To see what `guide` would have raised:
+
+```bash
+jq -r '.new[]' ~/.pi/pi-engineering/done-check.jsonl | sort | uniq -c | sort -rn
+```
+
 ## Concurrency caps, cooldown scope and stall detection
 
 - Scheduler caps use catalogue `active_limit` (or `x_active_limit`, else `slots`) only when the backend supplies an authoritative provider/endpoint and model route. Requested model hints and pins are not proof of the eventual route. Unknown routes, including the default production path where routing happens after dispatch, use configured limits; provider-only observations become unknown if that name has described multiple endpoints. Zero capacity blocks automatically limited model tasks, but does not block local process/validation/integration tasks. Explicit `PI_ENGINEERING_MAX_PER_ROLE` and `PI_ENGINEERING_MAX_AGENTS` settings remain authoritative. The separate process-wide admission controller retains its configured concurrency and reserved slot policy, with `PI_GATEWAY_MAX_CONCURRENCY` taking precedence over catalogue-derived capacity.

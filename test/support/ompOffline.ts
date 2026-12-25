@@ -19,9 +19,10 @@ export const OFFLINE_MODEL = "pelocal/scripted";
 
 /**
  * How long a real omp may take to start in tests. The 15 s product default is too short for a busy CI agent, and
- * missing it silently selects the legacy path. A hang still fails; only the wait is longer.
+ * missing it silently selects the legacy path. A minute was too short too: omp needed longer in pipelines 701, 704 and
+ * 709. A hang still fails; only the wait is longer.
  */
-export const OMP_START_TIMEOUT_MS = 60_000;
+export const OMP_START_TIMEOUT_MS = 180_000;
 
 export interface OfflineOmp {
   readonly server: ScriptedModelServer;

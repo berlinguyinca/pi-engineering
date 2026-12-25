@@ -67,7 +67,9 @@ run() { # label, then env assignments and files passed via the globals below
   local label=$1; shift
   local log; log=$(mktemp); trap 'rm -f "$log"' RETURN
   local rc=0
-  timeout -k 30 25m node --test --test-concurrency="$CONC" --test-force-exit --test-timeout=600000 \
+  # 20 minutes per file, not the 10 the other suites use: omp-ledger-parity runs 14 scenarios on a real omp and needs
+  # more than 10 minutes on an agent that is five times slower than usual (pipeline 710).
+  timeout -k 30 25m node --test --test-concurrency="$CONC" --test-force-exit --test-timeout=1200000 \
     --import ./test/support/isolatedState.ts "$@" >"$log" 2>&1 || rc=$?
   # Each failure with its YAML diagnostic (error, expected/actual, location): a bare "not ok" line cannot be diagnosed.
   grep -E -A30 '^ *not ok' "$log" | head -400 || true

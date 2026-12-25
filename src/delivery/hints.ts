@@ -12,6 +12,7 @@
  */
 import { posix } from "node:path";
 import { parseShell } from "../taskDiscipline/shell.ts";
+import { inSubstitution, shownFrom } from "./exitCode.ts";
 import { CODE_EXTENSIONS, isTestPath, stubMarker } from "./standin.ts";
 
 export type HintRule = "stub" | "deployed-edit" | "dependency" | "identity" | "report-file";
@@ -55,6 +56,8 @@ export interface ShellCall {
   /** Directory of the last literal `cd` before it. */
   cwd?: string;
   host?: string;
+  /** Exit 0 of the whole line means that this command passed. */
+  exitShown: boolean;
 }
 
 const ENV_VALUE_OPTION = /^-[uC]$/;
@@ -75,7 +78,8 @@ export function shellCalls(line: string, host?: string, depth = 0): ShellCall[] 
   if (parsed.issues.length > 0 || depth > 4) return [];
   const calls: ShellCall[] = [];
   let cwd: string | undefined;
-  for (const { argv, redirects, stdin } of parsed.commands) {
+  const from = shownFrom(line, parsed.commands.length);
+  for (const [i, { argv, redirects, stdin }] of parsed.commands.entries()) {
     let words = argv;
     for (;;) {
       if (words[0] === "sudo") words = words.slice(firstOperand(words, 1, SUDO_VALUE_OPTION));
@@ -86,11 +90,14 @@ export function shellCalls(line: string, host?: string, depth = 0): ShellCall[] 
     }
     const name = posix.basename(words[0] ?? "");
     const args = words.slice(1);
+    const exitShown = i >= from && !(name && inSubstitution(line, name));
+    const nested = (inner: string, on: string | undefined) =>
+      shellCalls(inner, on, depth + 1).map((c) => ({ ...c, exitShown: c.exitShown && exitShown }));
     if (name === "ssh") {
       const at = firstOperand(args, 0, SSH_VALUE_OPTION);
-      calls.push(...shellCalls(args.slice(at + 1).join(" ") || (stdin ?? ""), args[at] ?? "", depth + 1));
+      calls.push(...nested(args.slice(at + 1).join(" ") || (stdin ?? ""), args[at] ?? ""));
     } else if (/^(ba|z|da)?sh$/.test(name) && /^-[a-z]*c$/.test(args[0] ?? "")) {
-      calls.push(...shellCalls(args[1] ?? "", host, depth + 1).map((c) => ({ ...c, cwd: c.cwd ?? cwd })));
+      calls.push(...nested(args[1] ?? "", host).map((c) => ({ ...c, cwd: c.cwd ?? cwd })));
     } else {
       const writes = redirects
         .filter((r) => /^[01&]?>[>|]?$/.test(r.op) && !r.target.startsWith("/dev/"))
@@ -100,6 +107,7 @@ export function shellCalls(line: string, host?: string, depth = 0): ShellCall[] 
         name,
         args,
         writes,
+        exitShown,
         ...(stdin ? { stdin } : {}),
         ...(cwd ? { cwd } : {}),
         ...(host ? { host } : {}),
