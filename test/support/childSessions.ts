@@ -31,6 +31,7 @@ export interface ChildReport {
     repairedStreams: Array<{ stream: string; quarantine: string; bytes: number }>;
   } | null;
   health?: string;
+  healthReason?: string | null;
   error?: string;
 }
 
