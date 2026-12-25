@@ -35,6 +35,7 @@ import { formatCompositionReport } from "../src/context/compositionReport.ts";
 import { registerHistoryTrim } from "../src/context/historyTrimExtension.ts";
 import { type InferweaveProvider, createInferweaveProvider, inferweaveConfigFromEnv } from "../src/context/provider.ts";
 import { contextReading, planModelSwitch } from "../src/context/usage.ts";
+import { buildVerifyTools } from "../src/delivery/tools.ts";
 import { delegationAdvice } from "../src/execution/delegation.ts";
 import { gatewayWaitLabel } from "../src/gateway/admissionNotice.ts";
 import { AdvisedModelSwitch } from "../src/gateway/advisedSwitch.ts";
@@ -1222,6 +1223,7 @@ export function registerEngineering(pi: ExtensionAPI) {
         // --model for it; the child falls back to its own default model.
         modelAvailableToChild: (model) => !inferweave || !model.startsWith(`${inferweave.registration.name}/`),
       }),
+      ...buildVerifyTools(),
     ]),
   );
   registerInteractiveSkills(pi);

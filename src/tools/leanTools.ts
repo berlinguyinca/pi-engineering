@@ -33,6 +33,10 @@ export const ENGINEERING_MODEL_TOOLS: readonly string[] = [
   "symbol",
   "tests_for",
   "subagent",
+  "verify_web",
+  "verify_deploy",
+  "verify_stubs",
+  "verify_ci",
 ];
 
 export type ToolProfile = "lean" | "all";
