@@ -83,6 +83,9 @@ run() { # label, then env assignments and files passed via the globals below
   echo "$label: $tests tests, 0 skipped, 0 failed"
 }
 
+# Not a test: a cold first start must not count against the start limit of whichever test comes first.
+node scripts/ci/omp-warmup.ts || true
+
 run "omp-gated[${OMP_SHARD:-all}]" "${FILES[@]}"
 if [ "$RUN_GOLDEN" = 1 ]; then
   PARITY_PATH=omp run "legacy-golden PARITY_PATH=omp" test/integration/legacy-golden.test.ts
