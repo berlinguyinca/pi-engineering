@@ -208,16 +208,17 @@ abstraction permits alternate backends later.
 
 ## Automatic lifecycle & model router (`src/lifecycle/`, `src/capability/`)
 
-The lifecycle harness activates automatically on `agent_settled` and runs one
-pass (classify → implement → verify → review → gate). Completion is
-harness-owned; the parent model cannot self-declare success. The model router
+`LifecycleHarness` is not connected: no production code installs it. If it were,
+it would run one pass (classify → implement → verify → review → gate) on every
+`agent_settled`, which `/goal` (below) already uses to continue a session, so one
+of the two would have to yield. The model router
 discovers models from configured providers and routes each role by capability,
 availability, observed performance, and cost with overrides and fallback.
 
 - `src/capability/registry.ts` — `ModelCapabilityRegistry`, penalties, saturation.
 - `src/capability/router.ts` — `RoleRouter` (async select/fallback), explainable decisions.
 - `src/lifecycle/controller.ts` — `LifecycleController`, the automatic pass.
-- `src/lifecycle/harness.ts` — `LifecycleHarness`, Pi event wiring + `/engineering` command.
+- `src/lifecycle/harness.ts` — `LifecycleHarness`, Pi event wiring + `/engineering` command (not installed).
 - `src/lifecycle/gate.ts` — `evaluateGate`, completion gating.
 - `src/lifecycle/destructive.ts` — command risk classification and gating.
 - `src/lifecycle/vision.ts` — vision routing, cache, hand-off.
@@ -226,6 +227,18 @@ availability, observed performance, and cost with overrides and fallback.
 
 State persists under `<repoRoot>/.pi-eng/lifecycle/`. See
 `docs/specs/pi-automatic-engineering-lifecycle-model-router-spec.md`.
+
+## Goal mode (`src/goal/`)
+
+`/goal` keeps the interactive session itself working until a condition holds.
+Operator-supplied commands decide first; a tool-less model request decides only
+when they pass. Design: `docs/specs/2026-12-24-goal-mode-design.md`.
+
+- `src/goal/decide.ts` — pure decisions: record and observations in, next record and action out.
+- `src/goal/evaluator.ts` — evaluator prompt, reply parsing, fail-closed errors.
+- `src/goal/observe.ts` — checks, working-tree fingerprint, session evidence.
+- `src/goal/store.ts` — `.pi-eng/goals/<session-id>.json`, atomic, one owning process.
+- `src/goal/install.ts` — the only file that touches Pi.
 
 ## Extension surface
 

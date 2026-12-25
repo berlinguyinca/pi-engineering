@@ -68,6 +68,10 @@ import { renderGatewayReport } from "../src/gateway/statusReport.ts";
 import { registerTerminalRefusalGuard } from "../src/gateway/terminalRefusalGuard.ts";
 import { GitRepo } from "../src/git/GitRepo.ts";
 import { RepoKeyResolver } from "../src/git/repoKey.ts";
+import { loadGoalConfig } from "../src/goal/config.ts";
+import { type GoalMode, installGoalMode } from "../src/goal/install.ts";
+import { enclosingCheckout, verifierCheckRunner } from "../src/goal/observe.ts";
+import { goalSealKey } from "../src/goal/store.ts";
 import { GenerationGuard } from "../src/guard/GenerationGuard.ts";
 import { RECOVERY_PROMPT, TOOL_TRANSITION_RULE, buildDegenerationEvent } from "../src/guard/RecoveryController.ts";
 import { resolveGuardConfig } from "../src/guard/config.ts";
@@ -1435,6 +1439,7 @@ export function registerEngineering(pi: ExtensionAPI) {
         feed.kind === "delta" ? interactiveGuard.feed(feed.text) : interactiveGuard.feedSnapshot(feed.text);
       if (decision.abort) {
         interactiveGuardAborted = true;
+        goalMode?.turnFailed("the generation guard stopped runaway output");
         // Abort the current generation.
         ctx.abort();
         // Notify the user.
@@ -2955,10 +2960,24 @@ ${RECOVERY_PROMPT}`;
   // again beside its summary.
   registerHistoryTrim(pi);
 
+  // `/goal` (src/goal/install.ts). A goal waits for the commands below that work
+  // while the session is idle, and is evaluated when they end.
+  const goalMode =
+    typeof pi.on === "function"
+      ? installGoalMode(pi, {
+          repoRoot: enclosingCheckout,
+          workspace: runtimeCwd,
+          runChecks: verifierCheckRunner(async (cwd) => (await getRuntimeByCwd(cwd)).artifacts),
+          loadConfig: () => loadGoalConfig(getAgentDir()),
+          sealKey: () => goalSealKey(getAgentDir()),
+        })
+      : undefined;
+  const whileIdle: GoalMode["duringCommand"] = (handler) => goalMode?.duringCommand(handler) ?? handler;
+
   pi.registerCommand("mission", {
     description:
       "Run an orchestration mission (optional leading --mode/--backend/--budget/--max-workers); /mission inspect <missionId> [workerId] shows recent activity; /mission why <missionId> explains what blocks one; /mission pause <missionId> stops one named mission (Esc pauses the turn on screen; this pauses the one you name); /mission resume <missionId> [--model auto] continues a stopped or paused one (optionally releasing its operator model pin), /mission cancel <missionId> ends one.",
-    handler: async (args, ctx) => {
+    handler: whileIdle(async (args, ctx) => {
       const request = args.trim();
       if (!request) {
         ctx.ui.notify("/mission <normal-language request> | /mission resume <missionId>", "error");
@@ -3194,7 +3213,7 @@ ${RECOVERY_PROMPT}`;
       ];
       // A paused mission is not a failure: notify as info, not error.
       ctx.ui.notify(lines.join("\n"), result.completed || result.paused ? "info" : "error");
-    },
+    }),
   });
 
   // Thin client over Herdr's authenticated room API (src/runtime/herdr/roomClient.ts): no local state, closing the
@@ -3356,7 +3375,7 @@ ${RECOVERY_PROMPT}`;
 
   pi.registerCommand("engineer", {
     description: "Run the adaptive engineering workflow for a goal (scout -> implement -> verify -> review).",
-    handler: async (args, ctx) => {
+    handler: whileIdle(async (args, ctx) => {
       if (!args.trim()) {
         ctx.ui.notify("/engineer <goal>", "error");
         return;
@@ -3372,13 +3391,13 @@ ${RECOVERY_PROMPT}`;
         `Evidence: ${report.evidence_ids.join(", ") || "none"}`,
       ];
       ctx.ui.notify(lines.join("\n"), report.outcome === "promoted" ? "info" : "error");
-    },
+    }),
   });
 
   pi.registerCommand("tournament", {
     description:
       "Run a candidate tournament: N independent implementations, verify+review each, promote the deterministic winner.",
-    handler: async (args, ctx) => {
+    handler: whileIdle(async (args, ctx) => {
       if (!args.trim()) {
         ctx.ui.notify("/tournament <goal> [n]", "error");
         return;
@@ -3405,7 +3424,7 @@ ${RECOVERY_PROMPT}`;
         `Evidence: ${report.evidence_ids.join(", ") || "none"}`,
       ];
       ctx.ui.notify(lines.join("\n"), report.outcome === "promoted" ? "info" : "error");
-    },
+    }),
   });
 
   pi.registerCommand("plan", {
@@ -3439,7 +3458,7 @@ ${RECOVERY_PROMPT}`;
   pi.registerCommand("execute", {
     description:
       "Execute a planned task DAG (from /plan) in dependency order, running each task through the engineer pipeline.",
-    handler: async (args, ctx) => {
+    handler: whileIdle(async (args, ctx) => {
       const rt = await getRuntime(ctx);
       const planId = args.trim() || rt.ledger.listWorkItems().at(-1)?.id;
       if (!planId) {
@@ -3462,7 +3481,7 @@ ${RECOVERY_PROMPT}`;
         report.summary ? report.summary.split("\n").slice(0, 20).join("\n") : "",
       ].filter(Boolean);
       ctx.ui.notify(lines.join("\n"), report.outcome === "completed" ? "info" : "error");
-    },
+    }),
   });
 
   pi.registerCommand("ledger", {
