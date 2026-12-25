@@ -736,6 +736,21 @@ never a pass.
 - `verify_ci(pr?, timeout_minutes?)`: waits for the pull request's checks through `gh pr checks` (default 30 minutes) and lists
   them. It passes only when no new check has appeared for a minute, because CI registers its checks one by one. Without a pull request, or in a repository without CI, or when every check was skipped, the answer is NOT APPLICABLE; a timeout is UNKNOWN.
 
+## Delivery hints
+
+Some calls usually end in a delivery that only looks finished. The call runs as asked, and a short "why, and what to do instead"
+is appended to its result, once per file and session (`src/delivery/hints.ts`). Nothing is blocked.
+
+| Hint on | Not on |
+|---|---|
+| Shipped code that calls itself a stand-in ("stub module", "mock response for now") | Tests, fixtures and files named as test doubles |
+| Editing code, or `git stash`/`apply`, over `ssh` under `/opt`, `/srv`, `/var/www` or `/usr/local` | A checkout in a home directory; `git reset --hard origin/main` |
+| Filtering a package out of `requirements*.txt`, `pyproject.toml` or `package.json` | Filtering comments or blank lines |
+| `git config user.email` or `user.name` with a value | `git -c user.email=... commit`; a new or temporary repository |
+| Report files such as `DEPLOYMENT_COMPLETE.md` | Files under `docs/`, `notes/`, `reports/`, `analysis/` or `specs/` |
+
+A command that cannot be parsed with certainty gets no hint. `PI_DELIVERY_HINTS=0` turns them off.
+
 ## Concurrency caps, cooldown scope and stall detection
 
 - Scheduler caps use catalogue `active_limit` (or `x_active_limit`, else `slots`) only when the backend supplies an authoritative provider/endpoint and model route. Requested model hints and pins are not proof of the eventual route. Unknown routes, including the default production path where routing happens after dispatch, use configured limits; provider-only observations become unknown if that name has described multiple endpoints. Zero capacity blocks automatically limited model tasks, but does not block local process/validation/integration tasks. Explicit `PI_ENGINEERING_MAX_PER_ROLE` and `PI_ENGINEERING_MAX_AGENTS` settings remain authoritative. The separate process-wide admission controller retains its configured concurrency and reserved slot policy, with `PI_GATEWAY_MAX_CONCURRENCY` taking precedence over catalogue-derived capacity.
