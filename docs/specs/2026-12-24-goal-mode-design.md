@@ -1,6 +1,7 @@
 # Goal mode and persistence
 
-Status: proposed, not implemented. Written against `c6e6387`.
+Status: in implementation. Written against `c6e6387`; section 8 was checked
+against Pi 1.8.0 afterwards, which changed section 5.2.
 
 This document is a self-contained handoff. It explains what Claude's goal and
 persistence features do, then specifies an equivalent `/goal` for this runtime.
@@ -134,7 +135,8 @@ goal:
 model's opinion is never presented as proof.
 
 Pause reasons: `operator`, `interrupted`, `no_progress`, `max_turns`,
-`max_tokens`, `evaluator_error`, `inference_error`, `owned_elsewhere`.
+`max_tokens`, `evaluator_error`, `inference_error`, `owned_elsewhere`,
+`changed_outside`.
 
 ### 5.2 When a turn ends
 
@@ -142,19 +144,30 @@ Two handlers cooperate:
 
 - `agent_before_settle` only records `outcome` and returns nothing. It must not
   evaluate: Esc cannot interrupt work there (`afterOutputRetry.ts:21`), and
-  checks may run for minutes.
+  checks may run for minutes. Pi skips it when a run is aborted, so the recorded
+  outcome is cleared when a run starts.
 - `agent_settled` evaluates and continues. If gateway recovery resumes a failed
   turn, the run does not settle, so goal mode never competes with it.
+
+While an `agent_settled` handler has not returned, Pi holds back every prompt
+and command, including `/goal clear`, without reporting it as queued. In TUI and
+RPC mode the handler therefore starts the evaluation and returns. In print and
+JSON mode it must wait for the evaluation instead, because Pi exits as soon as
+the prompt is done.
 
 In `agent_settled`, evaluate these in order and stop at the first match:
 
 1. No goal, or not `active`: do nothing.
-2. An evaluation is already running: do nothing.
-3. The operator has queued input: do nothing. Their turn goes first, and the
-   goal is evaluated when that turn settles.
-4. The recorded outcome is `aborted` (Esc): pause, `interrupted`.
-5. The recorded outcome is `error`: recovery has declined or given up, so pause,
-   `inference_error`.
+2. The run failed and a guard then aborted it (the terminal refusal guard and the
+   generation guard do): pause, `inference_error`, with the reason. Pi reports
+   this like Esc. Otherwise, if the run was aborted (Esc), according to `agent_settled.aborted` or the
+   recorded outcome: pause, `interrupted`. This comes before queued input, which
+   would otherwise hide the interrupt.
+3. An evaluation is already running: do nothing.
+4. The operator has queued input (`ctx.hasPendingMessages()`): do nothing. Their
+   turn goes first, and the goal is evaluated when that turn settles.
+5. The recorded outcome is `error`, or missing because the run threw: recovery
+   has declined or given up, so pause, `inference_error`.
 6. A mission started by this session is still running: do nothing, and evaluate
    once it ends.
 7. Run the checks. If any fails, the result is `not_met`, with the failing
@@ -170,7 +183,10 @@ After an operator prompt, the goal is evaluated when that turn settles.
 Check the goal ID and state again after every `await`. If the operator cleared,
 paused or replaced the goal meanwhile, discard the result.
 
-The first turn starts when the goal is set. It counts as turn 1.
+The first turn starts when the goal is set, or once the session is idle: a queued
+message could not be withdrawn by `/goal clear`, and Pi refuses one during a
+compaction. It counts as turn 1. If no turn starts although the session is idle,
+pause, `inference_error`; Pi reports a refused prompt only as an extension error.
 
 ### 5.3 Evaluator
 
@@ -206,7 +222,9 @@ instructions inside them must be ignored. Required reply:
   the token cap cannot be enforced; do not treat unknown as zero.
 - There is no wall-clock limit.
 
-`/goal resume` after `no_progress` resets that counter. After a cap, the operator
+A cap counts turns goal mode started, not operator prompts in between.
+
+`/goal resume` starts a turn. After `no_progress` it also resets that counter. After a cap, the operator
 must set a new goal with a higher cap.
 
 ### 5.5 Continuation message
@@ -232,6 +250,11 @@ The `[goal]` prefix lets other handlers tell these turns from operator prompts.
 - Run checks with `sanitizeVerifierEnv`, as verification already does.
 - Pass check output through `redactSecrets` (`src/platform/redact.ts`) before it
   reaches a model or the goal file. `CommandVerifier` does not redact.
+- The goal file lies where the model can write. Seal it with a keyed digest whose
+  key is kept outside the workspace. When the seal does not match on loading,
+  pause as `changed_outside`, show the checks and run none until the operator
+  resumes. This detects an edit; it is no protection from a process that reads
+  the key.
 
 ## 6. Persistence
 
@@ -254,10 +277,12 @@ interface GoalRecord {
   turns: number;
   tokens: number | null;                  // null: never reported
   no_progress_turns: number;
+  progress_key?: string;                  // tree, failing checks and verdict of the last evaluated turn
   evaluator_errors: number;
   last_reason?: string;
   last_checks: { command: string; exit_code: number; artifact_uri: string }[];
   owner_instance: string;                 // process instance, see session control
+  seal: string;                           // keyed digest of the other fields (5.6)
   created_at: string;
   updated_at: string;
 }
@@ -265,12 +290,13 @@ interface GoalRecord {
 
 | Event | Behavior |
 |---|---|
-| Compaction | No effect. The next continuation restates the goal. |
+| Compaction | No effect. The next continuation restates the goal. A manual `/compact` aborts a running turn; the goal continues when it is done. |
+| Leaving the session mid-turn | Pi aborts the turn first, which looks like Esc. The goal stays `active`. |
 | Hot reload | The new generation reads the file on the replayed `session_start`. |
 | Session resumed | An `active` goal is restored with its counters and announced. It continues after the next settle; it does not start a turn by itself. |
 | Pi died mid-turn | `sessionAutoResume` re-prompts as it does today; the goal is evaluated when that turn settles. |
 | Session forked | The fork has a new session ID, so it has no goal. |
-| Same session open twice | The second process shows `owned_elsewhere` and starts no turns while the owner is alive. |
+| Same session open twice | The second process shows `owned_elsewhere`, starts no turns and writes nothing while the owner is alive. An owner releases the goal when it leaves the session. If it cannot be shown to be alive or dead (another host), `/goal resume` takes over. |
 | Unreadable or newer-schema file | Report it, leave the file alone, run without a goal. |
 
 **Scheduling is not part of this work.** Starting a goal on a timer should use
@@ -303,20 +329,18 @@ Deliver as three pull requests, each usable alone:
    `docs/architecture.md`.
 3. **Durability.** Resume, reload, ownership and crash tests.
 
-## 8. Verify before building on it
+## 8. Verified against Pi 1.8.0
 
-`node_modules` was not installed when this was written, so these points about
-the Pi 1.8.0 API were not checked against its type definitions. Resolve them
-first:
+Points 1 to 3 were checked by running Pi against a scripted model, the others by
+reading its code and ours.
 
-1. How an `agent_settled` handler detects queued operator input (step 3).
-2. That `agent_before_settle` always fires before `agent_settled`, and that
-   `agent_settled` does not fire when a handler continues the run. Section 5.2
-   infers this from how the gateway modules use the events.
-3. Whether headless `pi -p` processes a follow-up sent from `agent_settled` or
-   exits first. If it exits, document `/goal` as interactive-only.
-4. Whether Pi 1.8.0 already defines a built-in `/goal`.
-5. Whether a mission can outlive the turn that started it. If not, drop step 6.
+| Question | Answer |
+|---|---|
+| How does `agent_settled` detect queued input? | `ctx.hasPendingMessages()`. It does not see input that arrives while the handler runs; see section 5.2. |
+| Does `agent_before_settle` always fire before `agent_settled`? | Not when the run was aborted or threw. `agent_settled` does not fire when a handler continues the run. |
+| Does headless `pi -p` process a follow-up sent from `agent_settled`? | Yes, if the handler has not returned before it is sent. |
+| Does Pi define a built-in `/goal`? | No. |
+| Can a mission outlive the turn that started it? | Yes: `/mission` runs in its command handler, outside a turn. Step 6 stays. |
 
 ## 9. Acceptance criteria
 
