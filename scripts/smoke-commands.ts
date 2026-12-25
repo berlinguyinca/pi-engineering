@@ -27,6 +27,7 @@ const EXPECTED_COMMANDS = [
   "tournament",
   "plan",
   "execute",
+  "goal",
   "ledger",
   "context",
   "verify",

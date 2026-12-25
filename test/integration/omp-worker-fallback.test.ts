@@ -96,6 +96,17 @@ describe("flag selection falls back to legacy when omp is unavailable", () => {
 });
 
 describe("per-run fallback inside /engineer", () => {
+  it("PI_ENGINEERING_OMP_TIMEOUT_MS also bounds each worker start, not only the negotiation", async () => {
+    const env = fakeEnv("replay");
+    const picked = await selectOmpWorker(legacyFake, env);
+    assert.equal(picked?.selection.path, "omp");
+    // Negotiation succeeded; from here on every omp process hangs before it is ready.
+    env.FAKE_OMP_MODE = "hang-before-ready";
+    const seen: string[] = [];
+    assert.equal(await engineerWith(recording(picked!.executor, seen)), "promoted");
+    assert.equal(seen[0], fallbackSummary("no omp frame for 1500ms (starting)"));
+  });
+
   for (const mode of ["crash-before-ready", "hang-before-ready"]) {
     it(`${mode}: the run falls back to legacy and records a deterministic reason`, async () => {
       const seen: string[] = [];

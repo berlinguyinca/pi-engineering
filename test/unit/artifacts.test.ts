@@ -639,6 +639,8 @@ test("simultaneous stale-lock reapers serialize the artifact critical section at
     );
     const events = join(dir, "events.jsonl");
     const moduleUrl = new URL("../../src/artifacts/ArtifactStore.ts", import.meta.url).href;
+    // One put waits 10 s for the lock. Three writers before it can take longer on a slow disk, so a writer that
+    // only ran out of time tries again; every other error fails the test.
     const children = Array.from({ length: 4 }, (_, index) =>
       spawn(
         process.execPath,
@@ -646,12 +648,13 @@ test("simultaneous stale-lock reapers serialize the artifact critical section at
           "--experimental-strip-types",
           "--input-type=module",
           "--eval",
-          `import { appendFile } from "node:fs/promises"; import { ArtifactStore } from ${JSON.stringify(moduleUrl)}; const store = await ArtifactStore.create(${JSON.stringify(root)}, { afterKeyLockAcquired: async (key) => { if (key !== "logs/shared") return; await appendFile(${JSON.stringify(events)}, JSON.stringify({type:"start", pid:process.pid})+"\\n"); await new Promise((resolve) => setTimeout(resolve, 75)); await appendFile(${JSON.stringify(events)}, JSON.stringify({type:"end", pid:process.pid})+"\\n"); } }); await store.put("logs", "shared", ${JSON.stringify(`writer-${index}`)}, ${JSON.stringify(`writer-${index}`)});`,
+          `import { appendFile } from "node:fs/promises"; import { ArtifactStore } from ${JSON.stringify(moduleUrl)}; const store = await ArtifactStore.create(${JSON.stringify(root)}, { afterKeyLockAcquired: async (key) => { if (key !== "logs/shared") return; await appendFile(${JSON.stringify(events)}, JSON.stringify({type:"start", pid:process.pid})+"\\n"); await new Promise((resolve) => setTimeout(resolve, 75)); await appendFile(${JSON.stringify(events)}, JSON.stringify({type:"end", pid:process.pid})+"\\n"); } }); const deadline = Date.now() + 60_000; for (;;) { try { await store.put("logs", "shared", ${JSON.stringify(`writer-${index}`)}, ${JSON.stringify(`writer-${index}`)}); break; } catch (error) { if (!/^Error: JSONL writer lock .* is held/.test(String(error)) || Date.now() > deadline) throw error; } }`,
         ],
         { stdio: "inherit" },
       ),
     );
-    await Promise.all(
+    // Settled, not all: the cleanup must not remove the directory under writers that still run.
+    const exits = await Promise.allSettled(
       children.map(
         (child) =>
           new Promise<void>((resolve, reject) => {
@@ -663,6 +666,7 @@ test("simultaneous stale-lock reapers serialize the artifact critical section at
           }),
       ),
     );
+    for (const exit of exits) if (exit.status === "rejected") throw exit.reason;
 
     let active = 0;
     let maximum = 0;

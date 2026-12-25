@@ -16,7 +16,13 @@ import { OMP_HOME_ENV, OMP_MODEL_ENV, selectOmpWorker } from "../../src/omp/sele
 import { EngineeringRuntime } from "../../src/runtime/EngineeringRuntime.ts";
 import { CommandVerifier } from "../../src/verify/Verifier.ts";
 import { makeFixtureRepo } from "../fixtures/make-fixture.ts";
-import { type EngineerScript, engineerModelScript, realOmpEnv, startOfflineOmp } from "../support/ompOffline.ts";
+import {
+  type EngineerScript,
+  OMP_START_TIMEOUT_MS,
+  engineerModelScript,
+  realOmpEnv,
+  startOfflineOmp,
+} from "../support/ompOffline.ts";
 import type { ModelScript } from "../support/scriptedModelServer.ts";
 
 const real = realOmpEnv();
@@ -242,6 +248,7 @@ describe("omp worker lifecycle (real omp)", { skip }, () => {
       model: offline.env[OMP_MODEL_ENV],
       home: offline.env[OMP_HOME_ENV],
       env: counted.env,
+      startTimeoutMs: OMP_START_TIMEOUT_MS,
     });
     return { worker, offline, counted };
   }
@@ -252,7 +259,14 @@ describe("omp worker lifecycle (real omp)", { skip }, () => {
     try {
       const ac = new AbortController();
       const pending = worker.run(request(fx.root, { signal: ac.signal, timeoutMs: 60_000 }));
-      for (let i = 0; i < 100 && offline.server.turns.length === 0; i++) await new Promise((r) => setTimeout(r, 100));
+      // As long as omp may take to start; a run that ends early ends the wait.
+      let ended = false;
+      void pending.then(() => {
+        ended = true;
+      });
+      const deadline = Date.now() + OMP_START_TIMEOUT_MS;
+      while (offline.server.turns.length === 0 && !ended && Date.now() < deadline)
+        await new Promise((r) => setTimeout(r, 100));
       assert.ok(offline.server.turns.length > 0, "the model was reached: the run is in flight");
       ac.abort();
       const run = await pending;

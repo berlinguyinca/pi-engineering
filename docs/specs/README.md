@@ -13,3 +13,4 @@ YYYY-MM-DD-<topic>-design.md
 ```
 
 - [`2026-09-15-engineering-panel-and-status-design.md`](./2026-09-15-engineering-panel-and-status-design.md) — Engineering overlay panel + live status footer (task, model, wait reason)
+- [`2026-12-24-goal-mode-design.md`](./2026-12-24-goal-mode-design.md) — `/goal`: keep a session working until a condition holds, with durable state (proposed)
