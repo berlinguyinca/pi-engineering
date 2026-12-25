@@ -29,7 +29,7 @@
  */
 
 import { isContextOverflow } from "@earendil-works/pi-ai/compat";
-import { classifyError } from "../guard/transient.ts";
+import { classifyError, isTruncatedStream } from "../guard/transient.ts";
 import { isAutomaticReplayAllowed, parseAdmissionPayload } from "../inference/admissionContract.ts";
 import { isBodyTooLarge } from "../request/bodyBudget.ts";
 import { emitTelemetry } from "../telemetry/sink.ts";
@@ -74,6 +74,12 @@ export interface SettleRecoveryOptions {
   maxInstantFailures: number;
   /** A failed turn faster than this, with zero tokens, counts as instant. */
   instantFailureMaxMs: number;
+  /**
+   * The first "Stream ended without finish_reason" of an episode (a gateway cut,
+   * usually momentary) is retried after this wait plus up to half of it. Later
+   * failures use the escalating schedule. 0 turns the quick retry off.
+   */
+  streamDropRetryMs: number;
   random?: () => number;
   now?: () => number;
 }
@@ -87,6 +93,7 @@ export const DEFAULT_SETTLE_RECOVERY: SettleRecoveryOptions = {
   maxAdvertisedWaitMs: 10 * 60_000,
   maxInstantFailures: 5,
   instantFailureMaxMs: 2_000,
+  streamDropRetryMs: 3_000,
 };
 
 /** One decision, for a sink that records rather than shows (the Herdr inspector). */
@@ -136,7 +143,7 @@ function positive(value: string | undefined): number | undefined {
 /**
  * Defaults, overridable with PI_SETTLE_RECOVERY_{HORIZON,BASE,CAP}_MS and
  * PI_SETTLE_RECOVERY_MAX_ATTEMPTS, PI_SETTLE_RECOVERY_INSTANT_FAILURES (0 = off)
- * and PI_SETTLE_RECOVERY_INSTANT_MAX_MS. PI_SETTLE_RECOVERY=0 turns the handler off.
+ * and PI_SETTLE_RECOVERY_INSTANT_MAX_MS, and PI_STREAM_DROP_RETRY_MS (0 = off). PI_SETTLE_RECOVERY=0 turns the handler off.
  */
 export function resolveSettleRecovery(env: Record<string, string | undefined> = process.env): SettleRecoveryOptions {
   return {
@@ -154,6 +161,7 @@ export function resolveSettleRecovery(env: Record<string, string | undefined> = 
       positive(env.PI_SETTLE_RECOVERY_INSTANT_FAILURES) ?? DEFAULT_SETTLE_RECOVERY.maxInstantFailures,
     ),
     instantFailureMaxMs: positive(env.PI_SETTLE_RECOVERY_INSTANT_MAX_MS) ?? DEFAULT_SETTLE_RECOVERY.instantFailureMaxMs,
+    streamDropRetryMs: positive(env.PI_STREAM_DROP_RETRY_MS) ?? DEFAULT_SETTLE_RECOVERY.streamDropRetryMs,
   };
 }
 
@@ -292,6 +300,8 @@ export class SettleRecovery {
   private modelKey: string | undefined;
   private instantText: string | undefined;
   private instantCount = 0;
+  /** This episode began with a quick retry, which is not a step of the escalating schedule. */
+  private quickRetried = false;
 
   constructor(deps: SettleRecoveryDeps, options: Partial<SettleRecoveryOptions> = {}) {
     this.deps = deps;
@@ -340,6 +350,7 @@ export class SettleRecovery {
     this.modelKey = undefined;
     this.instantText = undefined;
     this.instantCount = 0;
+    this.quickRetried = false;
   }
 
   onBeforeSettle(event: BeforeSettleEvent, ctx: SettleRecoveryContext): BoundaryResult | undefined {
@@ -432,11 +443,20 @@ export class SettleRecovery {
     }
 
     this.attempt++;
-    const exponent = Math.min(Math.max(0, this.attempt - 1), 30);
+    const quick =
+      this.attempt === 1 &&
+      this.options.streamDropRetryMs > 0 &&
+      recoverable.advertisedWaitMs === undefined &&
+      isTruncatedStream(errorText);
+    const step = this.attempt - (this.quickRetried ? 2 : 1);
+    if (quick) this.quickRetried = true;
+    const exponent = Math.min(Math.max(0, step), 30);
     const nominal = Math.min(this.options.capMs, this.options.baseMs * 2 ** exponent);
     const paced = Math.round(nominal + nominal * this.options.jitter * this.random());
     const advertised = Math.min(recoverable.advertisedWaitMs ?? 0, this.options.maxAdvertisedWaitMs);
-    const delayMs = Math.max(paced, advertised);
+    const delayMs = quick
+      ? Math.round(this.options.streamDropRetryMs * (1 + 0.5 * this.random()))
+      : Math.max(paced, advertised);
     this.deps.owe(ctx, delayMs, this.attempt, `Turn failed (${recoverable.kind})`);
     emitTelemetry({
       level: "info",

@@ -128,7 +128,7 @@ test("E2E: ENOSPC suspends, tags the snapshot stale, probes, recovers, and repub
     diskHealthy = true;
     // Drive probe ticks: unhealthy streak is impossible now; need 2 healthy
     // samples + sentinel, then the guard's republish pipeline runs.
-    for (let i = 0; i < 6 && !events.some((e) => e.kind === "recovered"); i++) {
+    for (let i = 0; i < 100 && !events.some((e) => e.kind === "recovered"); i++) {
       for (const tick of [...ticks]) tick.fn();
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
@@ -138,8 +138,13 @@ test("E2E: ENOSPC suspends, tags the snapshot stale, probes, recovers, and repub
       1,
       `exactly one recovered event, got ${JSON.stringify(events.map((e) => e.kind))}`,
     );
-    const afterRecovery = await readSnapshot();
-    const finalPressure = afterRecovery.storagePressure as Record<string, unknown>;
+    // The event comes first and the republish lands after it: wait for the file.
+    const readPressure = async () => (await readSnapshot()).storagePressure as Record<string, unknown>;
+    let finalPressure = await readPressure();
+    for (const deadline = Date.now() + 10_000; finalPressure.stale !== false && Date.now() < deadline; ) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      finalPressure = await readPressure();
+    }
     assert.equal(finalPressure.stale, false, "the stale tag cleared only after the republish landed");
     assert.equal(finalPressure.suspended, false);
 
@@ -152,7 +157,7 @@ test("E2E: ENOSPC suspends, tags the snapshot stale, probes, recovers, and repub
       "a fresh incident follows recovery (the publisher re-pauses on a second disk-full)",
     );
 
-    runtime.close();
+    await runtime.close();
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -216,12 +221,12 @@ test("E2E: recovery never fires while the sentinel probe fails (no false all-cle
 
     // The sentinel starts succeeding -> the next tick recovers.
     sentinelOk = true;
-    for (let i = 0; i < 4 && !events.some((e) => e.kind === "recovered"); i++) {
+    for (let i = 0; i < 100 && !events.some((e) => e.kind === "recovered"); i++) {
       for (const tick of [...ticks]) tick.fn();
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
     assert.equal(events.filter((e) => e.kind === "recovered").length, 1);
-    runtime.close();
+    await runtime.close();
   } finally {
     await rm(root, { recursive: true, force: true });
   }

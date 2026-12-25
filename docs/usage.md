@@ -942,6 +942,7 @@ rather than a branch name that could move after verification.
 | `/tournament G [n]` | Candidate tournament: n independent implementations, verify+review each, promote the deterministic winner (default 3, `--parallel` opt-in). |
 | `/plan G`      | Decompose `G` into a dependency-aware task DAG (recorded in the ledger). |
 | `/execute [plan]` | Execute a planned task DAG in dependency order via the engineer pipeline. |
+| `/goal [options] -- <condition>` | Keep this session working until the condition holds. `/goal` shows it; `/goal pause`, `resume`, `clear`. See "Goal mode". |
 | `/review`      | Fresh independent review of the latest candidate.             |
 | `/challenge`   | Clean-room challenge of the current approach (fresh context, no prior reasoning). |
 | `/verify [full]` | Detect a verification profile and run it, recording evidence (`full` = lint + test:full). |
@@ -949,6 +950,68 @@ rather than a branch name that could move after verification.
 | `/context`     | Show active context usage, ledger size, artifact count, budgets. |
 | `/roadmap-status` | Show derived Roadmap 1.0 completion status for this repository. |
 | `/engineering admission` | Show a live InferWeave admission-retry summary (retries, waited time, reasons, saturation). |
+
+## Goal mode
+
+`/goal` keeps the interactive session working, turn after turn, until a condition
+holds. It adds no planner, workers or worktrees; use `/engineer` or `/mission`
+for those.
+
+```
+/goal --check "npm run typecheck" --check "npm run test:unit" -- the ledger rejects duplicate event ids
+/goal --max-turns 20 -- every TODO in src/ledger is resolved
+```
+
+After each turn the checks run in order in the session's working directory. If
+one fails, its output goes back to the session and the next turn starts; no model
+is asked. If all pass, a model judges the condition from the session's recent
+output. A goal ends as **verified** when it had checks and as **judged** when it
+had none, so a goal without `--check` rests on a model's opinion.
+
+- `--` separates options from the condition and is only needed with options.
+- `/goal` shows the state, turns, tokens, each check's last result and the last reason.
+- `/goal pause` lets the current turn finish and stops a running check. Esc during
+  a turn pauses the goal too. `/goal resume` continues, `/goal clear` removes it.
+- Your own prompts always go first; the goal is evaluated when that turn ends.
+- A goal set or resumed while something runs starts once the session is idle.
+  If Pi refuses to start the turn (an expired login, say), the goal pauses.
+- `/compact` during a goal turn cuts the turn off; the goal goes on afterwards.
+- A goal pauses by itself after three turns without progress: same working tree,
+  same failing checks, same verdict and no new tool call. It also pauses when
+  the turn fails for good or when it cannot be evaluated twice in a row.
+- `--max-turns` and `--max-tokens` are optional, hold across a resume and are not
+  set by default. There is no time limit. Tokens include the evaluator's.
+- `pi -p '/goal ...'` works: Pi exits when the goal stops, and the result is on stderr.
+
+The goal is stored in `.pi-eng/goals/<session-id>.json`, so it survives
+compaction, `/reload`, a runtime update and closing Pi:
+
+- A resumed session shows its goal, with the turns and tokens used so far, and
+  goes on after your next prompt or `/goal resume`. It does not start by itself.
+  Closing Pi in the middle of a turn does not pause the goal.
+- A reload that cuts off an evaluation starts it again.
+- A forked or new session has no goal.
+- When two Pi processes have the same session open, only the one that owns the
+  goal continues it. The other shows `owned_elsewhere` and takes over once the
+  owner leaves the session or its process ends. If the owner ran on another host,
+  use `/goal resume` to take over.
+
+The goal file is sealed with a key in Pi's agent directory (`goal-seal.key`).
+If something else edits the file, the goal pauses with `changed_outside` when it
+is next loaded and shows its checks; `/goal resume` accepts them. The same
+happens when the key is gone. This notices an edit by the model's tools, but does
+not stop a process that reads the key.
+
+A goal grants no permission: every guard still applies, and a permission prompt
+waits for you as usual. Checks come only from your command, never from the model.
+The verifier's hang guard applies, so a check that goes silent for too long fails.
+
+```yaml
+# ~/.pi/agent/engineering.yaml
+goal:
+  evaluator_model: ""      # provider/id; empty means the session model
+  no_progress_turns: 3     # 2 to 20
+```
 
 ## External mission entry (AutoSpec adapter)
 
@@ -1174,6 +1237,22 @@ on by default):
 Env knobs: `PI_TOOL_CALL_GUARD`, `PI_REPEATED_TOOL_CALL_LIMIT`,
 `PI_BASH_TEST_TIMEOUT_SEC`, `PI_TOOL_CALL_TERMINATE_AFTER_REPEATED_BLOCKS`,
 `PI_TOOL_CALL_IDENTICAL_RESULT_BLOCK`.
+
+## Getting unstuck
+
+After some bash calls the extension appends one line of advice to the result
+(`src/guard/unstuckGuidance.ts`, on by default). It never blocks or changes a
+call. Quoted text, heredocs and search patterns do not count as commands, and a
+command that does not parse cleanly gets no advice.
+
+| What happened | Advice |
+|---|---|
+| `gh pr checks` exited with 8 | The checks are pending, not failed: wait once with `--watch`. |
+| A single command failed because it rejected an option or argument | Read its `--help`; do not guess flags. |
+| A build or test run in the foreground over `ssh` hit the tool timeout | Run it detached and read the log. |
+| A command printed a credentials file (`.env`, `~/.aws/credentials`, `~/.config/gh/hosts.yml`, `~/.config/herdr-engineering/secrets/*`), not a template such as `.env.example` | Do not repeat its values. |
+
+`PI_UNSTUCK_GUIDANCE=0` turns it off.
 
 ### Work status row: idle-session limit
 
@@ -1509,6 +1588,7 @@ It never retries a final refusal (`do_not_retry`, `fix_request`, unknown model, 
 | `PI_SETTLE_RECOVERY_MAX_ATTEMPTS` | Continues per episode. |
 | `PI_SETTLE_RECOVERY_INSTANT_FAILURES` | Give up after this many consecutive failures with the same error text, zero tokens and a duration under `_INSTANT_MAX_MS` (default 5; `0` turns the check off). A deterministic upstream fault, not an outage; 429/5xx, timeouts, connection errors and gateway capacity advice are never counted. |
 | `PI_SETTLE_RECOVERY_INSTANT_MAX_MS` | What counts as an instant failure (default 2000). |
+| `PI_STREAM_DROP_RETRY_MS` | Wait before the first retry when an episode starts with "Stream ended without finish_reason" (default 3000, plus up to half of it). Later retries use the normal schedule. `0` turns the quick retry off. |
 
 ## Resuming a worker after a cut stream
 
@@ -1894,6 +1974,7 @@ State lives in `<repoRoot>/.pi-eng/` and is git-ignored:
 ```
 .pi-eng/ledger.jsonl            append-only event stream (work items, candidates, entities)
 .pi-eng/artifacts/              candidate diffs, verification logs, scout context
+.pi-eng/goals/                  one goal per session (`/goal`)
 .pi-eng/roadmap/evidence.jsonl  regenerated roadmap evidence (bound to commit SHAs)
 ```
 
