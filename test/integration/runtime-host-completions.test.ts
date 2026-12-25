@@ -84,6 +84,13 @@ test("a generation command's string[] completions are forwarded as items", async
   assert.equal(await probe("q"), null);
 });
 
+test("a fully typed argument has no completion, so one Enter runs the command", async () => {
+  const completer = await setup();
+  assert.equal(await completer("probe")?.("version"), null);
+  assert.equal(await completer("aprobe")?.("alpha"), null);
+  assert.equal(completer("pie")?.("version"), null);
+});
+
 test("an async completion provider's Promise is awaited and normalised to items", async () => {
   const completer = await setup();
   const aprobe = completer("aprobe");

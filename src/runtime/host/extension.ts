@@ -1156,7 +1156,7 @@ export class EngineeringHostExtension {
     const head = (prefix ?? "").trimStart();
     if (/\s/.test(head)) return null;
     const names = this.pieNames().filter((n) => n.startsWith(head));
-    return toAutocompleteItems(names.sort());
+    return toAutocompleteItems(names.sort(), head);
   }
 
   /**
