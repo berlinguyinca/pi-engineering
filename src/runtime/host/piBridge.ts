@@ -278,7 +278,10 @@ export class PiBridge {
         getArgumentCompletions: async (prefix: string): Promise<AutocompleteItem[] | null> => {
           const gen = this.target.dispatchGeneration();
           if (typeof gen !== "number") return null;
-          return toAutocompleteItems(await this.tables.get(gen)?.commands.get(name)?.getArgumentCompletions?.(prefix));
+          return toAutocompleteItems(
+            await this.tables.get(gen)?.commands.get(name)?.getArgumentCompletions?.(prefix),
+            prefix,
+          );
         },
         handler: (args: string, ctx: unknown) => this.runCommand(name, args, ctx),
       } as never);
