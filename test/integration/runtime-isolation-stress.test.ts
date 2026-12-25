@@ -45,6 +45,15 @@ interface ExtensionReport {
   error?: string;
 }
 
+/** Names the reason: a session degrades when the registry's write lock stays taken for 2 s. */
+function assertAllHealthy(reports: ChildReport[]): void {
+  const unhealthy = reports.filter((report) => report.health !== "healthy");
+  assert.deepEqual(
+    unhealthy.map(({ health, healthReason }) => ({ health, healthReason })),
+    [],
+  );
+}
+
 describe("hostile concurrency", { concurrency: false }, () => {
   const cleanup: string[] = [];
   after(async () => {
@@ -68,7 +77,7 @@ describe("hostile concurrency", { concurrency: false }, () => {
     const failures = reports.filter((report) => !report.ok);
     assert.deepEqual(failures, [], "no session failed to open");
     assert.equal(new Set(reports.map((report) => report.sessionId)).size, SAME_WORKTREE_SESSIONS);
-    assert.ok(reports.every((report) => report.health === "healthy"));
+    assertAllHealthy(reports);
     const eventsDir = reports[0]!.eventsDir!;
     const streams = readdirSync(eventsDir).filter((name) => name.endsWith(".jsonl"));
     assert.equal(streams.length, SAME_WORKTREE_SESSIONS, "one writer stream per session, never shared");
@@ -262,7 +271,7 @@ describe("hostile concurrency", { concurrency: false }, () => {
       reports.filter((report) => !report.ok),
       [],
     );
-    assert.ok(reports.every((report) => report.health === "healthy"));
+    assertAllHealthy(reports);
     const quarantined = readdirSync(join(stateDir, "recovery")).filter((name) => name.includes("corrupt"));
     assert.equal(quarantined.length, 1, "the corrupt registry is quarantined once, not by every session");
   });

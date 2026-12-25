@@ -96,6 +96,7 @@ async function main(): Promise<void> {
           .map((l) => l.resourceId) ?? [],
       reconciliation: session.lastReconciliation,
       health: session.health.state,
+      healthReason: session.health.reason,
     });
     await rt.close();
     return;
@@ -132,6 +133,7 @@ async function main(): Promise<void> {
     heldLeases: registry?.leases.list({ sessionId: session.sessionId }).map((lease) => lease.resourceId) ?? [],
     reconciliation: session.lastReconciliation,
     health: session.health.state,
+    healthReason: session.health.reason,
     openMs: Date.now() - openedAt,
   });
   if (action === "hold" || action === "tear") {
