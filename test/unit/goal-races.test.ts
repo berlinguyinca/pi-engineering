@@ -11,8 +11,10 @@ import { bash, startGoalSession, text, verdict } from "../support/goalSession.ts
 
 const settle = (ms = 300) => new Promise((resolve) => setTimeout(resolve, ms));
 const hang = { kind: "hang" } as const;
-const sleepOneSecond = bash("sleep 1");
+/** Keeps the turn running until the test calls `finishTurn`, however slow the disk is. */
+const waitForTest = bash("until [ -e finish-turn ]; do sleep 0.05; done");
 type Goal = Awaited<ReturnType<typeof startGoalSession>>;
+const finishTurn = (goal: Goal) => writeFileSync(join(goal.cwd, "finish-turn"), "");
 
 async function withGoal(
   script: Parameters<typeof startGoalSession>[0],
@@ -48,7 +50,7 @@ describe("goal mode at the same moment as something else", () => {
   it("never judges the old goal once a new one is set (G-08)", async () => {
     const script = {
       agent: (turn: { user: string }, n: number) =>
-        n === 1 ? sleepOneSecond : turn.user.includes("goal B") ? hang : text("A"),
+        n === 1 ? waitForTest : turn.user.includes("goal B") ? hang : text("A"),
       evaluator: () => verdict("met", "A is done"),
     };
     await withGoal(script, {}, async (goal) => {
@@ -59,6 +61,8 @@ describe("goal mode at the same moment as something else", () => {
       // Goal A's turn settles while goal B waits to be written.
       await withFileLock(file, async () => {
         setting = goal.session.prompt('/goal --check "false" -- goal B');
+        await settle();
+        finishTurn(goal);
         await goal.until("goal A's turn to settle", () => goal.session.isIdle);
         await settle();
       });
@@ -141,12 +145,43 @@ describe("goal mode at the same moment as something else", () => {
     });
   });
 
+  it("evaluates a turn when the mission command ends while that turn is being saved", async () => {
+    const script = {
+      agent: (_: unknown, n: number) => (n === 1 ? waitForTest : text("ok")),
+      evaluator: () => verdict("met"),
+    };
+    await withGoal(script, {}, async (goal) => {
+      let endMission = () => {};
+      const mission = goal.goalMode().duringCommand(
+        () =>
+          new Promise<void>((resolve) => {
+            endMission = resolve;
+          }),
+      );
+      const running = mission("", goal.session.extensionRunner.createCommandContext());
+      await goal.session.prompt("/goal it works");
+      await goal.until("the first turn", () => goal.prompts().length === 1);
+      const file = join(goal.cwd, ".pi-eng", "goals", `${goal.session.sessionManager.getSessionId()}.json.lock`);
+      // The turn settles, but its result cannot be written yet.
+      await withFileLock(file, async () => {
+        finishTurn(goal);
+        await goal.until("the turn to settle", () => goal.session.isIdle);
+        await settle();
+        endMission();
+        await running;
+      });
+      assert.equal((await goal.stopped()).state, "met");
+      assert.equal(goal.evaluations().length, 1);
+    });
+  });
+
   it("does not send a goal that was set during a turn and then cleared", async () => {
-    await withGoal({ agent: (_, n) => (n === 1 ? sleepOneSecond : text("ok")) }, {}, async (goal) => {
+    await withGoal({ agent: (_, n) => (n === 1 ? waitForTest : text("ok")) }, {}, async (goal) => {
       const turn = goal.session.prompt("a question");
       await goal.until("the first request", () => goal.prompts().length === 1);
       await goal.session.prompt("/goal delete the old module");
       await goal.session.prompt("/goal clear");
+      finishTurn(goal);
       await turn;
       await settle();
       assert.ok(goal.prompts().every((prompt) => prompt === "a question"));
@@ -156,7 +191,7 @@ describe("goal mode at the same moment as something else", () => {
 
   it("sends only the last goal that was set during a turn", async () => {
     const script = {
-      agent: (_: unknown, n: number) => (n === 1 ? sleepOneSecond : text("ok")),
+      agent: (_: unknown, n: number) => (n === 1 ? waitForTest : text("ok")),
       evaluator: () => verdict("met"),
     };
     await withGoal(script, {}, async (goal) => {
@@ -164,6 +199,7 @@ describe("goal mode at the same moment as something else", () => {
       await goal.until("the first request", () => goal.prompts().length === 1);
       await goal.session.prompt("/goal first");
       await goal.session.prompt("/goal second");
+      finishTurn(goal);
       await turn;
       assert.equal((await goal.stopped()).condition, "second");
       const sent = goal.prompts().filter((prompt) => prompt.startsWith("[goal]"));

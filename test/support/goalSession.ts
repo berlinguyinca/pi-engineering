@@ -167,7 +167,8 @@ export async function startGoalSession(
     return loaded.record;
   };
   const until = async (what: string, done: () => boolean | Promise<boolean>) => {
-    const deadline = Date.now() + 15_000;
+    // Generous: a busy CI disk can take seconds for each goal write.
+    const deadline = Date.now() + 60_000;
     while (!(await done())) {
       if (Date.now() > deadline)
         throw new Error(`timed out waiting for ${what}; notices: ${JSON.stringify(notices)}; errors: ${errors}`);
