@@ -13,6 +13,7 @@ import { redactSecrets } from "../platform/redact.ts";
 import { DEFAULT_GOAL_CONFIG, type GoalConfig } from "./config.ts";
 import {
   MAX_REASON_CHARS,
+  type SettleFacts,
   type TurnObservation,
   addTokens,
   applyTurn,
@@ -443,14 +444,15 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
       showStatus(ctx);
     }
     if (record?.state !== "active") return;
-    const step = onSettled(record, {
+    const facts: SettleFacts = {
       aborted: event.aborted,
       outcome,
       failed: failure !== undefined,
       evaluating: evaluation !== undefined,
       queuedInput: ctx.hasPendingMessages(),
       missionRunning: commandsRunning > 0,
-    });
+    };
+    const step = onSettled(record, facts);
     // The goal's own message still waits for this run to end: it was not the goal's turn.
     const foreign = outgoing !== undefined && step.do !== "pause";
     if (step.do === "pause") outgoing = undefined;
@@ -472,7 +474,8 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
       say(ctx, "This provider reports no token usage, so --max-tokens cannot be enforced.", "warning");
     }
     if (commandsRunning > 0) owed = true;
-    else if (step.do === "evaluate") return startEvaluation(ctx);
+    // The mission may have ended while the goal was saved.
+    else if (onSettled(record, { ...facts, missionRunning: false }).do === "evaluate") return startEvaluation(ctx);
   });
 
   /** Headless: Pi exits when the command returns, so wait for the goal to stop. */
