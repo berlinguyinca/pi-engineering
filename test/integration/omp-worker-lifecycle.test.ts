@@ -259,7 +259,14 @@ describe("omp worker lifecycle (real omp)", { skip }, () => {
     try {
       const ac = new AbortController();
       const pending = worker.run(request(fx.root, { signal: ac.signal, timeoutMs: 60_000 }));
-      for (let i = 0; i < 100 && offline.server.turns.length === 0; i++) await new Promise((r) => setTimeout(r, 100));
+      // As long as omp may take to start; a run that ends early ends the wait.
+      let ended = false;
+      void pending.then(() => {
+        ended = true;
+      });
+      const deadline = Date.now() + OMP_START_TIMEOUT_MS;
+      while (offline.server.turns.length === 0 && !ended && Date.now() < deadline)
+        await new Promise((r) => setTimeout(r, 100));
       assert.ok(offline.server.turns.length > 0, "the model was reached: the run is in flight");
       ac.abort();
       const run = await pending;
