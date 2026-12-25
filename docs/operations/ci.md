@@ -249,6 +249,10 @@ Real-omp tests allow 60 s for omp to start (`OMP_START_TIMEOUT_MS` in
 `test/support/ompOffline.ts`), not the 15 s product default. On a busy agent omp missed 15 s,
 which selects the legacy path and fails tests with `'legacy' !== 'omp'` (pipeline 677).
 
+The runner starts omp once before the tests (`scripts/ci/omp-warmup.ts`, up to 5 min) and prints how
+long that took. omp is installed afresh in every run, and its first start from a cold disk missed even
+the 60 s (pipeline 701).
+
 Linux notes: process working directories come from `/proc` (the tests use `lsof` only when
 `/proc` is absent); `pgrep` (procps) must be on the agent, and the runner checks for it.
 `/private/var` handling is `realpath`-based and a no-op on Linux. Not run on Linux before
