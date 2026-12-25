@@ -1,6 +1,6 @@
 /**
  * Start the real omp once before the tests do. CI installs omp afresh, so the first start reads its whole source
- * tree from a cold disk; on a busy agent that took longer than the 60 s the tests allow (pipeline 701), while every
+ * tree from a cold disk; on a busy agent that took longer than the 60 s the tests then allowed (pipeline 701), while every
  * later start was quick. Never fails: the tests decide, and the line printed here tells a slow agent from a hang.
  */
 import { mkdtempSync, rmSync } from "node:fs";

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { OMP_PIN_MANIFEST, UnavailableReason, negotiateOmp, negotiateOmpFromEnv } from "../../src/omp/index.ts";
+import { OMP_START_TIMEOUT_MS } from "../support/ompOffline.ts";
 
 // Real-process tests. No fake RPC server: fallback cases use a missing path and real
 // processes that exit or hang; handshake cases need a REAL omp via OMP_BIN (+ OMP_BIN_ARGS).
@@ -100,7 +101,7 @@ function realOmp() {
     // Dummy key only satisfies omp's startup model check; the handshake sends no prompt, so no model call occurs.
     env: { ...process.env, HOME: home, ANTHROPIC_API_KEY: "sk-dummy-not-used" },
     cwd: home,
-    timeoutMs: 60_000,
+    timeoutMs: OMP_START_TIMEOUT_MS,
   };
 }
 

@@ -459,7 +459,9 @@ describe("no fixed mission deadlines: controller ownership", () => {
   it("keeps the mission lease alive while the mission waits for the gateway", async () => {
     // The outage outlasts the mission lease several times over; nothing holds
     // a dispatch authority while the scheduler waits on the recovery probe.
-    const h = outageMission({ outageMs: 1_500, leaseMs: 300 });
+    // The lease is long enough that a CI machine pausing for a second does not
+    // expire it: with 300 ms, one short pause lost the mission.
+    const h = outageMission({ outageMs: 10_000, leaseMs: 2_000 });
     const result = await h.orchestrator.orchestrate("Add a health endpoint", {
       repository: ".",
       baseRef: "abc",

@@ -258,7 +258,7 @@ describe("omp worker lifecycle (real omp)", { skip }, () => {
     const { worker, offline, counted } = await executor("abort");
     try {
       const ac = new AbortController();
-      const pending = worker.run(request(fx.root, { signal: ac.signal, timeoutMs: 60_000 }));
+      const pending = worker.run(request(fx.root, { signal: ac.signal, timeoutMs: OMP_START_TIMEOUT_MS }));
       // As long as omp may take to start; a run that ends early ends the wait.
       let ended = false;
       void pending.then(() => {

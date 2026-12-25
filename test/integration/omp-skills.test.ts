@@ -5,6 +5,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { OMP_START_TIMEOUT_MS } from "../support/ompOffline.ts";
 
 // Real OMP, isolated HOME and cwd, no mocks. Evidence for spec 07 experiments C, D, E and the pack check.
 // OMP_BIN=/path/to/bun OMP_BIN_ARGS=/path/to/oh-my-pi/packages/coding-agent/src/cli.ts  (bun >= 1.4.4)
@@ -56,7 +57,10 @@ function probe(home: string, cwd: string, extra: string[] = []): Promise<Probe> 
       if (error) reject(error);
       else resolve(result as Probe);
     };
-    const timer = setTimeout(() => finish(new Error(`omp probe timed out: ${stderr.slice(-400)}`)), 60_000);
+    const timer = setTimeout(
+      () => finish(new Error(`omp probe timed out: ${stderr.slice(-400)}`)),
+      OMP_START_TIMEOUT_MS,
+    );
     child.stderr.on("data", (d) => {
       stderr += d;
     });
