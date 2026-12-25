@@ -1199,6 +1199,22 @@ Env knobs: `PI_TOOL_CALL_GUARD`, `PI_REPEATED_TOOL_CALL_LIMIT`,
 `PI_BASH_TEST_TIMEOUT_SEC`, `PI_TOOL_CALL_TERMINATE_AFTER_REPEATED_BLOCKS`,
 `PI_TOOL_CALL_IDENTICAL_RESULT_BLOCK`.
 
+## Getting unstuck
+
+After some bash calls the extension appends one line of advice to the result
+(`src/guard/unstuckGuidance.ts`, on by default). It never blocks or changes a
+call. Quoted text, heredocs and search patterns do not count as commands, and a
+command that does not parse cleanly gets no advice.
+
+| What happened | Advice |
+|---|---|
+| `gh pr checks` exited with 8 | The checks are pending, not failed: wait once with `--watch`. |
+| A single command failed because it rejected an option or argument | Read its `--help`; do not guess flags. |
+| A build or test run in the foreground over `ssh` hit the tool timeout | Run it detached and read the log. |
+| A command printed a credentials file (`.env`, `~/.aws/credentials`, `~/.config/gh/hosts.yml`, `~/.config/herdr-engineering/secrets/*`), not a template such as `.env.example` | Do not repeat its values. |
+
+`PI_UNSTUCK_GUIDANCE=0` turns it off.
+
 ### Work status row: idle-session limit
 
 The compact work status row names every session with a live run, then at most
@@ -1533,6 +1549,7 @@ It never retries a final refusal (`do_not_retry`, `fix_request`, unknown model, 
 | `PI_SETTLE_RECOVERY_MAX_ATTEMPTS` | Continues per episode. |
 | `PI_SETTLE_RECOVERY_INSTANT_FAILURES` | Give up after this many consecutive failures with the same error text, zero tokens and a duration under `_INSTANT_MAX_MS` (default 5; `0` turns the check off). A deterministic upstream fault, not an outage; 429/5xx, timeouts, connection errors and gateway capacity advice are never counted. |
 | `PI_SETTLE_RECOVERY_INSTANT_MAX_MS` | What counts as an instant failure (default 2000). |
+| `PI_STREAM_DROP_RETRY_MS` | Wait before the first retry when an episode starts with "Stream ended without finish_reason" (default 3000, plus up to half of it). Later retries use the normal schedule. `0` turns the quick retry off. |
 
 ## Resuming a worker after a cut stream
 

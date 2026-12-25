@@ -106,7 +106,40 @@ test("continues a failed turn, dropping the failed message, and owes a paced wai
   assert.equal(out?.continue, true);
   assert.deepEqual(out?.entries, [{ type: "context_edit", targetId: "e1", replacement: null }]);
   assert.equal(h.owed.length, 1);
-  assert.equal(h.owed[0]!.delayMs, 30_000);
+  assert.equal(h.owed[0]!.delayMs, 3_000, "a first cut stream is retried quickly");
+});
+
+test("repeated cut streams: one quick retry, then the normal schedule from its first step", () => {
+  const h = harness();
+  const drop = () =>
+    h.handler.onBeforeSettle(h.event("Stream ended without finish_reason"), { model: MODEL })?.continue;
+  for (let i = 0; i < 4; i++) assert.equal(drop(), true);
+  assert.deepEqual(
+    h.owed.map((o) => o.delayMs),
+    [3_000, 30_000, 60_000, 120_000],
+  );
+  h.handler.onMessageEnd({ role: "assistant", stopReason: "stop" });
+  drop();
+  assert.equal(h.owed.at(-1)!.delayMs, 3_000, "a successful message starts a new episode");
+});
+
+test("a cut stream in the middle of an outage does not get the quick retry", () => {
+  const h = harness();
+  h.handler.onBeforeSettle(h.event("terminated"), { model: MODEL });
+  h.handler.onBeforeSettle(h.event("Stream ended without finish_reason"), { model: MODEL });
+  assert.deepEqual(
+    h.owed.map((o) => o.delayMs),
+    [30_000, 60_000],
+  );
+});
+
+test("PI_STREAM_DROP_RETRY_MS=0 keeps the escalating schedule for cut streams", () => {
+  const h = harness({ streamDropRetryMs: resolveSettleRecovery({ PI_STREAM_DROP_RETRY_MS: "0" }).streamDropRetryMs });
+  for (let i = 0; i < 2; i++) h.handler.onBeforeSettle(h.event("Stream ended without finish_reason"), { model: MODEL });
+  assert.deepEqual(
+    h.owed.map((o) => o.delayMs),
+    [30_000, 60_000],
+  );
 });
 
 test("escalates to the cap, then holds there", () => {
