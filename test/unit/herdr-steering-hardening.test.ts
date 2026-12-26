@@ -9,6 +9,8 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mock, test } from "node:test";
+import { resolveSteeringTarget } from "../../src/orchestration/steeringResolve.ts";
+import { SteeringReceiver, serverClockFrom } from "../../src/runtime/herdr/SteeringReceiver.ts";
 import {
   CLOCK_SKEW_ALLOWANCE_S,
   FileSteeringLedger,
@@ -18,9 +20,7 @@ import {
   type SteeringPorts,
   applySteering,
   parseSteeringItem,
-} from "../../src/orchestration/steering.ts";
-import { resolveSteeringTarget } from "../../src/orchestration/steeringResolve.ts";
-import { SteeringReceiver, serverClockFrom } from "../../src/runtime/herdr/SteeringReceiver.ts";
+} from "../../src/runtime/herdr/steering.ts";
 
 const wire = (over: Record<string, unknown> = {}, target: Record<string, unknown> = {}) => ({
   steering_id: "st-1",

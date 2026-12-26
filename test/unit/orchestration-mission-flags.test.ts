@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import extension from "../../extensions/index.ts";
+import type { AutospecFlags } from "../../src/execution/missionMode.ts";
 import { parseMissionFlags } from "../../src/orchestration/missionFlags.ts";
-import type { AutospecFlags } from "../../src/orchestration/missionMode.ts";
 import { Orchestrator } from "../../src/orchestration/orchestrator.ts";
 
 const OFF: AutospecFlags = { enabled: false, managedEnabled: false, autoClassify: false };

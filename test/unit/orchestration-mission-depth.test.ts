@@ -6,13 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { createBashToolDefinition } from "@earendil-works/pi-coding-agent";
-import { resolveGatewayConfig } from "../../src/gateway/config.ts";
 import {
   assertRootMissionAllowed,
   childEnv,
   missionDepth,
   missionDepthSpawnHook,
-} from "../../src/orchestration/missionMode.ts";
+} from "../../src/execution/missionMode.ts";
+import { resolveGatewayConfig } from "../../src/gateway/config.ts";
 import { IMPLEMENTER_TOOLS } from "../../src/orchestration/realBackends.ts";
 import { PiWorkerExecutor } from "../../src/workers/PiWorkerExecutor.ts";
 

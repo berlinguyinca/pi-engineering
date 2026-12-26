@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { validateEnvelope } from "../../src/orchestration/externalEntryProtocol.ts";
+import { validateEnvelope } from "../../src/adapters/externalEntryProtocol.ts";
 
 function loadFixture(name: string): unknown {
   return JSON.parse(readFileSync(new URL(`../fixtures/autospec-protocol/${name}.json`, import.meta.url), "utf8"));

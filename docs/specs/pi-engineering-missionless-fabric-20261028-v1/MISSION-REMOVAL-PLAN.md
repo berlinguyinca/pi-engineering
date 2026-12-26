@@ -1,0 +1,58 @@
+# Mission removal plan
+
+Status: in progress. Epic: #749. Approved by the operator on 2026-12-26.
+
+**Finish line:** nothing under `src/orchestration/` is left, `/mission` and `/mission-status` are gone, and missions
+recorded in the past can still be read.
+
+## Where things stand
+
+- `src/orchestration/` was about 39,400 lines when this plan was written.
+- `test/unit/mission-retirement-boundary.test.ts` lists every file outside the engine that still imports it. A new
+  dependency fails the test, and so does a stale entry, so the list can only shrink. It is the progress measure.
+- `src/runtime/EngineeringRuntime.ts` is the hub: it uses 26 engine modules. The next largest user has 5.
+- Four places create missions: the `/mission` orchestrator, `pi-engineering plan`, its AutoSpec variant
+  (`planCli.ts`), and `pi-engineering mission submit`.
+
+## The write gate is not ready to switch on
+
+`missionStoreGate.ts` blocks 12 methods. `MissionStore` has 80 public methods that write, found by following calls to
+the event-store append. The other 68 include `transitionTask`, `createExecution`, `resumeMission`, `stopMission` and
+the lease transitions. Wiring the gate in as it is would stop new missions but leave existing ones writable, and could
+stop a running mission halfway through a change.
+
+Step 5 therefore puts the block at the event-store append, where one check covers every writer, including new ones.
+
+## Steps
+
+Each step is its own reviewed PR and leaves `main` working.
+
+| # | Step | Done when |
+|---|------|-----------|
+| 1 | Move code that is not mission-specific out of the engine: the execution-mode flags, forks and steering, worker time limits, the worker recovery types, and the AutoSpec envelope reader. Add the boundary test. Correct `docs/usage.md`. | These modules live with their users |
+| 2 | Move the remaining shared pieces: write-domain rules, model-route types, plan digests and plan review, risk and pin types, workspace resolution. | Only mission features still import the engine |
+| 3 | `pi-engineering plan` and its AutoSpec variant record work items, tasks and the plan on the Ledger. | Neither opens a `MissionStore` |
+| 4 | `pi-engineering mission submit, observe, cancel` run on the Ledger. The JSON contract AutoSpec uses stays the same, including the owner and fencing-token checks. Scheduling and recovery go through `LedgerRunExecutor`. | An AutoSpec request completes without a mission, including after a restart |
+| 5 | Block writes at the event-store append. Old missions stay readable through `projectLegacyMissions`. | Any write to a mission store is refused, and `/work` still shows old missions |
+| 6 | Remove `/mission`, `/mission-status` and the mission displays. `/goal` stops checking for running missions. | No command or screen offers missions |
+| 7 | Delete the engine, its tests, scripts and docs. Keep a small reader for old event logs. | The boundary list is empty and `src/orchestration/` is gone |
+
+## Behaviour that must survive
+
+The engine has protections that the Ledger path has to match before step 6. Each needs a test on the Ledger path first:
+
+- the original checkout is never written to by a worker
+- validation and an independent review are required before promotion
+- a stale owner cannot write after losing its lease
+- work continues after a restart without repeating finished tasks
+- a provider outage pauses work and does not use up attempts
+- write-conflicting tasks do not run at the same time
+
+## Decisions still open
+
+1. **Unfinished missions.** After step 5 they can be read but not resumed. Proposed: list them before step 5, and let
+   the operator finish or cancel each one.
+2. **Planner/worker mode** (`src/plannerWorker/`, `PW-` runs). It is a separate engine whose only entry point is
+   `/mission`. Proposed: keep it and start it from `/execute`.
+3. **Nightly dogfood.** `release_gate.require.real_mission_dogfood` needs a real mission run each night. Proposed:
+   run the same goals through `/engineer` and rename the setting, still accepting the old name.

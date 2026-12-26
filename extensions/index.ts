@@ -39,6 +39,7 @@ import { registerDoneCheck } from "../src/delivery/doneCheck.ts";
 import { registerDeliveryHints } from "../src/delivery/hints.ts";
 import { buildVerifyTools } from "../src/delivery/tools.ts";
 import { delegationAdvice } from "../src/execution/delegation.ts";
+import { assertRootMissionAllowed, chooseMode, readAutospecFlags } from "../src/execution/missionMode.ts";
 import { gatewayWaitLabel } from "../src/gateway/admissionNotice.ts";
 import { AdvisedModelSwitch } from "../src/gateway/advisedSwitch.ts";
 import { AfterOutputRetry } from "../src/gateway/afterOutputRetry.ts";
@@ -109,7 +110,6 @@ import {
   missionToolReportedUnavailable,
 } from "../src/orchestration/autoInvoke.ts";
 import { MISSION_FLAGS_USAGE, parseMissionFlags } from "../src/orchestration/missionFlags.ts";
-import { assertRootMissionAllowed, chooseMode, readAutospecFlags } from "../src/orchestration/missionMode.ts";
 import { MissionRefusedError, missionRefusalText } from "../src/orchestration/missionRefusal.ts";
 import {
   buildModelErrorRollups,

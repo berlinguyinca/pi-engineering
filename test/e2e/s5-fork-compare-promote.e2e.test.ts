@@ -24,9 +24,7 @@ import { GitRepo } from "../../src/git/GitRepo.ts";
 import { emitLinkRecorded } from "../../src/github/lineage.ts";
 import { linkPullRequest } from "../../src/github/prLinks.ts";
 import { githubSync } from "../../src/github/sync.ts";
-import { forkIdFor } from "../../src/orchestration/forks.ts";
 import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import type { SteeringPorts } from "../../src/orchestration/steering.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 import { type SteeringReceiver, createSteeringReceiver } from "../../src/runtime/herdr/SteeringReceiver.ts";
 import {
@@ -35,6 +33,8 @@ import {
   downstreamPrNodes,
   missionForkSources,
 } from "../../src/runtime/herdr/forkWiring.ts";
+import { forkIdFor } from "../../src/runtime/herdr/forks.ts";
+import type { SteeringPorts } from "../../src/runtime/herdr/steering.ts";
 import { FakeGithubClient } from "../support/fakeGithubClient.ts";
 import { type PiHost, startPiHost } from "./support/piHost.ts";
 import { Plane, eventually } from "./support/plane.ts";

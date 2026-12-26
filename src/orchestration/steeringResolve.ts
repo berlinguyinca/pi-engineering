@@ -1,4 +1,4 @@
-import type { ResolvedTarget } from "./steering.ts";
+import type { ResolvedTarget } from "../runtime/herdr/steering.ts";
 /**
  * Maps a Herdr graph node id (`task:<id>` / `mission:<id>`) to what Pi owns right now (T12/T16).
  *

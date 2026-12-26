@@ -41,7 +41,7 @@ Every local patch is marked `P#` in the source with a comment.
   this runtime (one-runtime-per-session rule, `docs/usage.md`).
 - **P2 — child env `PI_MISSION_DEPTH=1`.** Spawn options set
   `PI_MISSION_DEPTH: "1"` so a child can never take nested mission custody
-  (`src/orchestration/missionMode.ts` depth guard) even if child extension
+  (`src/execution/missionMode.ts` depth guard) even if child extension
   loading were re-enabled in future.
 - **P3 — shared admission.** `runSingleAgent` acquires a slot from an
   injected `SubagentAdmissionSource` (in production, the shared

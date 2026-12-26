@@ -10,7 +10,7 @@
  * subcommands are not flag-prefixed so they never reach this parser's options.
  */
 
-import type { AutospecFlags, ExecutionBackendChoice, ExecutionMode } from "./missionMode.ts";
+import type { AutospecFlags, ExecutionBackendChoice, ExecutionMode } from "../execution/missionMode.ts";
 
 export const MISSION_FLAGS_USAGE =
   "/mission [--mode local|autospec|mission] [--backend pi-local|autospec-managed] [--budget <size>] [--max-workers <n>] <normal-language request> | /mission resume <missionId> | /mission cancel <missionId>";

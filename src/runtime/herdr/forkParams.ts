@@ -3,7 +3,7 @@
  * derives from them. Kept apart from forks.ts so the steering parser needs nothing optional (no Git, no GitHub).
  */
 import { createHash } from "node:crypto";
-import { FULL_SHA } from "../git/forkGit.ts";
+import { FULL_SHA } from "../../git/forkGit.ts";
 
 /** Typed parameters of a fork or promote request, already validated by `parseForkParams`. */
 export interface ForkParams {

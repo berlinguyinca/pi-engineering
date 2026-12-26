@@ -25,10 +25,10 @@
 import { createHash } from "node:crypto";
 import { mkdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { type Envelope, validateEnvelope } from "../adapters/externalEntryProtocol.ts";
+import { assertRootMissionAllowed, readAutospecFlags } from "../execution/missionMode.ts";
 import { JsonlEventStore } from "../platform/eventstore/jsonl.ts";
-import { type Envelope, validateEnvelope } from "./externalEntryProtocol.ts";
 import { cancelStaleMission, transitionMissionToCanceled } from "./missionCancel.ts";
-import { assertRootMissionAllowed, readAutospecFlags } from "./missionMode.ts";
 import { buildMissionSnapshot } from "./missionSnapshot.ts";
 import { MissionStore } from "./missionStore.ts";
 import { MissionOwnership } from "./ownership.ts";

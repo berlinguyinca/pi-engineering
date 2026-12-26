@@ -21,11 +21,11 @@ import { createRoleRouter } from "../capability/adapter.ts";
 import type { RoleName } from "../capability/roles.ts";
 import { compactSessionHandoff } from "../compaction/autoTune.ts";
 import { loadMissionLimits } from "../lifecycle/policy.ts";
-import { workerInactivityMs } from "../orchestration/broker.ts";
 import type { MissionAttentionSnapshot } from "../runtime/herdr/MissionAttentionReporter.ts";
 import { RuntimeSession } from "../runtime/isolation/RuntimeSession.ts";
 import { describeModelChoice, sessionModelChoice } from "../runtime/operatorModelPin.ts";
 import type { WorkerExecutor } from "../workers/WorkerExecutor.ts";
+import { workerInactivityMs } from "../workers/workerLimits.ts";
 import { startPlannerDisplay } from "./activity.ts";
 import {
   type PlannerWorkerConfig,

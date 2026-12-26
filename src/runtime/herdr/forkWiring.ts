@@ -13,6 +13,8 @@ import {
   normaliseRepo,
   refConfigOf,
 } from "../../github/index.ts";
+import type { WorkGraph } from "../../work/types.ts";
+import { loadForkSettings } from "./forkSettings.ts";
 import {
   type ForkLineage,
   ForkManager,
@@ -20,10 +22,8 @@ import {
   ForkRegistry,
   type OriginResolution,
   type RemotePin,
-} from "../../orchestration/forks.ts";
-import type { ForkSteeringPort } from "../../orchestration/steering.ts";
-import type { WorkGraph } from "../../work/types.ts";
-import { loadForkSettings } from "./forkSettings.ts";
+} from "./forks.ts";
+import type { ForkSteeringPort } from "./steering.ts";
 
 /** A unit of work a fork can start from, identified without reference to a Mission. */
 export interface ForkTaskRef {

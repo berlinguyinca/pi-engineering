@@ -14,7 +14,7 @@
  * Pure: no I/O.
  */
 
-import { type Envelope, validateEnvelope } from "../../orchestration/externalEntryProtocol.ts";
+import { type Envelope, validateEnvelope } from "../../adapters/externalEntryProtocol.ts";
 
 export type ProtocolErrorCode =
   | "PROTOCOL_VERSION_UNSUPPORTED"

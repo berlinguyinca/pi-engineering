@@ -13,6 +13,7 @@
 
 import { join } from "node:path";
 import { readYaml } from "../../lifecycle/policy.ts";
+import { loadHerdrConnection } from "./herdrConnection.ts";
 import {
   FileSteeringLedger,
   type LiveTargetRead,
@@ -23,8 +24,7 @@ import {
   type SteeringPorts,
   applySteering,
   parseSteeringItems,
-} from "../../orchestration/steering.ts";
-import { loadHerdrConnection } from "./herdrConnection.ts";
+} from "./steering.ts";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const DEFAULT_INTERVAL_MS = 5_000;

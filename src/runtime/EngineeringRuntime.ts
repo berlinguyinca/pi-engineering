@@ -26,6 +26,7 @@ import type {
   WorkerRole,
 } from "../core/types.ts";
 import { ROLE_BUDGETS } from "../core/types.ts";
+import { readAutospecFlags } from "../execution/missionMode.ts";
 import { sharedAdmissionController } from "../gateway/config.ts";
 import { GitRepo } from "../git/GitRepo.ts";
 import { classifyError } from "../guard/transient.ts";
@@ -41,7 +42,6 @@ import { supervisorAdmitsMission } from "../orchestration/externalSupervision.ts
 import { workflowMutatesRepo } from "../orchestration/intentRouter.ts";
 import { MAINTENANCE_STOP_REASON, OPERATOR_PAUSE_STOP_REASON, interruptibleRun } from "../orchestration/interrupt.ts";
 import { emitMissionPlanned } from "../orchestration/missionLineage.ts";
-import { readAutospecFlags } from "../orchestration/missionMode.ts";
 import {
   PlannerTransientError,
   missionPlannerMode,
@@ -2185,7 +2185,7 @@ export class EngineeringRuntime {
       if (!rt.orchestrator) throw new Error("orchestrator is not running");
       return rt.orchestrator;
     };
-    const ports: import("../orchestration/steering.ts").SteeringPorts = {
+    const ports: import("./herdr/steering.ts").SteeringPorts = {
       now: () => Date.now() / 1000,
       resolve: (nodeId) => resolveSteeringTarget(store, nodeId),
       steerRunning: (taskId, text) => orchestrator().broker.steerRunningTask(taskId, text, "herdr-steering"),

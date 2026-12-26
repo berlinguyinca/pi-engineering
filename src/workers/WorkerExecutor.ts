@@ -1,8 +1,31 @@
 import type { DriftWatch } from "../aps/workerActivity.ts";
 import type { WorkerResult, WorkerRole, WorkerUsage } from "../core/types.ts";
-import type { CheckpointRecoveryContext } from "../orchestration/broker.ts";
 import type { CheckpointProgressClaim } from "./checkpointProgressTool.ts";
 import type { ContextBudget } from "./contextBudget.ts";
+
+/** Verified checkpoint a replacement worker continues from. */
+export interface CheckpointRecoveryContext {
+  recoveryDecisionId: string;
+  expectedReplacementFingerprint: string;
+  originalTaskId: string;
+  originalExecutionId: string;
+  supersessionId: string;
+  missionId: string;
+  repoId: string;
+  missionGeneration: number;
+  candidateGeneration: number;
+  fencingToken: number;
+  resumptionGeneration: number;
+  checkpointId: string;
+  candidateSha: string;
+  sourceBranch: string;
+  sourceWorktree: string;
+  committedPaths: readonly string[];
+  formerlyDirtyPaths: readonly string[];
+  completedDeliverables: readonly string[];
+  artifactRefs: readonly string[];
+  artifactHashes: readonly string[];
+}
 
 /** Bounded, operator-safe live state from a worker session. */
 export interface WorkerActivity {
