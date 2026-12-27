@@ -54,9 +54,10 @@ either connected to `/engineer` and `/execute` or removed with its setting:
 
 - `plan_review:` holding workers back until the plan is approved: **connected** to `/execute` and planner/worker runs
   (`src/plan/sessionPlanGate.ts`)
-- the AutoSpec design gate (still works in the interactive lifecycle)
-- the decision-reference sweep of the completion gate (#510)
-- the automatic context handoff at the soft, preferred and emergency thresholds
+- the AutoSpec design gate and the decision-reference sweep (#510): **connected** to `/engineer`, `/execute` and
+  `/tournament`, checked before the merge (`src/verify/completionChecks.ts`)
+- the automatic context handoff at the soft, preferred and emergency thresholds (`context_thresholds:`)
+- switching to another model when provider quota runs out (`quota_fallbacks:`)
 
 GitHub links, re-review requests and gate decisions are kept on the Ledger (`src/github/ledgerStore.ts`). The mission
 store only reads the links of old missions.

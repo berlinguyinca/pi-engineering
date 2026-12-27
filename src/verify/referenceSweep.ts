@@ -4,7 +4,7 @@
  *
  * `ledger claim add --kind decision --claim "drop \`room join\`, it duplicates
  * \`herdr join\`"` was accepted with no `references` evidence attached, and the
- * completion gate never asked for one, so a mission could "complete" while
+ * completion gate never asked for one, so work could "complete" while
  * `docs/cli.md` and a CLI label still told users to run the command being
  * removed. This module decides, from the recorded `references` evidence and the
  * sweep artifact it points at, whether such a decision may complete: no sweep
