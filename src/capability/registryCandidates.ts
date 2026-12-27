@@ -85,6 +85,21 @@ export function filterEnabledModels<T extends ModelRef>(
 }
 
 /**
+ * The models a worker may use when nothing routed it, best first: the operator's default model, then the rest of the
+ * `enabledModels` scope. Every available model when nothing enabled is available.
+ */
+export function operatorModels<T extends ModelRef>(
+  available: readonly T[],
+  settings: { enabled?: readonly string[]; defaultProvider?: string; defaultModel?: string },
+): T[] {
+  const scoped = filterEnabledModels(available, settings.enabled);
+  const pool = scoped.length > 0 ? scoped : [...available];
+  const isDefault = (model: ModelRef) =>
+    model.id === settings.defaultModel && (!settings.defaultProvider || model.provider === settings.defaultProvider);
+  return [...pool.filter(isDefault), ...pool.filter((model) => !isDefault(model))];
+}
+
+/**
  * Whether a reviewer of another family than `reviewerModel` was available, from
  * the same pool the reviewer picker draws on: live models within the operator's
  * `enabledModels` scope, or every live model when nothing enabled is live. A

@@ -199,7 +199,7 @@ export class RoadmapEngine {
         paths: [],
         proof: `docs/roadmap/dogfood/${name}`,
         source: "manual",
-        summary: `${missions.length} real mission(s)`,
+        summary: `${missions.length} real run(s)`,
       });
     }
     return out;
@@ -208,9 +208,9 @@ export class RoadmapEngine {
   /**
    * Release-gate demotion: a VERIFIED milestone needs a passing `dogfood_mission`
    * record pinned at or after the latest commit touching its own scope paths.
-   * Otherwise it is IMPLEMENTED (no real-mission evidence for its current code).
+   * Otherwise it is IMPLEMENTED (no dogfood evidence for its current code).
    */
-  private async demoteWithoutRealMission(ev: MilestoneEvaluation): Promise<MilestoneEvaluation> {
+  private async demoteWithoutDogfood(ev: MilestoneEvaluation): Promise<MilestoneEvaluation> {
     if (ev.state !== "VERIFIED") return ev;
     const scope = watchableScope(ev.milestone.scope.paths);
     const records = this.manual.filter((r) => r.type === "dogfood_mission" && r.status === "pass");
@@ -426,13 +426,13 @@ export class RoadmapEngine {
 
   /** Evaluate milestones + release gate from current evidence. */
   async evaluate(): Promise<RoadmapEvaluation> {
-    const demote = this.roadmap.release_gate.require.realMissionDogfood;
+    const demote = this.roadmap.release_gate.require.realDogfood;
     const evals = await evaluateAll(
       this.roadmap,
       this.store,
       this.freshness(),
       this.findingsProvider(),
-      demote ? (ev) => this.demoteWithoutRealMission(ev) : undefined,
+      demote ? (ev) => this.demoteWithoutDogfood(ev) : undefined,
     );
     const releaseGate = await evaluateReleaseGate(this.roadmap, evals, this.gateProvider());
     const evaluations = [...evals.values()];

@@ -74,7 +74,7 @@ Then read the one-page [quick start](docs/quickstart.md); [docs/usage.md](docs/u
 | `/engineer G`      | Run the full adaptive workflow for goal `G`                    |
 | `/tournament G [n]` | N independent implementations; verify+review each; promote the deterministic winner (default 3, `--parallel` opt-in) |
 | `/plan G`         | Decompose `G` into a dependency-aware task DAG (recorded in the ledger) |
-| `/execute [plan]` | Execute a planned task DAG in dependency order via the engineer pipeline |
+| `/execute <request>` | Plan a request and run it; `/execute [WI-id]` runs a plan from `/plan`, `/execute PW-id` resumes a planner/worker run |
 | `/review`         | Fresh-context independent review of the current candidate      |
 | `/challenge`      | Clean-room challenge of the current approach (no prior reasoning) |
 | `/verify [full]`  | Run risk-appropriate verification, record deterministic evidence (`full` = lint + test:full) |

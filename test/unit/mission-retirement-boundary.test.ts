@@ -13,7 +13,6 @@ const REMAINING_DEPENDANTS = [
   "extensions/index.ts",
   "scripts/dogfood-mission-recovery.ts",
   "scripts/dogfood-orchestration.ts",
-  "scripts/dogfood-real-mission.ts",
   "scripts/pi-engineering.ts",
   "scripts/retirement-baseline-legacy.ts",
   "src/git/worktreeOrphans.ts",

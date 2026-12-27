@@ -1,86 +1,56 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { promisify } from "node:util";
-import { allComplete, buildDogfoodRecord, summariseMission } from "../../src/orchestration/dogfoodRecord.ts";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
+import {
+  abortedRun,
+  allComplete,
+  buildDogfoodRecord,
+  explainRun,
+  summariseRun,
+} from "../../src/roadmap/dogfoodRecord.ts";
+import { EngineeringRuntime } from "../../src/runtime/EngineeringRuntime.ts";
+import { CommandVerifier } from "../../src/verify/Verifier.ts";
+import { FakeWorkerExecutor } from "../../src/workers/FakeWorkerExecutor.ts";
+import { makeFixtureRepo } from "../fixtures/make-fixture.ts";
 
 const exec = promisify(execFile);
 const SCRIPT = join(import.meta.dirname, "..", "..", "scripts", "dogfood-real-mission.ts");
 
-/** Seed a mission with agent + validation executions carrying typed usage. */
-function seed(store: MissionStore, missionId: string) {
-  store.createMission({
-    mission_id: missionId,
-    title: "dogfood",
-    goal: "g",
-    user_request: "g",
-    repository: ".",
-    base_ref: "HEAD",
-    risk_profile: "medium",
-    workflow_class: "engineering",
-  });
-  const task = store.createTask({ mission_id: missionId, kind: "agent", role: "implementer", objective: "o" });
-  const usage = [
-    { backend: "agent" as const, model: "dogfood/qwen", usage: { input: 1000, output: 200 } },
-    { backend: "agent" as const, model: "dogfood/qwen", usage: { promptTokens: 500, completionTokens: 50 } },
-    { backend: "review" as const, model: null, usage: { input: 10, output: 5 } },
-    { backend: "validation" as const, model: null, usage: {} },
-  ];
-  for (const u of usage) {
-    const ex = store.createExecution({
-      task_id: task.task_id,
-      backend: u.backend,
-      mission_id: missionId,
-      model: u.model,
-    });
-    store.setExecutionStatus(ex.execution_id, "RUNNING");
-    store.setExecutionStatus(ex.execution_id, "SUCCEEDED", { usage: u.usage });
-  }
-  store.transitionMission(missionId, "CLASSIFYING");
-  return task;
-}
-
 describe("dogfood real mission record", () => {
-  it("summarises a mission replayed from a real event file", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "dogfood-record-"));
+  it("summarises an /engineer run", async () => {
+    const fixture = await makeFixtureRepo();
+    const worker = new FakeWorkerExecutor({
+      implementer: async (req) => {
+        await writeFile(join(req.cwd, "src", "add.js"), "export function add(a, b) {\n  return a + b;\n}\n");
+        return { status: "completed", summary: "implemented" };
+      },
+      reviewer: () => ({ status: "completed", summary: "clean", details: { findings: [] } }),
+    });
+    const rt = await EngineeringRuntime.open({ cwd: fixture.root, worker, verifier: new CommandVerifier() });
     try {
-      const file = join(dir, "orchestration.jsonl");
-      const backend = await JsonlEventStore.open(file);
-      const writer = MissionStore.open(backend);
-      seed(writer, "MSN-d1");
-      await writer.flush();
-      backend.close();
-
-      const replayBackend = await JsonlEventStore.open(file);
-      const replayed = MissionStore.open(replayBackend);
-      const summary = summariseMission(replayed, "MSN-d1", {
-        goal: "add multiply",
-        wallMs: 4321,
-        fallbackCandidateSha: "abc123",
+      const report = await rt.engineer("implement add");
+      const summary = summariseRun(rt.ledger, report, {
+        goal: "g",
+        wallMs: 5,
+        candidateSha: "abc",
+        fallbackModel: "p/m",
       });
-      assert.equal(summary.missionId, "MSN-d1");
-      assert.equal(summary.goal, "add multiply");
-      assert.equal(summary.calls, 3, "agent + review executions are model calls; validation is not");
-      assert.equal(summary.inputTokens, 1510);
-      assert.equal(summary.outputTokens, 255);
-      assert.equal(summary.model, "dogfood/qwen");
-      assert.equal(summary.wallMs, 4321);
-      assert.equal(summary.candidateSha, "abc123", "falls back when the store holds no candidate");
-      assert.equal(summary.status, "CLASSIFYING");
-      replayBackend.close();
+      assert.equal(summary.status, "COMPLETE", explainRun(report));
+      assert.equal(summary.missionId, report.work_item.id);
+      assert.ok(summary.calls >= 2, "implementer and reviewer");
+      assert.equal(summary.candidateSha, "abc");
+      assert.ok(summary.model);
+      const failed = { ...report, outcome: "failed" as const, review_summary: "wrong" };
+      assert.equal(summariseRun(rt.ledger, failed, { goal: "g", wallMs: 5, candidateSha: null }).status, "FAILED");
+      assert.match(explainRun(failed), /ended failed[\s\S]*review: wrong/);
     } finally {
-      await rm(dir, { recursive: true, force: true });
+      await rt.close();
+      await fixture.cleanup();
     }
-  });
-
-  it("rejects an unknown mission", () => {
-    const store = MissionStore.open(JsonlEventStore.inMemory());
-    assert.throws(() => summariseMission(store, "MSN-nope", { goal: "g", wallMs: 1 }), /unknown mission/);
   });
 
   it("builds the dogfood_mission document and judges completion", () => {
@@ -120,6 +90,8 @@ describe("dogfood real mission record", () => {
       ),
     );
     assert.ok(!allComplete(buildDogfoodRecord("s", [], ranAt)));
+    const cutShort = [{ ...base, status: "COMPLETE" }, abortedRun("g2", 5, "x")];
+    assert.ok(!allComplete(buildDogfoodRecord("s", cutShort, ranAt)), "a pass followed by a timeout is not a pass");
   });
 
   it("refuses to run without the gateway env (exit 2, names the missing variables)", async () => {

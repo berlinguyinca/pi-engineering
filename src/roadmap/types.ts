@@ -78,7 +78,7 @@ export interface ReleaseGateRequire {
    * When true, a VERIFIED milestone with no passing `dogfood_mission` record
    * pinned at or after its latest scope change is demoted to IMPLEMENTED.
    */
-  realMissionDogfood?: boolean;
+  realDogfood?: boolean;
 }
 
 export interface ReleaseGateDef {
