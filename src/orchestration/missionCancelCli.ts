@@ -2,6 +2,8 @@
  * `pi-engineering missions list|cancel` — offline operator control over a
  * durable orchestration store whose controller is gone.
  *
+ *   missions list   [--repo-id ID] [--created-after ISO] [--all] [--json]
+ *     (no --store: every mission on this machine, across all runtime namespaces; read-only)
  *   missions list   --store <dir|orchestration.jsonl> [--repo-id ID] [--created-after ISO] [--all] [--json]
  *   missions cancel --store <dir|orchestration.jsonl> (--mission ID ... | --repo-id ID --created-after ISO)
  *                   [--yes] [--json]
@@ -25,6 +27,7 @@ import { MIGRATIONS_FILE } from "../runtime/isolation/legacyMigration.ts";
 import { resolveOrchestrationOverride, resolveStateRoot } from "../runtime/isolation/stateDir.ts";
 import { compactLeaseEvents } from "./leaseCompaction.ts";
 import { type MissionCancellation, type MissionSelector, cancelStaleMission, listMissions } from "./missionCancel.ts";
+import { type MachineInventory, listMachineMissions } from "./missionInventory.ts";
 import { MissionStore } from "./missionStore.ts";
 import { explainMission, formatMissionWhy } from "./missionWhy.ts";
 
@@ -37,7 +40,8 @@ export interface MissionsCliOptions {
 }
 
 const USAGE =
-  "usage: pi-engineering missions list --store <dir|orchestration.jsonl> [--repo-id ID] [--created-after ISO] [--all] [--json]\n" +
+  "usage: pi-engineering missions list [--repo-id ID] [--created-after ISO] [--all] [--json]   (this machine)\n" +
+  "       pi-engineering missions list --store <dir|orchestration.jsonl> [--repo-id ID] [--created-after ISO] [--all] [--json]\n" +
   "       pi-engineering missions why --store <dir|orchestration.jsonl> [--json] <missionId>\n" +
   "       pi-engineering missions compact-leases --file <events/*.jsonl> [--apply] [--json]\n" +
   "       pi-engineering missions cancel --store <dir|orchestration.jsonl> (--mission ID ... | --repo-id ID --created-after ISO) [--yes] [--json]\n";
@@ -97,6 +101,24 @@ async function importedInto(storePath: string, env: NodeJS.ProcessEnv): Promise<
   return null;
 }
 
+function formatInventory({ missions, namespaces }: MachineInventory): string {
+  if (missions.length === 0) return `No matching missions in ${namespaces} store(s) on this machine.\n`;
+  const lines: string[] = [];
+  let folder: string | undefined;
+  for (const row of missions) {
+    if (row.repository !== folder) {
+      folder = row.repository;
+      lines.push(`${folder}${row.repositoryExists ? "" : "  (folder no longer exists)"}`);
+    }
+    lines.push(
+      `  ${row.missionId}  ${row.status}${row.stopped ? " (stopped)" : ""}  created ${row.createdAt}  ${row.title}`,
+    );
+  }
+  lines.push(`${missions.length} mission(s) in ${namespaces} store(s). To cancel one, open pi in its folder and run:`);
+  lines.push("  /mission cancel <id>");
+  return `${lines.join("\n")}\n`;
+}
+
 export async function runMissionsCommand(args: string[], options: MissionsCliOptions = {}): Promise<number> {
   const out = options.write ?? ((value: string) => process.stdout.write(value));
   const err = options.error ?? ((value: string) => process.stderr.write(value));
@@ -114,6 +136,24 @@ export async function runMissionsCommand(args: string[], options: MissionsCliOpt
           : `${report.applied ? "Compacted" : "Would compact"} ${report.file}: lease events ${report.leaseEventsBefore} -> ${report.leaseEventsAfter}, lines ${report.linesBefore} -> ${report.linesAfter}, bytes ${report.bytesBefore} -> ${report.bytesAfter}; replayed state ${report.stateIdentical ? "identical" : "DIFFERS (not applied)"}${report.backup ? `; original kept at ${report.backup}` : ""}\n${report.applied ? "" : "Re-run with --apply to rewrite the file.\n"}`,
       );
       return report.stateIdentical ? 0 : 1;
+    } catch (error) {
+      err(`${error instanceof Error ? error.message : String(error)}\n${USAGE}`);
+      return 2;
+    }
+  }
+  if (sub === "list" && !rest.includes("--store")) {
+    try {
+      const inventory = await listMachineMissions(
+        {
+          repoId: values(rest, "--repo-id")[0],
+          createdAfter: values(rest, "--created-after")[0],
+          includeTerminal: rest.includes("--all"),
+        },
+        options.env ?? process.env,
+      );
+      out(rest.includes("--json") ? `${JSON.stringify(inventory, null, 2)}\n` : formatInventory(inventory));
+      for (const { namespace, error } of inventory.unreadable) err(`could not read ${namespace}: ${error}\n`);
+      return inventory.unreadable.length > 0 ? 1 : 0;
     } catch (error) {
       err(`${error instanceof Error ? error.message : String(error)}\n${USAGE}`);
       return 2;
