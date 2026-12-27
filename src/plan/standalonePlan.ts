@@ -1,9 +1,7 @@
 /**
  * `pi-engineering plan --store <dir>`: the standalone planning entry (T03).
  *
- * Unlike `mission submit` (the AutoSpec-gated external contract in
- * externalEntry.ts, off unless PI_AUTOSPEC_ENABLED), this needs no flag and no
- * external system. It takes a local goal, builds the plan, assesses
+ * Needs no flag and no external system. It takes a local goal, builds the plan, assesses
  * complexity/risk, applies the skip | offer | require plan-review policy and
  * records every step on the Ledger. It stops BEFORE any worker is
  * spawned and reports whether implementation may start.

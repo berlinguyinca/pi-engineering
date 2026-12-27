@@ -12,7 +12,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { Ledger } from "../../src/ledger/Ledger.ts";
-import { runExternalEntry } from "../../src/orchestration/externalEntry.ts";
 import { LedgerPlanStore } from "../../src/plan/ledgerPlanStore.ts";
 import { runStandalonePlan } from "../../src/plan/standalonePlan.ts";
 import { PlannotatorAdapter } from "../../src/platform/Plannotator.ts";
@@ -143,14 +142,6 @@ describe("standalone plan flow", () => {
       { write: (t) => out.push(t), error: () => {} },
     );
     assert.equal(code, 2);
-  });
-
-  it("does not change the AutoSpec-gated external entry contract (still off without the flag)", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "pi-standalone-"));
-    const err: string[] = [];
-    const code = await runExternalEntry(["submit", "--store", dir], "{}", CLEAN_ENV, { error: (t) => err.push(t) });
-    assert.equal(code, 2);
-    assert.match(err.join(""), /PI_AUTOSPEC_ENABLED/);
   });
 
   it("the same idempotency key with a different plan is refused, never answered with the first plan's go-ahead", async () => {

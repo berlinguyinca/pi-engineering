@@ -2,8 +2,7 @@
  * A refusal that says what to do next (issue #511).
  *
  * `Orchestrator.orchestrate()` used to throw `new Error("runtime maintenance is
- * draining missions")` while its sibling entry points (`runSubmittedMission`)
- * returned `{ started: false, reason: "runtime_maintenance" }`. A caller that
+ * draining missions")`. A caller that
  * catches errors generically saw an unlabelled failure and silently absorbed
  * work that was supposed to be delegated — observed three times in one session,
  * with no retry hint and no artifact saying "delegation blocked".
@@ -12,7 +11,7 @@
  * how much is still draining, and how to resume.
  */
 
-/** Why a mission was refused. Kept to the reason strings the return-shaped entry points already use. */
+/** Why a mission was refused. */
 export type MissionRefusalReason = "runtime_maintenance";
 
 /** Floor for `retryAfterMs`: maintenance ends when the operator ends it, so the wait is a poll interval, not a promise. */
