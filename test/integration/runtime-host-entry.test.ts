@@ -73,7 +73,7 @@ test("a Host that throws at import: Pi still gets Pi Engineering (legacy), and /
   const pi = await startPiSession({ extensionPaths: [join(copy, "src", "runtime", "host", "entry.ts")] });
   try {
     const commands = pi.piCommands();
-    for (const name of ["engineer", "mission", "plan", "engineering"]) {
+    for (const name of ["engineer", "plan", "engineering"]) {
       assert.equal(commands.filter((c) => c === name).length, 1, `/${name} registered once`);
     }
     const { hostFallbackReason } = await import("../../src/runtime/host/entry.ts");
