@@ -841,7 +841,6 @@ export function registerEngineering(pi: ExtensionAPI) {
         activeControl = await startSessionControl({
           cwd: ctx.cwd,
           sessionId,
-          // Sessions run no missions any more, so none is ever owned here.
           getRuntime: async () => {
             const host = getHostMaintenance();
             if (!host) return undefined;
@@ -849,14 +848,7 @@ export function registerEngineering(pi: ExtensionAPI) {
             return {
               ...description,
               interactiveIdle: isInteractiveIdle(),
-              capabilities: [
-                ...new Set([
-                  ...description.capabilities,
-                  "runtime.prepare",
-                  // Herdr's fleet rollout upgrades only sessions that name this. There is no mission left to resume.
-                  "mission.resumeAfterMaintenance",
-                ]),
-              ],
+              capabilities: [...new Set([...description.capabilities, "runtime.prepare"])],
             };
           },
           onMaintenance: maintenanceHandler({

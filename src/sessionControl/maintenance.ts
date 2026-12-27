@@ -18,15 +18,11 @@ export interface RuntimeDescription {
 
 export interface MaintenanceRequest {
   operationId: string;
-  action: "describe" | "prepare" | "reload" | "resume" | "status";
+  action: "describe" | "prepare" | "reload" | "status";
   expectedInstanceId: string;
   expectedCommit?: string;
   sourceRoot?: string;
-  missionId?: string;
-  expectedRevision?: number;
-  expectedResumptionGeneration?: number;
   timeoutMs?: number;
-  selectedModel?: { provider: string; id: string };
 }
 
 export interface MaintenanceOutcome {
@@ -66,35 +62,10 @@ export function parseMaintenanceRequest(value: unknown): MaintenanceRequest {
     throw new Error("invalid_operation_id");
   if (typeof r.expectedInstanceId !== "string" || !r.expectedInstanceId || r.expectedInstanceId.length > 128)
     throw new Error("invalid_instance_id");
-  if (!["describe", "prepare", "reload", "resume", "status"].includes(String(r.action)))
+  if (!["describe", "prepare", "reload", "status"].includes(String(r.action)))
     throw new Error("invalid_maintenance_action");
-  const allowed = new Set([
-    "operationId",
-    "action",
-    "expectedInstanceId",
-    "expectedCommit",
-    "sourceRoot",
-    "missionId",
-    "expectedRevision",
-    "expectedResumptionGeneration",
-    "timeoutMs",
-    "selectedModel",
-  ]);
+  const allowed = new Set(["operationId", "action", "expectedInstanceId", "expectedCommit", "sourceRoot", "timeoutMs"]);
   if (Object.keys(r).some((key) => !allowed.has(key))) throw new Error("unknown_maintenance_field");
-  if (r.selectedModel !== undefined) {
-    const model = r.selectedModel as Record<string, unknown> | null;
-    if (
-      r.action !== "resume" ||
-      !model ||
-      typeof model !== "object" ||
-      Array.isArray(model) ||
-      Object.keys(model).some((key) => key !== "provider" && key !== "id") ||
-      [model.provider, model.id].some(
-        (part) => typeof part !== "string" || !part.trim() || part.length > 512 || /[\0\r\n]/.test(part),
-      )
-    )
-      throw new Error("invalid_selected_model");
-  }
   if (
     r.expectedCommit !== undefined &&
     (typeof r.expectedCommit !== "string" || !/^[0-9a-f]{40,64}$/.test(r.expectedCommit))
@@ -105,23 +76,12 @@ export function parseMaintenanceRequest(value: unknown): MaintenanceRequest {
     (typeof r.sourceRoot !== "string" || !r.sourceRoot.startsWith("/") || /[\0\r\n]/.test(r.sourceRoot))
   )
     throw new Error("invalid_source_root");
-  if (r.missionId !== undefined && (typeof r.missionId !== "string" || !/^MSN-[A-Za-z0-9_-]+$/.test(r.missionId)))
-    throw new Error("invalid_mission_id");
-  for (const key of ["expectedRevision", "expectedResumptionGeneration"])
-    if (r[key] !== undefined && (!Number.isSafeInteger(r[key]) || Number(r[key]) < 0))
-      throw new Error(`invalid_${key}`);
   if (
     r.timeoutMs !== undefined &&
     (!Number.isInteger(r.timeoutMs) || Number(r.timeoutMs) < 1 || Number(r.timeoutMs) > 120_000)
   )
     throw new Error("invalid_timeout");
-  if ((r.action === "reload" || r.action === "resume") && !r.expectedCommit)
-    throw new Error("expected_commit_required");
-  if (
-    r.action === "resume" &&
-    (!r.missionId || r.expectedRevision === undefined || r.expectedResumptionGeneration === undefined)
-  )
-    throw new Error("mission_fence_required");
+  if (r.action === "reload" && !r.expectedCommit) throw new Error("expected_commit_required");
   return r as unknown as MaintenanceRequest;
 }
 

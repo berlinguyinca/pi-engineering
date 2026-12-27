@@ -4,10 +4,10 @@ HerdR Engineering coordinates fleet upgrades. Pi Engineering executes local,
 typed maintenance operations in the live process. Installing files, displaying a
 note, and accepting a command are distinct from completing an upgrade.
 
-Missions no longer exist. For coordinators that still expect them, `status` always
-reports an empty mission list, sessions still advertise
-`mission.resumeAfterMaintenance` (Herdr's fleet rollout upgrades only sessions
-that name it), and `resume` is refused with `mission_not_owned_by_session`.
+Missions no longer exist. `status` reports none, no mission capability is advertised,
+and there is no `resume` action. Herdr's fleet rollout needs a HerdR Engineering
+version that accepts this (herdr-engineering #1217); an older one refuses to upgrade
+the session.
 
 ## Inventory and provenance
 

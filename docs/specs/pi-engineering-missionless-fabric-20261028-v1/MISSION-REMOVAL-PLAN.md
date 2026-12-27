@@ -47,8 +47,8 @@ and `test/unit/ledger-transitions.test.ts` (stale owner) test each one on the `/
 - a provider outage pauses work and does not use up attempts
 - write-conflicting tasks do not run at the same time
 
-Sessions still advertise `mission.resumeAfterMaintenance`, and their status still has an empty mission list: Herdr's fleet
-rollout (`fleet_rollout.py`) refuses to upgrade a session without them. They can go once Herdr stops asking.
+Sessions no longer advertise `mission.resumeAfterMaintenance`, and their status has no mission fields. Herdr accepts that
+since herdr-engineering #1217; an older Herdr refuses to upgrade such a session.
 `mission.resume.selected-model.v1` is gone: Herdr checks it only for a session that reports a mission.
 
 Some opt-in features ran only for missions, so since step 5 they do nothing in a session. Before step 6, each one is

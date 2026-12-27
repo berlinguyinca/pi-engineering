@@ -61,8 +61,6 @@ export function maintenanceHandler(
       if (result.status !== "ready") runtime.endMaintenance?.();
       return { status: result.status === "ready" ? "succeeded" : "skipped", result: { ...result } };
     }
-    // `resume` names a mission, and no session has one any more.
-    if (request.action === "resume") throw new Error("mission_not_owned_by_session");
     throw new Error("unsupported_maintenance_action");
   };
 }

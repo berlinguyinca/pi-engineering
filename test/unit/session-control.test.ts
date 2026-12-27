@@ -75,7 +75,8 @@ test("a status reply shows the tool and its progress, and no missions", async ()
     assert.equal(reply.data.currentTool, "bash");
     assert.equal(reply.data.instanceId, server.instanceId);
     assert.equal(reply.data.lastToolProgress, "running tests");
-    assert.deepEqual([reply.data.missionSource, reply.data.missionIds, reply.data.missions], ["runtime", [], []]);
+    for (const field of ["missionSource", "missionIds", "missions", "snapshotAt"])
+      assert.ok(!(field in reply.data), field);
   } finally {
     await server.close();
   }
@@ -122,8 +123,6 @@ test("ping is a process-level response and concurrent tools do not make a sessio
     assert.equal(ping.ok, true);
     if (ping.ok) {
       assert.equal(ping.data.currentTool, "bash");
-      assert.equal(ping.data.missions.length, 0);
-      assert.equal(ping.data.snapshotAt, null);
     }
     server.toolEnded("bash", "tool-a");
     const idle = await requestSession(server.descriptor, { version: 1, op: "ping", nonce: "n2" });
