@@ -38,7 +38,8 @@ Each step is its own reviewed PR and leaves `main` working.
 
 ## Behaviour that must survive
 
-The engine has protections that the Ledger path has to match before step 6. Each needs a test on the Ledger path first:
+The engine has protections that the Ledger path has to match before step 6. `test/integration/execute-survives.test.ts`
+and `test/unit/ledger-transitions.test.ts` (stale owner) test each one on the `/execute` path:
 
 - the original checkout is never written to by a worker
 - validation and an independent review are required before promotion

@@ -67,6 +67,10 @@ verification. See [`docs/orchestration.md`](orchestration.md) for the design.
 [removal plan](specs/pi-engineering-missionless-fabric-20261028-v1/MISSION-REMOVAL-PLAN.md)
 lands. For new work use `/engineer`, or `/plan` followed by `/execute`.
 
+A plan runs in one session at a time; a second session is told so and starts
+nothing. If the model or gateway is unavailable, the plan pauses without using
+up attempts. Run `/execute` again to continue: finished tasks are not repeated.
+
 `execution.legacy_auto_invoke` in `engineering.yaml` has no effect since
 2026-12-01. It is still accepted so that existing files load.
 
