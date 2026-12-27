@@ -20,12 +20,12 @@
 import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { assertRootMissionAllowed } from "../execution/missionMode.ts";
 import { createHerdrPlannotatorTransport } from "../platform/HerdrPlannotatorTransport.ts";
 import { PlannotatorAdapter } from "../platform/Plannotator.ts";
 import { JsonlEventStore } from "../platform/eventstore/jsonl.ts";
 import type { LineageEmitter } from "../runtime/herdr/lineage.ts";
 import { type PlanCliLineageDeps, emitMissionPlanned, loadPlanCliLineage } from "./missionLineage.ts";
-import { assertRootMissionAllowed } from "./missionMode.ts";
 import { MissionStore } from "./missionStore.ts";
 import type { PlanTaskInput } from "./orchestrator.ts";
 import {

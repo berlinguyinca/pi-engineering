@@ -20,8 +20,8 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { shortHash } from "../git/GitRepo.ts";
-import { FORK_BRANCH, FULL_SHA, type ForkGit } from "../git/forkGit.ts";
+import { shortHash } from "../../git/GitRepo.ts";
+import { FORK_BRANCH, FULL_SHA, type ForkGit } from "../../git/forkGit.ts";
 import {
   type GhPullRequest,
   type GithubClient,
@@ -32,10 +32,10 @@ import {
   emitLinkRecorded,
   linkPullRequest,
   normaliseRepo,
-} from "../github/index.ts";
-import { type LineageEmitter, lineageNodeId } from "../runtime/herdr/lineage.ts";
-import { atomicWriteFile, withFileLock } from "../runtime/herdr/portableLock.ts";
+} from "../../github/index.ts";
 import { type ForkParams, approachNodeId, clean, forkBranchFor, forkIdFor } from "./forkParams.ts";
+import { type LineageEmitter, lineageNodeId } from "./lineage.ts";
+import { atomicWriteFile, withFileLock } from "./portableLock.ts";
 import { type SteeringAck, type SteeringItem, steeringText } from "./steering.ts";
 
 export { type ForkParams, approachNodeId, forkBranchFor, forkIdFor, parseForkParams } from "./forkParams.ts";

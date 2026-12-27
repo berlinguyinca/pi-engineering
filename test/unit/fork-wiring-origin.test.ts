@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { GithubLinkStore } from "../../src/github/discovery.ts";
-import type { SteeringItem } from "../../src/orchestration/steering.ts";
 import {
   type ForkRuntimeSources,
   type WorkScopeFacts,
@@ -13,6 +12,7 @@ import {
   missionForkSources,
   workForkSources,
 } from "../../src/runtime/herdr/forkWiring.ts";
+import type { SteeringItem } from "../../src/runtime/herdr/steering.ts";
 import type { WorkGraph } from "../../src/work/types.ts";
 
 // Characterization of how createForkRuntime resolves a steering node to a fork origin. Written against the

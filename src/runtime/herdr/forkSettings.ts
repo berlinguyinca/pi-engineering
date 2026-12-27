@@ -17,7 +17,7 @@
  */
 import { join } from "node:path";
 import { readYaml } from "../../lifecycle/policy.ts";
-import { DEFAULT_FORK_LIMITS, type ForkLimits } from "../../orchestration/forks.ts";
+import { DEFAULT_FORK_LIMITS, type ForkLimits } from "./forks.ts";
 
 export interface ForkSettings {
   enabled: boolean;

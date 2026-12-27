@@ -9,7 +9,9 @@ import { safeGitEnv, tidyStderr } from "../../src/git/safeGit.ts";
 import { GhCliClient, type GhRunner, ghEnv } from "../../src/github/client.ts";
 import type { GithubLinkStore } from "../../src/github/discovery.ts";
 import { parseGithubRef } from "../../src/github/refs.ts";
-import { parseForkParams } from "../../src/orchestration/forkParams.ts";
+import { parseForkParams } from "../../src/runtime/herdr/forkParams.ts";
+import { loadForkSettings } from "../../src/runtime/herdr/forkSettings.ts";
+import { type ForkRuntimeSources, createForkRuntime, missionForkSources } from "../../src/runtime/herdr/forkWiring.ts";
 import {
   type ForkLineage,
   ForkManager,
@@ -17,16 +19,14 @@ import {
   ForkRegistry,
   type PromoteDeps,
   forkIdFor,
-} from "../../src/orchestration/forks.ts";
+} from "../../src/runtime/herdr/forks.ts";
 import {
   MemorySteeringLedger,
   type SteeringItem,
   type SteeringPorts,
   applySteering,
   parseSteeringItem,
-} from "../../src/orchestration/steering.ts";
-import { loadForkSettings } from "../../src/runtime/herdr/forkSettings.ts";
-import { type ForkRuntimeSources, createForkRuntime, missionForkSources } from "../../src/runtime/herdr/forkWiring.ts";
+} from "../../src/runtime/herdr/steering.ts";
 import { FakeGithubClient } from "../support/fakeGithubClient.ts";
 
 const sh = (cwd: string, ...args: string[]): string =>

@@ -7,6 +7,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
+  SteeringReceiver,
+  createSteeringReceiver,
+  loadSteeringSettings,
+} from "../../src/runtime/herdr/SteeringReceiver.ts";
+import { checkHerdrUrl, loadHerdrConnection } from "../../src/runtime/herdr/herdrConnection.ts";
+import {
   FileSteeringLedger,
   MemorySteeringLedger,
   type ResolvedTarget,
@@ -16,13 +22,7 @@ import {
   parseSteeringItem,
   parseSteeringItems,
   steeringText,
-} from "../../src/orchestration/steering.ts";
-import {
-  SteeringReceiver,
-  createSteeringReceiver,
-  loadSteeringSettings,
-} from "../../src/runtime/herdr/SteeringReceiver.ts";
-import { checkHerdrUrl, loadHerdrConnection } from "../../src/runtime/herdr/herdrConnection.ts";
+} from "../../src/runtime/herdr/steering.ts";
 
 const wire = (over: Record<string, unknown> = {}) => ({
   steering_id: "st-1",

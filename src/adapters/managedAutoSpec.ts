@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
+import { readAutospecFlags } from "../execution/missionMode.ts";
 import { runExternalEntry } from "../orchestration/externalEntry.ts";
-import { readAutospecFlags } from "../orchestration/missionMode.ts";
 import { type AutoSpecAdapter, type AutoSpecOwner, StaleFencingTokenError } from "./Adapters.ts";
 import { createConcreteAutoSpecAdapter } from "./AutoSpecAdapter.ts";
 import { type AutoSpecBackendOptions, createAutospecBackends } from "./autospecBackends.ts";

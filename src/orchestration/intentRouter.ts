@@ -13,7 +13,7 @@
  * normal-language intent by the orchestrator / extension hook.
  */
 
-import { type ExecutionMode, type FlagEnv, chooseMode, readAutospecFlags } from "./missionMode.ts";
+import { type ExecutionMode, type FlagEnv, chooseMode, readAutospecFlags } from "../execution/missionMode.ts";
 import { deriveRequiredGates, mutationFactFromChangedFiles, workflowRank } from "./policies.ts";
 import type { Intent, IntentResult, RequiredGate, RiskProfile, WorkflowClass } from "./types.ts";
 

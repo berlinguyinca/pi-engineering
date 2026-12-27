@@ -58,18 +58,17 @@ The pipeline runs **asynchronously** with progress notifications:
 
 ## Orchestration missions (explicit; no longer automatic)
 
-A Mission starts when you ask for one: `/mission <request>`, or the model calling
-the `mission` tool because you asked for a durable, verified run. Ordinary
-coding prompts no longer start a Mission by default; they run in the normal
-interactive session, and `/work` shows the tasks, runs and verification.
-See [`docs/orchestration.md`](orchestration.md) for the full design.
+A Mission starts only when you type `/mission <request>`. The model cannot start
+one: the `mission` tool was removed on 2026-12-07. Ordinary coding prompts run in
+the normal interactive session, and `/work` shows the tasks, runs and
+verification. See [`docs/orchestration.md`](orchestration.md) for the design.
 
-The earlier behaviour (an engineering-intent prompt is told to run through the
-`mission` tool) is still available with `execution.legacy_auto_invoke: true` in
-`engineering.yaml`. **That setting is deprecated** and planned for removal once
-the criteria in
-`docs/specs/pi-engineering-missionless-fabric-20261028-v1/PHASE-6-RETIREMENT.md`
-hold; nothing has been removed yet, and `/mission` and the `mission` tool stay.
+**Missions are being removed.** `/mission` works until its step in the
+[removal plan](specs/pi-engineering-missionless-fabric-20261028-v1/MISSION-REMOVAL-PLAN.md)
+lands. For new work use `/engineer`, or `/plan` followed by `/execute`.
+
+`execution.legacy_auto_invoke` in `engineering.yaml` has no effect since
+2026-12-01. It is still accepted so that existing files load.
 
 ```bash
 /mission Add a health endpoint
@@ -253,8 +252,7 @@ pinned model is never given up for an alternate. Each adoption is logged as a
   on this process's live missions.
 - Switching back to the model the session started on clears the process pin.
 - `/mission resume <id> --model auto` releases one mission, for example a
-  mission from before a restart. The mission tool's `clear_pin` action does the
-  same.
+  mission from before a restart.
 
 A released mission uses role pins and the router until you switch models again.
 
@@ -393,24 +391,23 @@ is what a failed reload rolls back to; it saves well under 0.1 s.
 
 ### Interrupting and cancelling a mission
 
-Pressing Esc while the `mission` tool or `/mission` runs **pauses** the mission
-instead of cancelling it. In-flight work stops, interrupted tasks stay
-resumable, and progress is kept. The mission waits until you continue it with
-`/mission resume <id>` or the tool's `resume` action. A resumed mission keeps its
-operator pin. Only an explicit cancel ends a healthy mission: `/mission cancel
-<id>`, or the tool's `cancel` action.
+Pressing Esc while `/mission` runs **pauses** the mission instead of cancelling
+it. In-flight work stops, interrupted tasks stay resumable, and progress is kept.
+The mission waits until you continue it with `/mission resume <id>`. A resumed
+mission keeps its operator pin. Only an explicit cancel ends a healthy mission:
+`/mission cancel <id>`.
 
 The pause is recorded on the mission the moment Esc lands. Until you resume it,
 nothing automatic resumes it: not the supervisor, not infrastructure
 auto-resume, not repair. The pause shows wherever a mission's state shows:
-mission status, `/mission-status`, the tool's status action, `/engineering-status`
+mission status, `/mission-status`, `/engineering-status`
 and the footer. It reads `PAUSED by operator at <time> — automatic
 repair is off; resume with /mission resume <id> (add --model auto to release a
 model pin)`, next to the mission's operator pin if it has one. It survives a
 restart and clears on `/mission resume` or `/mission cancel`.
 
 A mission that cannot pause stays in the state it is in and is not cancelled;
-the tool reports "interrupt noted". This covers a mission that is
+the command reports "interrupt noted". This covers a mission that is
 `NEEDS_ATTENTION`, `BLOCKED` or `WAITING_FOR_USER`. An interrupt that arrives
 before any work was planned still cancels, because there is nothing to keep.
 
@@ -418,9 +415,8 @@ before any work was planned still cancels, because there is nothing to keep.
 
 Esc pauses the turn you are watching. Dozens of missions can run at once, and the
 one worth stopping is rarely the one on screen, so a mission can also be paused
-by name: `/mission pause <id>`, or the `mission` tool's `pause` action. No live
-turn is needed. The pause is written to the mission first, so automatic recovery
-is off from that instant and the supervisor leaves the mission alone even after a
+by name: `/mission pause <id>`. No live turn is needed. The pause is written to
+the mission first, so automatic recovery is off from that instant and the supervisor leaves the mission alone even after a
 restart; then whatever is live is stopped — a dispatched pipeline parks itself
 with its work, a queued or waiting mission is parked with its resume recorded.
 `/mission resume <id>` continues it.
@@ -2067,11 +2063,10 @@ same-inode/different-device as the mount generation the record already calls it.
 Substitution stays covered: the lock root must still carry its own domain token, be
 mode `0700` owned by the current user, and match the inode the durable record names.
 
-When the runtime cannot open for a directory, the `mission` tool and `/mission`
-(including `/mission cancel`) report why:
-`Orchestrator not initialized for this directory: <reason>`. The tool also
-returns a `details.diagnostics` entry with code `orchestrator_init_failed`. A
-refusal that a re-stamp can heal (`LOCK_DOMAIN_RESTAMP_CONFLICT`) names
+When the runtime cannot open for a directory, `/mission` (including
+`/mission cancel`) reports why:
+`Orchestrator not initialized for this directory: <reason>`. A refusal that a
+re-stamp can heal (`LOCK_DOMAIN_RESTAMP_CONFLICT`) names
 `pi-engineering doctor --repair` in its own message; one that cannot be healed —
 a substituted inode, a foreign domain token, a group-writable root — says so and
 leaves the record exactly as it found it, because adopting an identity the store

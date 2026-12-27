@@ -11,7 +11,6 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { MemorySteeringLedger } from "../../src/orchestration/steering.ts";
 import { SteeringReceiver } from "../../src/runtime/herdr/SteeringReceiver.ts";
 import {
   checkHerdrUrl,
@@ -19,6 +18,7 @@ import {
   keyFileStatProblem,
 } from "../../src/runtime/herdr/herdrConnection.ts";
 import { createLineageFromConnection } from "../../src/runtime/herdr/lineageConfig.ts";
+import { MemorySteeringLedger } from "../../src/runtime/herdr/steering.ts";
 
 const seg = (...p: string[]) => p.join("");
 

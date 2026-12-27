@@ -2,6 +2,11 @@
 
 Status: **all six epic children merged (2026-12-07/08). Criteria 1-2 waived by operator directive 2026-12-08 (#767 closed with the waiver recorded on it). Retirement is NOT complete: criterion 3 has a harness (#773, rebuilt after #770) but no measured live run yet — it needs the operator's `PI_BENCH_GATEWAY_*` env, which no agent session may provision. Phase 5.5 audit: 2026-12-07, addendum same day. 2026-12-08: main restored to lint/typecheck green and the superseded #770 benchmark test dropped (#775).**
 
+> **2026-12-26, operator directive (epic #749, reopened):** Missions are removed completely, including `/mission` and
+> `MissionStore`. This supersedes removal step 4 below ("MissionStore is **not** retired by this plan"). The operator
+> approved it knowing criterion 3 was never measured on large or high-risk tasks. The work is ordered in
+> [`MISSION-REMOVAL-PLAN.md`](./MISSION-REMOVAL-PLAN.md).
+
 ## What shipped (merged to main)
 - Phase 1: implicit Missions off by default. `execution.legacy_auto_invoke: true` in `engineering.yaml` restores the old behaviour per operator, per repository, or globally. This is the canary/rollback switch; no env flag.
 - Phase 2: read-only `LedgerWorkProjection` and `projectLegacyMissions`. Existing Missions stay readable and resumable; `mergeWorkGraphs` reports an id present in two stores as a conflict.

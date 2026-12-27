@@ -1,10 +1,10 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import type { ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { WorkerResult } from "../core/types.ts";
+import { MISSION_DEPTH_ENV, missionDepth } from "../execution/missionMode.ts";
 import { TOOL_TRANSITION_RULE } from "../guard/RecoveryController.ts";
 import { classifyError } from "../guard/transient.ts";
 import { reviewResultTool } from "../lifecycle/reviewResultTool.ts";
-import { MISSION_DEPTH_ENV, missionDepth } from "../orchestration/missionMode.ts";
 import { resolveWorkerSkills } from "../skillpack/workerPacks.ts";
 import { PROSE_ROLES, workerContext } from "../workers/PiWorkerExecutor.ts";
 import type { WorkerExecutor, WorkerRequest, WorkerRun } from "../workers/WorkerExecutor.ts";

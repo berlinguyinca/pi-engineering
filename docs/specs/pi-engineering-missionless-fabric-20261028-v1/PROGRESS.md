@@ -2,6 +2,8 @@
 
 Updated: 2026-12-07 (Phase 5.5 audit). Update this file at every phase boundary.
 
+**Active work since 2026-12-26:** complete removal of Missions, tracked in [`MISSION-REMOVAL-PLAN.md`](./MISSION-REMOVAL-PLAN.md) (epic #749).
+
 ## Setup facts
 - Host: bender. Spec ZIP came from the Mac (`ssh macbook-pro`, `~/Downloads/pi-engineering-missionless-fabric-v1-fixed.zip`), copied via scp, sha256 `cd66d4fc304272d809e4db7aeb4586806b249f11dc50ede6199508989cfb6ec8` verified identical on both ends. Archive listing had no absolute or `..` paths.
 - Primary checkout `~/IdeaProjects/pi-engineering` is on `fix/pr372-reconstructed-candidate-replay` (63 ahead, untracked work) — **do not touch**.

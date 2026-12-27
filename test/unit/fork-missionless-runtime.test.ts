@@ -4,8 +4,8 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import type { SteeringItem } from "../../src/orchestration/steering.ts";
 import { EngineeringRuntime } from "../../src/runtime/EngineeringRuntime.ts";
+import type { SteeringItem } from "../../src/runtime/herdr/steering.ts";
 import { FakeWorkerExecutor } from "../../src/workers/FakeWorkerExecutor.ts";
 
 const sh = (cwd: string, ...args: string[]): string =>

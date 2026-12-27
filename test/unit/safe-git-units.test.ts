@@ -29,8 +29,8 @@ import {
   subcommandIndex,
   withoutInjectedConfig,
 } from "../../src/git/safeGit.ts";
-import { MemorySteeringLedger, applySteering, parseSteeringItem } from "../../src/orchestration/steering.ts";
 import { loadHerdrConnection } from "../../src/runtime/herdr/herdrConnection.ts";
+import { MemorySteeringLedger, applySteering, parseSteeringItem } from "../../src/runtime/herdr/steering.ts";
 
 test("applyPinDelta moves a pin by exactly what the command changed, never by what else is in the config", () => {
   const row = (k: string, v: string) => `${k}\0${v}`;

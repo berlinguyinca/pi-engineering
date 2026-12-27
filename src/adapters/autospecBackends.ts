@@ -10,13 +10,13 @@
  *
  * Nothing here is imported by core. The factory returns `null` unless both
  * `PI_AUTOSPEC_ENABLED` and `PI_AUTOSPEC_MANAGED_ENABLED` are on
- * (src/orchestration/missionMode.ts), so Pi without AutoSpec is unchanged.
+ * (src/execution/missionMode.ts), so Pi without AutoSpec is unchanged.
  */
 
 import { randomUUID } from "node:crypto";
 import type { ArtifactStore } from "../artifacts/ArtifactStore.ts";
 import type { Evidence } from "../core/types.ts";
-import { type FlagEnv, readAutospecFlags } from "../orchestration/missionMode.ts";
+import { type FlagEnv, readAutospecFlags } from "../execution/missionMode.ts";
 import type {
   StageRun,
   VerificationProfile,

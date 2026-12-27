@@ -39,6 +39,7 @@ import type { RoleRouter } from "../capability/router.ts";
 import { tunedCompactionTokens } from "../compaction/autoTune.ts";
 import { normalizeAgentDir } from "../core/piAgentDir.ts";
 import type { WorkerResult, WorkerRole, WorkerUsage } from "../core/types.ts";
+import { missionDepthSpawnHook } from "../execution/missionMode.ts";
 import type { AdmissionController } from "../gateway/AdmissionController.ts";
 import { type GatewayAdmissionConfig, sharedAdmissionController, sharedGatewayConfig } from "../gateway/config.ts";
 import { preflightEnabled, preflightWorkerShape } from "../gateway/preflight.ts";
@@ -102,8 +103,6 @@ import {
 } from "../inference/streamResume.ts";
 import { DEFAULT_POLICY, loadExecutionConfig } from "../lifecycle/policy.ts";
 import { reviewResultTool } from "../lifecycle/reviewResultTool.ts";
-import { missionDepthSpawnHook } from "../orchestration/missionMode.ts";
-import { NO_CHANGE_LOOP_PREVENTED_MARKER } from "../orchestration/recovery.ts";
 import { type RequestBodyBudgetConfig, resolveRequestBodyBudgetConfig } from "../request/bodyBudget.ts";
 import {
   TRUNCATED_REPLY,
@@ -139,6 +138,7 @@ import {
   workerCompactionSettings,
 } from "./contextBudget.ts";
 import { registerLocalProviders } from "./localProviders.ts";
+import { NO_CHANGE_LOOP_PREVENTED_MARKER } from "./noChangeMarker.ts";
 import { type ProcessQuarantine, sharedProcessQuarantine } from "./processQuarantine.ts";
 import {
   MUTATING_ROLES,
