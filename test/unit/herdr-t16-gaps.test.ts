@@ -20,6 +20,7 @@ import {
   parseSteeringItem,
 } from "../../src/runtime/herdr/steering.ts";
 import { FakeGithubClient } from "../support/fakeGithubClient.ts";
+import { githubWorld } from "../support/githubStore.ts";
 
 // ─── steering: the live fence read ───────────────────────────────────────────────────────────────
 
@@ -354,16 +355,7 @@ const ref = (t: string): GithubRef => {
 
 describe("githubSync asks Herdr to record the re-review", () => {
   const moved = async () => {
-    const store = MissionStore.open(JsonlEventStore.inMemory());
-    const mission = store.createMission({
-      title: "m",
-      goal: "work on #12",
-      user_request: "g",
-      repository: ".",
-      base_ref: "b",
-      risk_profile: "low",
-      workflow_class: "engineering",
-    });
+    const { store, workId } = githubWorld();
     const client = new FakeGithubClient();
     client.put("github.com/acme/widgets#12", { title: "Issue", state: "open" });
     client.put("github.com/acme/widgets#30", {
@@ -373,12 +365,12 @@ describe("githubSync asks Herdr to record the re-review", () => {
     });
     const now = () => new Date(clock).toISOString();
     let clock = Date.parse("2026-10-23T00:00:00.000Z");
-    await discoverGithubLinks(client, store, cfg, { missionId: mission.mission_id, goal: "work on #12" }, now);
+    await discoverGithubLinks(client, store, cfg, { missionId: workId, goal: "work on #12" }, now);
     await linkPullRequest(
       client,
       store,
       {
-        missionId: mission.mission_id,
+        missionId: workId,
         prRef: ref("https://github.com/acme/widgets/pull/30"),
         subjects: [{ kind: "task", id: "t1" }],
       },

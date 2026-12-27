@@ -23,9 +23,11 @@ import { fileURLToPath } from "node:url";
 import type { WorkspaceManifest } from "../../src/core/workTypes.ts";
 import { GitRepo } from "../../src/git/GitRepo.ts";
 import { createGithubClient } from "../../src/github/client.ts";
+import { LedgerGithubStore } from "../../src/github/ledgerStore.ts";
 import { emitLinkRecorded } from "../../src/github/lineage.ts";
 import { linkPullRequest } from "../../src/github/prLinks.ts";
 import { ingestAutoSpecDag } from "../../src/integrations/autospec/dagIngest.ts";
+import { Ledger } from "../../src/ledger/Ledger.ts";
 import { decideMerge } from "../../src/merge/mergeGate.ts";
 import { MissionStore } from "../../src/orchestration/missionStore.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
@@ -158,7 +160,9 @@ describe("scenario 2 / AutoSpec mission: DAG -> worktrees -> PR -> independent r
     st.checks = { ...(st.checks ?? {}), [sha]: [{ name: "ci", conclusion }] };
     writeFileSync(f, JSON.stringify(st));
   };
-  /** One `pi-engineering github sync` tick as a child process. The store is single-writer, so the test closes its own. */
+  /** The GitHub records, read fresh: the sync process writes to the same ledger. */
+  const records = async () => new LedgerGithubStore(await Ledger.create(join(storeDir, "ledger.jsonl")));
+  /** One `pi-engineering github sync` tick as a child process. */
   const syncCli = async (): Promise<any> => {
     await store.flush();
     await emitter.idle();
@@ -456,7 +460,7 @@ describe("scenario 2 / AutoSpec mission: DAG -> worktrees -> PR -> independent r
     prNumber = pr.ref.number;
     head1 = pr.headSha;
     assert.equal(head1, git(worktrees["t-1"]!.path, "rev-parse", "HEAD"), "the PR head is the real commit");
-    const links = await linkPullRequest(client, store, {
+    const links = await linkPullRequest(client, await records(), {
       missionId,
       prRef: pr.ref,
       subjects: [{ kind: "task", id: "TSK-t-1" }],
@@ -580,7 +584,7 @@ describe("scenario 2 / AutoSpec mission: DAG -> worktrees -> PR -> independent r
     assert.notEqual(head2, head1);
     const client = createGithubClient({ enabled: true, ghPath: join(tmp, "gh", "gh") });
     assert.ok(client);
-    const relink = await linkPullRequest(client, store, {
+    const relink = await linkPullRequest(client, await records(), {
       missionId,
       prRef: { host: "github.com", owner: "acme", repo: "widgets", number: prNumber, kind: "pr" },
       subjects: [{ kind: "task", id: "TSK-t-1" }],
@@ -597,7 +601,7 @@ describe("scenario 2 / AutoSpec mission: DAG -> worktrees -> PR -> independent r
     assert.equal(tick.rereviews.length, 1);
     assert.equal(tick.rereviews[0].head, head2);
     assert.equal(tick.rereviews[0].dispatch, "ok", "the operator's command ran");
-    assert.equal(store.getGithubLink(relink[0]!.linkId)?.observed.headSha, head2);
+    assert.equal((await records()).getGithubLink(relink[0]!.linkId)?.observed.headSha, head2);
     assert.equal(tick.gates[0].decision, "reject", "Pi's candidate was the old head: it is not merged");
     await eventually(
       async () => (await plane.node(PR_NODE(prNumber))).body.node?.attrs?.head_sha === head2,
@@ -655,7 +659,7 @@ describe("scenario 2 / AutoSpec mission: DAG -> worktrees -> PR -> independent r
     const again = await syncCli();
     assert.equal(again.rereviews.length, 0, "a second tick does not request again");
     assert.equal(again.staleSignals, 0);
-    const requests = store.listGithubRereviews(missionId);
+    const requests = (await records()).listGithubRereviews(missionId);
     assert.equal(requests.length, 1);
     assert.equal(requests[0]?.headSha, head2);
     assert.equal(requests[0]?.previousHeadSha, head1);

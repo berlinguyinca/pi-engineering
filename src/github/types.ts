@@ -1,6 +1,6 @@
 /**
- * Durable records of the optional GitHub linkage layer (T05). They live in the mission
- * journal (MissionStore events `github.*`) and are plain data: replay rebuilds them.
+ * Durable records of the optional GitHub linkage layer (T05). They live on the
+ * Engineering Ledger (`github.*` events, see `ledgerStore.ts`) and are plain data: replay rebuilds them.
  */
 import { createHash } from "node:crypto";
 

@@ -48,6 +48,9 @@ and `test/unit/ledger-transitions.test.ts` (stale owner) test each one on the `/
 - a provider outage pauses work and does not use up attempts
 - write-conflicting tasks do not run at the same time
 
+GitHub links, re-review requests and gate decisions are kept on the Ledger (`src/github/ledgerStore.ts`). The mission
+store only reads the links of old missions.
+
 ## Decisions
 
 Accepted by the operator on 2026-12-27:

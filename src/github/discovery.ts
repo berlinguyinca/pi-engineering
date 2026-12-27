@@ -31,7 +31,7 @@ import {
   suggestionIdFor,
 } from "./types.ts";
 
-/** The slice of MissionStore the layer writes through (so a fake is trivial). */
+/** What the layer writes through (so a fake is trivial). */
 export interface GithubLinkStore {
   recordGithubLink(record: GithubLinkRecord): GithubLinkRecord;
   suggestGithubLink(suggestion: GithubLinkSuggestion): GithubLinkSuggestion | undefined;
@@ -42,6 +42,8 @@ export interface GithubLinkStore {
   ): boolean;
   getGithubSuggestion(suggestionId: string): GithubLinkSuggestion | undefined;
   listGithubLinks(missionId?: string): GithubLinkRecord[];
+  /** Wait until what was recorded is durable; throws when it is not. */
+  flush?(): Promise<void>;
 }
 
 export interface DiscoveryTask {

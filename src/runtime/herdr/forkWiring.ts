@@ -172,7 +172,7 @@ export function withFallbackForkSources(primary: ForkRuntimeSources, fallback: F
 /** The active PR links of every task that depends, directly or not, on `taskId` (a pure read of the ledger). */
 export function downstreamPrNodes(
   store: {
-    listTasks(): Array<{ task_id: string; mission_id: string; depends_on: string[] }>;
+    listTasks(): Array<{ task_id: string; depends_on: string[] }>;
     listGithubLinks(missionId?: string): Array<{
       status: string;
       targetKind: string;

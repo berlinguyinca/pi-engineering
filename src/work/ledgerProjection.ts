@@ -227,6 +227,7 @@ export class LedgerWorkProjection {
   private noteDirty(event: LedgerEvent): void {
     if (this.dirtyAll) return;
     if (event.type.startsWith("agent.")) return; // run facts only; liveness is read-time
+    if (event.type.startsWith("github.")) return; // GitHub records change no task or run
     if (event.type === "evidence.recorded") {
       const ev = event.payload.evidence as Evidence | undefined;
       if (ev?.candidate_id) {

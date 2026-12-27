@@ -7,28 +7,18 @@ import {
   discoverGithubLinks,
   dismissSuggestion,
 } from "../../src/github/discovery.ts";
+import { LedgerGithubStore } from "../../src/github/ledgerStore.ts";
 import { linkClosingIssues, linkPullRequest, parsePrCreateOutput } from "../../src/github/prLinks.ts";
 import { parseGithubRef } from "../../src/github/refs.ts";
 import { suggestionIdFor } from "../../src/github/types.ts";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 import { FakeGithubClient } from "../support/fakeGithubClient.ts";
+import { githubWorld } from "../support/githubStore.ts";
 
 const cfg = { defaultRepo: "acme/widgets" };
 const NOW = () => "2026-10-23T00:00:00.000Z";
 
 function setup() {
-  const backend = JsonlEventStore.inMemory();
-  const store = MissionStore.open(backend);
-  const mission = store.createMission({
-    title: "m",
-    goal: "g",
-    user_request: "g",
-    repository: ".",
-    base_ref: "base",
-    risk_profile: "low",
-    workflow_class: "engineering",
-  });
+  const { ledger, store, workId } = githubWorld();
   const client = new FakeGithubClient();
   client.put("github.com/acme/widgets#12", { title: "Retry the upload", state: "open" });
   client.put("github.com/acme/widgets#13", { title: "Other thing", state: "open" });
@@ -38,7 +28,7 @@ function setup() {
     state: "open",
     pr: { state: "open", headSha: "a".repeat(40), body: "Fixes #12" },
   });
-  return { backend, store, mission, client };
+  return { ledger, store, workId, client };
 }
 const ref = (t: string) => {
   const r = parseGithubRef(t, cfg);
@@ -80,13 +70,13 @@ describe("branch and closing-keyword parsing", () => {
 
 describe("discovery: explicit links vs suggestions", () => {
   it("links only explicit references, verified against GitHub", async () => {
-    const { store, mission, client } = setup();
+    const { store, workId, client } = setup();
     const result = await discoverGithubLinks(
       client,
       store,
       cfg,
       {
-        missionId: mission.mission_id,
+        missionId: workId,
         goal: "Implement the thing described in #12 and acme/api#4",
         tasks: [
           { id: "t1", title: "Do #13" },
@@ -97,38 +87,38 @@ describe("discovery: explicit links vs suggestions", () => {
     );
     assert.equal(result.status, "ok");
     assert.deepEqual(result.linked.map((l) => `${l.subject.kind}:${l.subject.id}->${l.target}`).sort(), [
-      `mission:${mission.mission_id}->issue:github.com/acme/api#4`,
-      `mission:${mission.mission_id}->issue:github.com/acme/widgets#12`,
+      `mission:${workId}->issue:github.com/acme/api#4`,
+      `mission:${workId}->issue:github.com/acme/widgets#12`,
       "task:t1->issue:github.com/acme/widgets#13",
     ]);
     assert.equal(result.unresolved.length, 1);
     assert.match(result.unresolved[0]?.reason ?? "", /no such/);
     assert.ok(result.linked.every((l) => l.provenance === "explicit_ref" && l.status === "active"));
-    assert.equal(store.listGithubLinks(mission.mission_id).length, 3);
+    assert.equal(store.listGithubLinks(workId).length, 3);
   });
 
   it("search hits are SUGGESTIONS with a reason, never links", async () => {
-    const { store, mission, client } = setup();
+    const { store, workId, client } = setup();
     client.searchResults.push({ ref: { ...ref("#13"), kind: "issue" }, title: "Other thing", state: "open" });
     const result = await discoverGithubLinks(
       client,
       store,
       cfg,
-      { missionId: mission.mission_id, goal: "improve upload retry handling" },
+      { missionId: workId, goal: "improve upload retry handling" },
       NOW,
     );
     assert.equal(result.linked.length, 0);
     assert.equal(result.suggested.length, 1);
     assert.match(result.suggested[0]?.reason ?? "", /needs confirmation/);
-    assert.equal(store.listGithubLinks(mission.mission_id).length, 0, "nothing was linked");
-    assert.equal(store.listGithubSuggestions(mission.mission_id).length, 1);
+    assert.equal(store.listGithubLinks(workId).length, 0, "nothing was linked");
+    assert.equal(store.listGithubSuggestions(workId).length, 1);
 
     // Re-running does not duplicate the suggestion.
     const again = await discoverGithubLinks(
       client,
       store,
       cfg,
-      { missionId: mission.mission_id, goal: "improve upload retry handling" },
+      { missionId: workId, goal: "improve upload retry handling" },
       NOW,
     );
     assert.equal(again.suggested.length, 0);
@@ -136,12 +126,12 @@ describe("discovery: explicit links vs suggestions", () => {
   });
 
   it("a weak branch shape is a suggestion; a prefixed one is explicit", async () => {
-    const { store, mission, client } = setup();
+    const { store, workId, client } = setup();
     const weak = await discoverGithubLinks(
       client,
       store,
       cfg,
-      { missionId: mission.mission_id, goal: "x", branch: "13-other" },
+      { missionId: workId, goal: "x", branch: "13-other" },
       NOW,
     );
     assert.equal(weak.linked.length, 0);
@@ -150,7 +140,7 @@ describe("discovery: explicit links vs suggestions", () => {
       client,
       store,
       cfg,
-      { missionId: mission.mission_id, goal: "x", branch: "feat/issue-12-retry" },
+      { missionId: workId, goal: "x", branch: "feat/issue-12-retry" },
       NOW,
     );
     assert.deepEqual(
@@ -160,13 +150,13 @@ describe("discovery: explicit links vs suggestions", () => {
   });
 
   it("operator and AutoSpec mappings link, with their provenance; bad mappings are reported", async () => {
-    const { store, mission, client } = setup();
+    const { store, workId, client } = setup();
     const result = await discoverGithubLinks(
       client,
       store,
       cfg,
       {
-        missionId: mission.mission_id,
+        missionId: workId,
         goal: "no refs here",
         mappings: [
           { subject: { kind: "task", id: "t9" }, ref: "https://github.com/acme/widgets/issues/12" },
@@ -181,13 +171,13 @@ describe("discovery: explicit links vs suggestions", () => {
   });
 
   it("confirmation turns a suggestion into a link with confirmed provenance; dismissal does not", async () => {
-    const { store, mission, client } = setup();
+    const { store, workId, client } = setup();
     client.searchResults.push({ ref: { ...ref("#13"), kind: "issue" }, title: "Other thing", state: "open" });
     const { suggested } = await discoverGithubLinks(
       client,
       store,
       cfg,
-      { missionId: mission.mission_id, goal: "improve upload retry" },
+      { missionId: workId, goal: "improve upload retry" },
       NOW,
     );
     const id = suggested[0]?.suggestionId as string;
@@ -199,41 +189,36 @@ describe("discovery: explicit links vs suggestions", () => {
   });
 
   it("API errors link nothing and are reported", async () => {
-    const { store, mission, client } = setup();
+    const { store, workId, client } = setup();
     client.fail("*", "rate_limited");
-    const result = await discoverGithubLinks(
-      client,
-      store,
-      cfg,
-      { missionId: mission.mission_id, goal: "see #12" },
-      NOW,
-    );
+    const result = await discoverGithubLinks(client, store, cfg, { missionId: workId, goal: "see #12" }, NOW);
     assert.equal(result.linked.length, 0);
     assert.equal(result.errors[0]?.kind, "rate_limited");
     assert.equal(store.listGithubLinks().length, 0);
   });
 
   it("GitHub absent: inert, no calls, no events", async () => {
-    const { store, mission, backend } = setup();
+    const { store, workId, ledger } = setup();
     await store.flush();
-    const before = backend.count();
-    const result = await discoverGithubLinks(null, store, cfg, { missionId: mission.mission_id, goal: "see #12" }, NOW);
+    const before = ledger.count();
+    const result = await discoverGithubLinks(null, store, cfg, { missionId: workId, goal: "see #12" }, NOW);
     assert.deepEqual([result.status, result.linked, result.suggested], ["disabled", [], []]);
     assert.equal(await confirmSuggestion(null, store, cfg, "x"), undefined);
     assert.deepEqual(
       await linkPullRequest(null, store, {
-        missionId: mission.mission_id,
+        missionId: workId,
         prRef: ref("#30"),
         subjects: [{ kind: "task", id: "t" }],
       }),
       [],
     );
     await store.flush();
-    assert.equal(backend.count(), before);
+    await store.flush();
+    assert.equal(ledger.count(), before);
   });
 
   it("hostile issue text is stored bounded and redacted", async () => {
-    const { store, mission } = setup();
+    const { store, workId } = setup();
     const token = `ghp_${"y".repeat(36)}`;
     const hostile = new FakeGithubClient();
     hostile.put("github.com/acme/widgets#12", { title: `$(rm -rf /) ${token} ${"T".repeat(5000)}`, state: "open" });
@@ -244,7 +229,7 @@ describe("discovery: explicit links vs suggestions", () => {
       stderr: "",
       code: 0,
     }));
-    const result = await discoverGithubLinks(real, store, cfg, { missionId: mission.mission_id, goal: "#12" }, NOW);
+    const result = await discoverGithubLinks(real, store, cfg, { missionId: workId, goal: "#12" }, NOW);
     const title = result.linked[0]?.observed.title ?? "";
     assert.ok(!title.includes(token));
     assert.ok(title.length <= 200);
@@ -266,12 +251,12 @@ describe("PR linkage", () => {
   });
 
   it("links task, attempt and commit to the PR and records the head SHA", async () => {
-    const { store, mission, client } = setup();
+    const { store, workId, client } = setup();
     const links = await linkPullRequest(
       client,
       store,
       {
-        missionId: mission.mission_id,
+        missionId: workId,
         prRef: ref("https://github.com/acme/widgets/pull/30"),
         subjects: [
           { kind: "task", id: "t1" },
@@ -293,14 +278,14 @@ describe("PR linkage", () => {
   });
 
   it("works without a client when the caller supplies the head SHA; refuses an unverifiable one", async () => {
-    const { store, mission } = setup();
+    const { store, workId } = setup();
     const pr = ref("https://github.com/acme/widgets/pull/30");
     assert.equal(
       (
         await linkPullRequest(
           null,
           store,
-          { missionId: mission.mission_id, prRef: pr, subjects: [{ kind: "task", id: "t1" }], headSha: "c".repeat(40) },
+          { missionId: workId, prRef: pr, subjects: [{ kind: "task", id: "t1" }], headSha: "c".repeat(40) },
           NOW,
         )
       ).length,
@@ -311,7 +296,7 @@ describe("PR linkage", () => {
         await linkPullRequest(
           null,
           store,
-          { missionId: mission.mission_id, prRef: pr, subjects: [{ kind: "task", id: "t2" }], headSha: "zz" },
+          { missionId: workId, prRef: pr, subjects: [{ kind: "task", id: "t2" }], headSha: "zz" },
           NOW,
         )
       ).length,
@@ -323,7 +308,7 @@ describe("PR linkage", () => {
           null,
           store,
           {
-            missionId: mission.mission_id,
+            missionId: workId,
             prRef: ref("#30"),
             subjects: [{ kind: "task", id: "t3" }],
             headSha: "c".repeat(40),
@@ -337,14 +322,14 @@ describe("PR linkage", () => {
   });
 
   it("rejects an unverified short SHA and a PR GitHub says does not exist", async () => {
-    const { store, mission, client } = setup();
+    const { store, workId, client } = setup();
     const pr = ref("https://github.com/acme/widgets/pull/30");
     assert.equal(
       (
         await linkPullRequest(
           null,
           store,
-          { missionId: mission.mission_id, prRef: pr, subjects: [{ kind: "task", id: "t1" }], headSha: "abc1234" },
+          { missionId: workId, prRef: pr, subjects: [{ kind: "task", id: "t1" }], headSha: "abc1234" },
           NOW,
         )
       ).length,
@@ -358,7 +343,7 @@ describe("PR linkage", () => {
           client,
           store,
           {
-            missionId: mission.mission_id,
+            missionId: workId,
             prRef: ghost,
             subjects: [{ kind: "task", id: "t1" }],
             headSha: "d".repeat(40),
@@ -375,7 +360,7 @@ describe("PR linkage", () => {
         await linkPullRequest(
           client,
           store,
-          { missionId: mission.mission_id, prRef: pr, subjects: [{ kind: "task", id: "t1" }], headSha: "d".repeat(40) },
+          { missionId: workId, prRef: pr, subjects: [{ kind: "task", id: "t1" }], headSha: "d".repeat(40) },
           NOW,
         )
       ).length,
@@ -385,14 +370,14 @@ describe("PR linkage", () => {
   });
 
   it("a closing keyword for ANOTHER repo becomes a suggestion, never a link", async () => {
-    const { store, mission, client } = setup();
+    const { store, workId, client } = setup();
     client.put("github.com/victim/secret#5", { title: "Private-ish", state: "open" });
     const links = await linkClosingIssues(
       client,
       store,
       cfg,
       {
-        missionId: mission.mission_id,
+        missionId: workId,
         prRef: ref("https://github.com/acme/widgets/pull/30"),
         prBody: "Fixes #12 and fixes victim/secret#5",
         subjects: [{ kind: "task", id: "t1" }],
@@ -403,7 +388,7 @@ describe("PR linkage", () => {
       links.map((l) => l.target),
       ["issue:github.com/acme/widgets#12"],
     );
-    const s = store.listGithubSuggestions(mission.mission_id);
+    const s = store.listGithubSuggestions(workId);
     assert.equal(s.length, 1);
     assert.equal(s[0]?.target, "issue:github.com/victim/secret#5");
     assert.match(s[0]?.reason ?? "", /another repository/);
@@ -421,22 +406,22 @@ describe("PR linkage", () => {
   });
 
   it("a suggestion is skipped when the subject is already linked to that target", async () => {
-    const { store, mission, client } = setup();
+    const { store, workId, client } = setup();
     const link = await linkPullRequest(
       client,
       store,
       {
-        missionId: mission.mission_id,
+        missionId: workId,
         prRef: ref("https://github.com/acme/widgets/pull/30"),
-        subjects: [{ kind: "mission", id: mission.mission_id }],
+        subjects: [{ kind: "mission", id: workId }],
       },
       NOW,
     );
     assert.equal(link.length, 1);
     const got = store.suggestGithubLink({
-      suggestionId: suggestionIdFor(mission.mission_id, { kind: "mission", id: mission.mission_id }, link[0]!.target),
-      missionId: mission.mission_id,
-      subject: { kind: "mission", id: mission.mission_id },
+      suggestionId: suggestionIdFor(workId, { kind: "mission", id: workId }, link[0]!.target),
+      missionId: workId,
+      subject: { kind: "mission", id: workId },
       target: link[0]!.target,
       targetKind: "pr",
       reason: "r",
@@ -449,13 +434,13 @@ describe("PR linkage", () => {
   });
 
   it("links closing issues of a PR body and remembers the PR", async () => {
-    const { store, mission, client } = setup();
+    const { store, workId, client } = setup();
     const links = await linkClosingIssues(
       client,
       store,
       cfg,
       {
-        missionId: mission.mission_id,
+        missionId: workId,
         prRef: ref("https://github.com/acme/widgets/pull/30"),
         prBody: "Fixes #12",
         subjects: [{ kind: "task", id: "t1" }],
@@ -466,40 +451,34 @@ describe("PR linkage", () => {
   });
 });
 
-describe("persistence through the mission store", () => {
+describe("persistence on the ledger", () => {
   it("links, suggestions and corrections survive replay; re-recording is idempotent", async () => {
-    const { store, backend, mission, client } = setup();
+    const { store, ledger, workId, client } = setup();
     client.searchResults.push({ ref: { ...ref("#13"), kind: "issue" }, title: "Other thing", state: "open" });
-    await discoverGithubLinks(
-      client,
-      store,
-      cfg,
-      { missionId: mission.mission_id, goal: "improve upload retry; see #12" },
-      NOW,
-    );
+    await discoverGithubLinks(client, store, cfg, { missionId: workId, goal: "improve upload retry; see #12" }, NOW);
     const link = store.listGithubLinks()[0];
     assert.ok(link);
     await store.flush();
-    const countBefore = backend.count();
+    const countBefore = ledger.count();
     store.recordGithubLink(link);
     await store.flush();
-    assert.equal(backend.count(), countBefore, "identical active link emits nothing");
+    assert.equal(ledger.count(), countBefore, "identical active link emits nothing");
     assert.equal(store.correctGithubLink(link.linkId, { observed: { state: "closed" } }, "issue closed"), true);
     assert.equal(store.correctGithubLink(link.linkId, { observed: { state: "closed" } }, "issue closed"), false);
     await store.flush();
 
-    const replayed = MissionStore.open(backend);
+    const replayed = new LedgerGithubStore(ledger);
     assert.deepEqual(replayed.listGithubLinks(), store.listGithubLinks());
     assert.deepEqual(replayed.listGithubSuggestions(), store.listGithubSuggestions());
     assert.equal(replayed.getGithubLink(link.linkId)?.observed.state, "closed");
   });
 
-  it("refuses links for an unknown mission", () => {
+  it("refuses a link without a work id", () => {
     const { store } = setup();
     assert.throws(() =>
       store.recordGithubLink({
         linkId: "x",
-        missionId: "nope",
+        missionId: "",
         subject: { kind: "mission", id: "nope" },
         target: "issue:github.com/a/b#1",
         targetKind: "issue",

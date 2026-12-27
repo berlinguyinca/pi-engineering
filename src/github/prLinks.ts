@@ -83,6 +83,7 @@ export async function linkPullRequest(
       }),
     );
   }
+  await store.flush?.();
   return out;
 }
 
@@ -150,5 +151,6 @@ export async function linkClosingIssues(
       if (link) out.push(link);
     }
   }
+  await store.flush?.();
   return out;
 }

@@ -14,9 +14,9 @@ import {
   parseGithubRef,
   refKey,
 } from "../../src/github/index.ts";
+import { LedgerGithubStore } from "../../src/github/ledgerStore.ts";
 import type { GithubLinkRecord } from "../../src/github/types.ts";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
+import { Ledger } from "../../src/ledger/Ledger.ts";
 import { EnvelopeStore } from "../../src/runtime/herdr/envelopeStore.ts";
 import { loadLineageEmitter } from "../../src/runtime/herdr/lineageConfig.ts";
 import { FakeGithubClient } from "../support/fakeGithubClient.ts";
@@ -207,27 +207,16 @@ describe("scenario 7 / cross-repo issues in the Herdr graph", () => {
         `  gh_path: ${JSON.stringify(join(root, "gh", "gh"))}`,
       ].join("\n")}\n`,
     );
-    // the links a mission would hold (recorded in-process through the real discovery), in a store the CLI then reads
+    // the links a work item would hold (recorded in-process through the real discovery), in a store the CLI then reads
     const storeDir = join(root, "store");
     mkdirSync(storeDir, { recursive: true });
-    const backend = await JsonlEventStore.open(join(storeDir, "orchestration.jsonl"));
-    const store = MissionStore.open(backend);
-    const mission = store.createMission({
-      title: "s7",
-      goal: "acme/api#31 and acme/web#32",
-      user_request: "g",
-      repository: ".",
-      base_ref: "b",
-      risk_profile: "low",
-      workflow_class: "engineering",
-    });
+    const store = new LedgerGithubStore(await Ledger.create(join(storeDir, "ledger.jsonl")));
     const fake = new FakeGithubClient();
     fake.put("github.com/acme/api#31", { title: "Provide the API", state: "open" });
     fake.put("github.com/acme/web#32", { title: "Use the API", state: "open" });
-    await discoverGithubLinks(fake, store, {}, { missionId: mission.mission_id, goal: "acme/api#31 and acme/web#32" });
+    await discoverGithubLinks(fake, store, {}, { missionId: "WI-s7", goal: "acme/api#31 and acme/web#32" });
     assert.equal(store.listGithubLinks().length, 2, "control: both issues are linked");
     await store.flush();
-    backend.close();
 
     const out = await new Promise<{ code: number; stdout: string; stderr: string }>((res, rej) => {
       const child = spawn(

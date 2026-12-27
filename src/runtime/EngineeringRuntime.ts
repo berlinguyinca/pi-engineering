@@ -31,6 +31,7 @@ import type { PlanTaskInput } from "../core/workTypes.ts";
 import { workflowMutatesRepo } from "../execution/intentRouter.ts";
 import { sharedAdmissionController } from "../gateway/config.ts";
 import { GitRepo } from "../git/GitRepo.ts";
+import { LedgerGithubStore } from "../github/ledgerStore.ts";
 import { classifyError } from "../guard/transient.ts";
 import { MissionCapacityScheduler } from "../inference/missionCapacityScheduler.ts";
 import { Ledger } from "../ledger/Ledger.ts";
@@ -859,6 +860,7 @@ export class EngineeringRuntime {
   private readonly missionResumeFlights = new Map<string, Promise<import("../orchestration/types.ts").Mission>>();
   /** Work items whose latest worker run ended in an outage. */
   private readonly outages = new Map<string, WorkOutage>();
+  private githubStore: LedgerGithubStore | undefined;
   /** Which live session may run a plan. Null when no orchestration namespace could be opened. */
   private planCustody: MissionCustody | null = null;
   private readonly supervisorSettlementFlights = new Map<string, Promise<void>>();
@@ -955,7 +957,10 @@ export class EngineeringRuntime {
             verifierStages: buildVerifierStages(this.missionStore!.listValidationEvidence(m.mission_id)),
             lifecycle: this.missionStore!.getCanonicalLifecycle(m.mission_id),
             routingDecisions: this.missionStore!.listRoutingDecisions(m.mission_id),
-            githubLinks: this.missionStore!.listGithubLinks(m.mission_id),
+            githubLinks: [
+              ...this.missionStore!.listGithubLinks(m.mission_id),
+              ...this.githubRecords().listGithubLinks(m.mission_id),
+            ],
           }));
           // FR-04: after recovery is granted, the republish finalizes the stale
           // tag before the file is built so the freshly written file is clean;
@@ -2205,8 +2210,21 @@ export class EngineeringRuntime {
         const host = {
           boundRoot: (repoId: string) => rt.repositoryRegistry.get(repoId).root,
           openRoot: async (path: string) => (await GitRepo.open(path))?.root ?? null,
-          links: store,
-          downstreamPrs: (taskId: string) => downstreamPrNodes(store, taskId),
+          links: rt.githubRecords(),
+          downstreamPrs: (taskId: string) =>
+            downstreamPrNodes(
+              {
+                listTasks: () => [
+                  ...store.listTasks(),
+                  ...rt.ledger
+                    .listWorkItems()
+                    .flatMap((w) => rt.ledger.listTasks(w.id))
+                    .map((t) => ({ task_id: t.id, depends_on: t.depends_on })),
+                ],
+                listGithubLinks: () => [...store.listGithubLinks(), ...rt.githubRecords().listGithubLinks()],
+              },
+              taskId,
+            ),
           // A PR opened for Ledger-native work is recorded on its work item; a Mission task id is not one, so it is skipped.
           onPrLinked: async (taskId: string, pr: { host: string; owner: string; repo: string; number: number }) => {
             const wiId = rt.ledger.getWorkItem(taskId) ? taskId : rt.ledger.getTask(taskId)?.result_work_item_id;
@@ -2251,6 +2269,12 @@ export class EngineeringRuntime {
     const backend = namespace.backend as typeof namespace.backend & { refresh?: () => unknown };
     backend.refresh?.();
     return backend.all();
+  }
+
+  /** The GitHub links, re-reviews and gate decisions recorded for this repository. */
+  githubRecords(): LedgerGithubStore {
+    this.githubStore ??= new LedgerGithubStore(this.ledger);
+    return this.githubStore;
   }
 
   /** Release this runtime's share of its orchestration namespace. Idempotent. */
