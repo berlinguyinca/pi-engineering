@@ -79,6 +79,30 @@ pi-engineering missions list        # every one on this machine
 nothing is running it. The remaining steps are in the
 [removal plan](specs/pi-engineering-missionless-fabric-20261028-v1/MISSION-REMOVAL-PLAN.md).
 
+### Approving a plan before workers start
+
+Optional, and off unless `engineering.yaml` has a `plan_review:` block:
+
+```yaml
+# ~/.pi/agent/engineering.yaml
+plan_review:
+  modes: {low: skip, medium: offer, high: require, critical: require}
+  plannotator:
+    command: herdr-plannotator
+```
+
+`/execute` and planner/worker runs then ask for a review of the exact plan before
+the first worker starts. `require` starts nothing without an approval, also when
+the reviewer cannot be reached. `offer` goes on when the reviewer is unavailable.
+An approval holds for that plan only: continuing it does not ask again, and a run
+that replans itself must get the new plan approved. The decisions are kept on the
+Ledger.
+
+If a plan is refused, start a changed one with `/execute <request>`, or ask again
+with `/execute <id>`. `/engineer` and `/tournament` have no plan, so this does not
+apply to them. A repository's `.pi/engineering.yaml` can only make the rules
+stricter.
+
 `execution.legacy_auto_invoke` in `engineering.yaml` has no effect since
 2026-12-01. It is still accepted so that existing files load.
 

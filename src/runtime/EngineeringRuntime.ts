@@ -22,6 +22,7 @@ import type {
   WorkerRole,
 } from "../core/types.ts";
 import { ROLE_BUDGETS } from "../core/types.ts";
+import type { PlanTaskInput } from "../core/workTypes.ts";
 import { GitRepo } from "../git/GitRepo.ts";
 import { LedgerGithubStore } from "../github/ledgerStore.ts";
 import { MissionCapacityScheduler } from "../inference/missionCapacityScheduler.ts";
@@ -32,6 +33,7 @@ import { acceptsCustomTools, selectOmpWorker } from "../omp/selectWorker.ts";
 import { MissionStore } from "../orchestration/missionStore.ts";
 import { MissionObservability } from "../orchestration/observability/MissionObservability.ts";
 import type { MissionAttention } from "../orchestration/observability/attention.ts";
+import { ledgerPlanTasks, planReviewBlocker } from "../plan/sessionPlanGate.ts";
 import { tasksConflict, topoSort } from "../plan/taskDag.ts";
 import { redactSecrets } from "../platform/redact.ts";
 import { ResourceRegistry } from "../resources/ResourceRegistry.ts";
@@ -494,6 +496,7 @@ export class EngineeringRuntime {
   private githubStore: LedgerGithubStore | undefined;
   /** Which live session may run a plan. Null when no orchestration namespace could be opened. */
   private planCustody: MissionCustody | null = null;
+  private readonly agentDir: string | undefined;
   /** Writes its inventory in the background, so `close()` waits for it. */
   private capabilityRegistry: ModelCapabilityRegistry | null = null;
   /**
@@ -526,6 +529,7 @@ export class EngineeringRuntime {
 
   private constructor(opts: EngineeringRuntimeOptions) {
     this.cwd = opts.cwd;
+    this.agentDir = opts.agentDir;
     this.workDir = opts.workDir ?? "";
     this.worker = opts.worker ?? new PiWorkerExecutor({ model: opts.model, agentDir: opts.agentDir });
     this.reviewerWorker = opts.reviewerWorker ?? null;
@@ -2179,6 +2183,18 @@ Goal: "${goal}"`;
     };
   }
 
+  /** The optional `plan_review:` gate: null when this exact plan may run, otherwise why not. */
+  reviewPlan(planId: string, goal: string, tasks: PlanTaskInput[]): Promise<string | null> {
+    return planReviewBlocker({
+      ledger: this.ledger,
+      repoRoot: this.git?.root ?? this.cwd,
+      planId,
+      goal,
+      tasks,
+      agentDir: this.agentDir,
+    });
+  }
+
   /**
    * Execute a planned task DAG (spec §11). Runs each task through the standard
    * engineer pipeline in dependency (topological) order, blocks tasks whose
@@ -2279,6 +2295,20 @@ Goal: "${goal}"`;
       const msg = err instanceof Error ? err.message : String(err);
       await this.ledger.recordEntity("finding", msg, "open", actor, wi.id, { severity: "critical" });
       return { plan_work_item: wi, tasks, order: [], outcome: "failed", summary: msg, telemetry: this.telemetry };
+    }
+
+    const unfinished = tasks.some((t) => !["completed", "failed", "blocked"].includes(t.status));
+    const refused = unfinished ? await this.reviewPlan(wi.id, wi.goal, ledgerPlanTasks(tasks)) : null;
+    if (refused) {
+      await this.transitions.blockWorkItem(wi.id, refused, actor);
+      return {
+        plan_work_item: this.ledger.getWorkItem(wi.id) ?? wi,
+        tasks,
+        order,
+        outcome: "blocked",
+        summary: `${refused}\nNo worker was started. Run /execute <request> for a changed plan, or /execute ${wi.id} to ask again for this one.`,
+        telemetry: this.telemetry,
+      };
     }
 
     // Record write-scope conflicts among tasks that are otherwise parallelizable

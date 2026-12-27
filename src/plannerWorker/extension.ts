@@ -20,7 +20,9 @@ import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-c
 import { createRoleRouter } from "../capability/adapter.ts";
 import type { RoleName } from "../capability/roles.ts";
 import { compactSessionHandoff } from "../compaction/autoTune.ts";
+import type { PlanTaskInput } from "../core/workTypes.ts";
 import { loadMissionLimits } from "../lifecycle/policy.ts";
+import { contractPlanTasks } from "../plan/sessionPlanGate.ts";
 import type { MissionAttentionSnapshot } from "../runtime/herdr/MissionAttentionReporter.ts";
 import { RuntimeSession } from "../runtime/isolation/RuntimeSession.ts";
 import { describeModelChoice, sessionModelChoice } from "../runtime/operatorModelPin.ts";
@@ -57,6 +59,8 @@ import { ENGINEERING_MODES, type EngineeringMode, type MissionBrief, type Planne
 export interface PlannerWorkerHost {
   repoRoot: string;
   worker: WorkerExecutor;
+  /** The optional `plan_review:` gate: why this exact plan may not run, or null. */
+  reviewPlan?: (planId: string, goal: string, tasks: PlanTaskInput[]) => Promise<string | null>;
   /** In-memory attention transition tracking; only terminal/stalled states publish to HerdR. */
   reportAttention?: (snapshot: MissionAttentionSnapshot) => void;
   /** Operator-control lines (pause, model pin) of live orchestration missions. */
@@ -359,6 +363,9 @@ export function registerPlannerWorker(
         : limits.worker_inactivity_ms,
       ...(built.conn ? { routeEvents: new RouteEventFollower(built.conn) } : {}),
       ...(ctx.signal ? { signal: ctx.signal } : {}),
+      ...(host.reviewPlan
+        ? { reviewPlan: (goal, contracts) => host.reviewPlan!(missionId, goal, contractPlanTasks(contracts)) }
+        : {}),
       onEvent: (event) => {
         onEvent(event);
         const stalled =

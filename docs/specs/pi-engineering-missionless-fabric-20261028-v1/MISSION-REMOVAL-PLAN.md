@@ -52,7 +52,8 @@ that the Herdr fleet coordinator does not require them before removing them.
 Some opt-in features ran only for missions, so since step 5 they do nothing in a session. Before step 6, each one is
 either connected to `/engineer` and `/execute` or removed with its setting:
 
-- `plan_review:` holding workers back until the plan is approved (still works for `pi-engineering plan`)
+- `plan_review:` holding workers back until the plan is approved: **connected** to `/execute` and planner/worker runs
+  (`src/plan/sessionPlanGate.ts`)
 - the AutoSpec design gate (still works in the interactive lifecycle)
 - the decision-reference sweep of the completion gate (#510)
 - the automatic context handoff at the soft, preferred and emergency thresholds
