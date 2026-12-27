@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, realpathSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -116,6 +116,40 @@ test("a session has no mission command, shows old missions in /work and /summary
     await runtime.close();
     for (const handler of handlers.get("session_shutdown") ?? []) await handler({}, ctx);
     assert.deepEqual(history(eventsDir), before, "mission history is untouched");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("old missions' folders do not limit or break the tools of a live session, and a missing one is not mentioned", async (t) => {
+  const root = await repo();
+  const warn = t.mock.method(console, "warn", () => {});
+  try {
+    await writeFile(join(root, "needle.txt"), "findMeHere\n");
+    await exec("git", ["add", "."], { cwd: root });
+    // Two missions worked on this repository, a third on one that has been deleted since.
+    const gone = join(root, "..", "pi-eng-deleted-repository");
+    const missions = await writeOldMissions(root, (log) =>
+      [root, root, gone].map((canonicalRoot) => {
+        const { mission_id: missionId } = oldMission(log, root, "old");
+        const repositories = [{ repoId: `repo-${canonicalRoot}`, canonicalRoot, writableDomains: ["**"] }];
+        log.event("workspace.authorized", { manifest: { missionId, generation: 1, hash: "h", repositories } });
+        return missionId;
+      }),
+    );
+    const runtime = await EngineeringRuntime.open({ cwd: root, worker: new FakeWorkerExecutor({}) });
+    try {
+      for (const id of missions) assert.ok(runtime.missionStore?.getWorkspaceManifest(id), "the manifest was read");
+      const search = runtime.coreTools.find((tool) => tool.name === "repo_search")!;
+      const result = await search.execute("call", { query: "findMeHere" }, undefined, undefined, {
+        cwd: root,
+      } as never);
+      assert.match(JSON.stringify(result.content), /needle\.txt/);
+      const printed = warn.mock.calls.map((call) => String(call.arguments[0])).join("\n");
+      assert.doesNotMatch(printed, /MSN-/);
+    } finally {
+      await runtime.close();
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

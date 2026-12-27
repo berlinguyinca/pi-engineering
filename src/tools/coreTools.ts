@@ -16,9 +16,6 @@ export interface CoreServices {
   actor: () => Actor;
   /** Resolve the current repo base ref. */
   baseRef?: () => Promise<string> | string;
-  /** Authorized repository selected for this tool execution. */
-  repoId?: string;
-  repositoryRoot?: string;
 }
 
 /** Resolve a machine reference rather than trusting an agent-supplied prefix. */
@@ -508,7 +505,7 @@ export function buildCoreTools(
       const text = hits.length ? hits.map((h) => `${h.path}:${h.line} — ${h.text}`).join("\n") : "No matches.";
       return {
         content: [{ type: "text", text }],
-        details: { hits: hits.length, ...(services.repoId ? { repoId: services.repoId } : {}) },
+        details: { hits: hits.length },
       };
     },
   });

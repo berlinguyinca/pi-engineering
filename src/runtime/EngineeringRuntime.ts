@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join, resolve } from "node:path";
@@ -48,7 +49,6 @@ import { type WorkOutage, workOutage } from "../work/workOutage.ts";
 import { PiWorkerExecutor } from "../workers/PiWorkerExecutor.ts";
 import type { WorkerExecutor, WorkerRequest, WorkerRun } from "../workers/WorkerExecutor.ts";
 import { WAITING_FOR_INFERENCE_SUMMARY } from "../workers/activity.ts";
-import { RepositoryRegistry } from "../workspace/repositoryRegistry.ts";
 import { type SteeringReceiver, createSteeringReceiver } from "./herdr/SteeringReceiver.ts";
 import { type ExternalBridge, startExternalBridge } from "./herdr/externalAgent.ts";
 import {
@@ -413,8 +413,6 @@ export class EngineeringRuntime {
   steeringReceiver: SteeringReceiver | null = null;
   forkRuntime: ForkRuntime | null = null;
   externalBridge: ExternalBridge | null = null;
-  /** Repository bindings authorized for orchestration missions in this runtime. */
-  repositoryRegistry: RepositoryRegistry;
   /** Semantic tools whose repository services are selected from execution cwd. */
   coreTools: ReturnType<typeof buildCoreTools>;
   private readonly onPhase: ((event: RuntimePhaseEvent) => void) | null;
@@ -495,7 +493,6 @@ export class EngineeringRuntime {
     this.broker = null;
     this.git = null;
     this.missionStore = null;
-    this.repositoryRegistry = new RepositoryRegistry();
     this.coreTools = [];
   }
 
@@ -625,21 +622,6 @@ export class EngineeringRuntime {
       rt.missionStore =
         openedMissionStores.get(orchestrationPath) ?? OldMissions.fromEvents(orchestrationBackend.all());
       openedMissionStores.set(orchestrationPath, rt.missionStore);
-      // Register the workspace authority for every mission so the repository
-      // binding of an old mission still resolves. A manifest whose bound worktree
-      // has been reclaimed is logged and skipped, never fatal.
-      for (const mission of rt.missionStore.listMissions()) {
-        const manifest = rt.missionStore.getWorkspaceManifest(mission.mission_id);
-        if (manifest) {
-          try {
-            await rt.repositoryRegistry.register(manifest);
-          } catch (error) {
-            console.warn(
-              `[pi-engineering] Skipping workspace registration for ${mission.mission_id}: ${error instanceof Error ? error.message : String(error)}`,
-            );
-          }
-        }
-      }
       let routerAdapter: RoleRouterAdapter | Pick<RoleRouterAdapter, "route"> | undefined;
       try {
         const { createRoleRouter } = await import("../capability/adapter.ts");
@@ -679,20 +661,18 @@ export class EngineeringRuntime {
       }
       if (opts.blackhole) rt.blackhole = await BlackholeManager.open({ ...opts.blackhole, ledger: rt.ledger });
       // Bind the semantic tools (ledger_read, repo_search, ...) to THIS runtime so
-      // worker sessions get the tools their prompts require and always address the
-      // shared ledger/broker regardless of their cwd (a candidate worktree must not
-      // open a separate empty ledger).
+      // worker sessions always address the shared ledger regardless of their cwd (a
+      // worker's worktree must not open a separate empty ledger). The repository they
+      // read is the worktree they run in, so a reviewer sees the change under review.
       const tools = buildCoreTools(async (cwd) => {
-        const context = await rt.repositoryRegistry.resolve(cwd);
+        const checkout = await rt.linkedWorktree(cwd);
         return {
           ledger: rt.ledger,
           artifacts: rt.artifacts,
-          broker: context?.contextBroker ?? rt.broker,
+          broker: checkout ? await ContextBroker.open(checkout.root) : rt.broker,
           currentWorkItemId: () => rt.ledger.listWorkItems().at(-1)?.id ?? null,
           actor: () => ({ type: "system" }),
-          baseRef: async () => (context ? context.git.headCommit() : (rt.git?.headCommit() ?? "")),
-          repoId: context?.repoId,
-          repositoryRoot: context?.root,
+          baseRef: async () => (checkout ?? rt.git)?.headCommit() ?? "",
         };
       });
       rt.coreTools = tools;
@@ -715,6 +695,15 @@ export class EngineeringRuntime {
       EngineeringRuntime.releaseOrchestrationReference(orchestrationPath);
       throw error;
     }
+  }
+
+  /** The other worktree of this session's repository that contains `cwd`; undefined for any other directory. */
+  private async linkedWorktree(cwd: string): Promise<GitRepo | undefined> {
+    if (!this.git) return undefined;
+    const checkout = await GitRepo.open(cwd).catch(() => null);
+    if (!checkout || checkout.root === this.git.root) return undefined;
+    const [theirs, ours] = await Promise.all([checkout.commonDir(), this.git.commonDir()]).catch(() => ["", ""]);
+    return theirs && theirs === ours ? checkout : undefined;
   }
 
   /**
@@ -758,7 +747,13 @@ export class EngineeringRuntime {
       log: (message) => console.error(message),
       sources: (() => {
         const host = {
-          boundRoot: (repoId: string) => rt.repositoryRegistry.get(repoId).root,
+          boundRoot: (repoId: string) => {
+            const repositories = store.listMissions().flatMap((mission) => {
+              return store.getWorkspaceManifest(mission.mission_id)?.repositories ?? [];
+            });
+            const root = repositories.find((repository) => repository.repoId === repoId)?.canonicalRoot;
+            return root && existsSync(root) ? root : null;
+          },
           openRoot: async (path: string) => (await GitRepo.open(path))?.root ?? null,
           links: rt.githubRecords(),
           downstreamPrs: (taskId: string) =>

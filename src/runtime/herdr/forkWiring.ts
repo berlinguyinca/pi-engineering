@@ -50,7 +50,7 @@ export interface ForkRuntimeSources {
   getExecution(executionId: string): { task_id: string } | undefined;
   /** Repository and base ref of the work a task belongs to; undefined = not known on this host. */
   getScope(workId: string): ForkScope | undefined | Promise<ForkScope | undefined>;
-  /** Repository root bound to a task's repo id (throws when no manifest is active). */
+  /** Repository root bound to a task's repo id, or null. */
   boundRoot(repoId: string): string | null;
   /** Root of the git repository at `path`, or null. */
   openRoot(path: string): Promise<string | null>;
