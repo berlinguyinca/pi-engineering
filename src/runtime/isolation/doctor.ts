@@ -279,7 +279,7 @@ export async function runDoctor(options: {
   });
 
   if (options.agentDir) {
-    // Shape, duplicates and pinned-model checks only: the doctor has no model registry, so ids are verified at startup.
+    // Shape, duplicates and pinned-model checks only: the doctor has no model registry, so ids are verified when a switch is needed.
     const { loadPolicy } = await import("../../lifecycle/policy.ts");
     const { loadValidatedQuotaFallbacks } = await import("../quotaFallbackConfig.ts");
     const rolePins: Record<string, string | undefined> = {};
@@ -297,7 +297,7 @@ export async function runDoctor(options: {
       detail:
         quota.errors.length > 0
           ? `${quota.errors.join("; ")} (quota switching is disabled until fixed)`
-          : [...warnings, "ids are checked against the model registry at startup"].join("; "),
+          : [...warnings, "ids are checked against the model registry when a switch is needed"].join("; "),
       repairable: 0,
     });
   }
