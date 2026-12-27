@@ -2,23 +2,18 @@
  * Phase 6: the UI-facing worker activity of the omp path equals the legacy executor's. A mission agent task runs
  * through `realBackends` (the production seam the mission UI is fed from) on the legacy `PiWorkerExecutor` and on a
  * REAL omp (gated on OMP_BIN), both against the same scripted model over real HTTP. The activity each emits through
- * `onActivity` is normalized and compared; each event is then rendered by the real footer formatter
- * (`formatMissionActivity`) into a deterministic text capture, and the legacy capture is a checked-in golden.
- * Set UPDATE_GOLDEN=1 to rewrite it.
+ * `onActivity` is normalized and compared.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
 import { resolveGatewayConfig } from "../../src/gateway/config.ts";
 import { selectOmpWorker } from "../../src/omp/selectWorker.ts";
 import { ContextHandoffTrigger } from "../../src/orchestration/contextHandoffTrigger.ts";
 import { realBackends } from "../../src/orchestration/realBackends.ts";
-import type { RuntimeMissionActivityEvent } from "../../src/runtime/EngineeringRuntime.ts";
 import type { HandoffRecord } from "../../src/runtime/host/handoffKinds.ts";
-import { formatMissionActivity } from "../../src/status/missionActivity.ts";
 import { PiWorkerExecutor } from "../../src/workers/PiWorkerExecutor.ts";
 import type { WorkerActivity, WorkerExecutor } from "../../src/workers/WorkerExecutor.ts";
 import { makeFixtureRepo } from "../fixtures/make-fixture.ts";
@@ -27,13 +22,6 @@ import { startScriptedModel } from "../support/scriptedModelServer.ts";
 
 const skip = realOmpEnv() ? false : "UNVERIFIED: OMP_BIN not set; no real omp available";
 const ADD_OK = "export function add(a, b) {\n  return a + b;\n}\n";
-const GOLDEN = join(
-  fileURLToPath(new URL(".", import.meta.url)),
-  "..",
-  "fixtures",
-  "legacy-golden",
-  "ui-activity-engineer.golden.txt",
-);
 const scratch = mkdtempSync(join(tmpdir(), "pe-parity-ui-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
@@ -49,41 +37,6 @@ const normalize = (events: WorkerActivity[]): string[] =>
       e.context ? `${e.context.model}:${e.context.tokens}/${e.context.window}` : "-",
     ].join(" | "),
   );
-
-/** One deterministic footer line per activity: the real formatter over a fixed mission frame. */
-function render(events: WorkerActivity[]): string {
-  return `${events
-    .map((e) => {
-      const frame: RuntimeMissionActivityEvent = {
-        missionId: "m-1",
-        title: "t",
-        phase: "run",
-        state: "running",
-        health: "healthy",
-        approximatePercent: 0,
-        acceptanceCoverage: { completed: 0, total: 1, approximatePercent: 0 },
-        workflowProgress: { completed: 0, total: 1, approximatePercent: 0 },
-        summary: "running",
-        activeWorkers: 1,
-        waitingWorkers: 0,
-        failedWorkers: 0,
-        lastMeaningfulProgressAt: null,
-        action: "monitor",
-        reason: "worker running",
-        recovery: { attempt: 0, maxAttempts: 3 },
-        nextAction: "monitor",
-        nextActionAt: null,
-        owner: "o",
-        repository: "r",
-        task: "task-1",
-        preservedWork: [],
-        observedAt: "2026-01-01T00:00:00.000Z",
-        workersDetail: [{ workerId: "w", taskId: "task-1", status: "running", currentActivity: e.summary }],
-      };
-      return formatMissionActivity(frame).detail;
-    })
-    .join("\n")}\n`;
-}
 
 function legacyAgentDir(baseUrl: string): string {
   const dir = mkdtempSync(join(scratch, "legacy-agent-"));
@@ -199,7 +152,7 @@ async function ompEvents(): Promise<WorkerActivity[]> {
 }
 
 describe("UI-facing worker activity: omp path equals legacy (real omp)", { skip, timeout: 300_000 }, () => {
-  it("the normalized activity sequence and its rendered footer lines are identical, and match the legacy golden", async () => {
+  it("the normalized activity sequence is identical", async () => {
     const legacy = await legacyEvents();
     const omp = await ompEvents();
     const l = normalize(legacy);
@@ -209,11 +162,6 @@ describe("UI-facing worker activity: omp path equals legacy (real omp)", { skip,
       "the run includes a write tool",
     );
     assert.deepEqual(normalize(omp), l, "same UI-facing activity events, in the same order, with the same shapes");
-    const shown = render(legacy);
-    assert.equal(render(omp), shown, "the rendered footer text is identical");
-    if (process.env.UPDATE_GOLDEN === "1") writeFileSync(GOLDEN, shown);
-    assert.equal(shown, readFileSync(GOLDEN, "utf8"), "the legacy render matches the checked-in golden");
-
     const legacyHandoffs = await triggerRecords(legacy);
     assert.ok(legacyHandoffs.length >= 1, "the scripted usage fires the context-threshold trigger on legacy");
     assert.deepEqual(await triggerRecords(omp), legacyHandoffs, "the trigger fires identically on the omp path");

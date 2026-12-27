@@ -89,19 +89,6 @@ function renderUnsafe(state: HarnessStatusState, width: number, config: StatusBa
     full.push({ text: formatTask(state.task, 32), priority: 7 });
     short.push({ text: formatTask(state.task, 0), priority: 7 });
   }
-  const mission = state.task?.missionStatus;
-  if (mission && config.showMissionStatus) {
-    full.push({
-      text: `${mission.live ? `${mission.live} · ` : ""}${mission.token} · why ${mission.reason} · next ${mission.next}`,
-      priority: 10,
-    });
-    short.push({ text: mission.live ?? mission.token, priority: 10 });
-  } else if (mission?.token.includes("PAUSED")) {
-    // The strip carries no resume hint, so a paused mission keeps one here even in the lean bar.
-    full.push({ text: `${mission.token} · ${mission.next}`, priority: 10 });
-    const hint = /\/mission resume \S+/.exec(mission.next)?.[0];
-    short.push({ text: hint ? `${mission.token} · ${hint}` : mission.token, priority: 10 });
-  }
   if (config.showWait && state.wait) {
     const wait = formatWait(state.wait, nowMs);
     full.push({ text: wait, priority: 8 });
@@ -138,9 +125,6 @@ function renderUnsafe(state: HarnessStatusState, width: number, config: StatusBa
   // outlives all of them, because it is the only segment that explains an idle
   // session.
   for (const min of [5, 6, 7, 8]) stages.push({ segs: short.filter((s) => s.priority >= min), level: null });
-  if (state.task?.missionStatus) {
-    for (const min of [9, 10]) stages.push({ segs: short.filter((s) => s.priority >= min), level: null });
-  }
 
   for (const stage of stages) {
     const line = composeStage(stage, state, width, config);

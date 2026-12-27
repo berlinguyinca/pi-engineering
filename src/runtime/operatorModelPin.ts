@@ -134,19 +134,6 @@ export function describeOperatorPause(mission: Pick<Mission, "mission_id" | "ope
   return `PAUSED by operator at ${mission.operator_paused_at}`;
 }
 
-/** Operator-control lines for a mission: the pause, then the model pin. */
-export function describeMissionControl(
-  mission: Pick<Mission, "mission_id" | "operator_paused_at" | "operator_model_pin">,
-): string[] {
-  return [describeOperatorPause(mission), describeMissionModel(mission)].filter((line): line is string => !!line);
-}
-
-/** Status line for one mission's persisted pin. */
-export function describeMissionModel(mission: Pick<Mission, "operator_model_pin">): string | null {
-  const pin = mission.operator_model_pin;
-  return pin ? `model: ${modelKey(pin)} (operator pin)` : null;
-}
-
 export interface PinTransition {
   missionId: string;
   from: string | null;

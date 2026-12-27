@@ -1,12 +1,8 @@
 /**
- * Mission auto-invoke decision (spec 06).
+ * Does this prompt ask for engineering work (spec 06)?
  *
- * The extension injects a directive telling the model to delegate engineering
- * requests to the `mission` tool. Injecting it for the wrong prompt is costly:
- * a bare "retry" re-launched a mission, a question became a mission, a
- * headless `--print` run was told to call a tool that could not start, and a
- * session whose mission tool had already answered "not initialized" kept being
- * told to call it. This decides, deterministically, whether to inject.
+ * Decides, deterministically, whether delegation advice may be shown. A bare
+ * "retry", a question, small talk or a headless `--print` run never gets any.
  */
 
 import type { WorkflowClass } from "../core/workTypes.ts";
@@ -25,16 +21,10 @@ const WORKFLOW_ORDER: WorkflowClass[] = [
 ];
 const workflowRank = (w: WorkflowClass): number => WORKFLOW_ORDER.indexOf(w);
 
-/** Minimum classifier confidence for injecting the directive. */
+/** Minimum classifier confidence for giving advice. */
 export const AUTO_INVOKE_MIN_CONFIDENCE = 0.6;
-/** Prompts with fewer words than this are treated as chat, not a mission request. */
+/** Prompts with fewer words than this are treated as chat, not a request for work. */
 export const AUTO_INVOKE_MIN_WORDS = 4;
-/**
- * User turns after which a "not initialized" mission tool is tried again.
- * Auto-invoke is what calls the tool, so without a retry the flag could only
- * clear on a call that auto-invoke itself suppresses.
- */
-export const MISSION_UNAVAILABLE_RETRY_TURNS = 20;
 /** Re-submits of the same prompt within this window are harness retries. */
 const RESUBMIT_WINDOW_MS = 30_000;
 
@@ -50,8 +40,6 @@ export interface AutoInvokeInput {
   prompt: string;
   /** Pi run mode (`print` for `pi -p`). */
   mode?: string;
-  /** The mission tool already reported unavailable/not initialized in this session. */
-  missionToolUnavailable: boolean;
   lastAutoInvoked: { prompt: string; at: number } | null;
   now: number;
   minConfidence?: number;
@@ -74,8 +62,7 @@ export function decideAutoInvoke(input: AutoInvokeInput): AutoInvokeDecision {
   });
   if (!prompt) return skip("empty prompt");
   if (/^\/\w/.test(prompt)) return skip("slash command routes explicitly");
-  if (input.mode === "print") return skip("print mode is headless; no mission directive");
-  if (input.missionToolUnavailable) return skip("mission tool already reported unavailable in this session");
+  if (input.mode === "print") return skip("print mode is headless; no advice");
   if (
     input.lastAutoInvoked &&
     input.lastAutoInvoked.prompt === prompt &&
@@ -84,7 +71,7 @@ export function decideAutoInvoke(input: AutoInvokeInput): AutoInvokeDecision {
     return skip("harness re-submit of the same prompt");
   }
   if (BARE_CONTINUATION.test(prompt)) return skip("bare retry/continue prompt");
-  if (/\?\s*$/.test(prompt)) return skip("question, not a mission request");
+  if (/\?\s*$/.test(prompt)) return skip("question, not a request for work");
   const words = prompt.split(/\s+/).filter(Boolean).length;
   if (words < AUTO_INVOKE_MIN_WORDS || CHAT_OPENER.test(prompt)) return skip("short or chat-like prompt");
 
@@ -96,25 +83,11 @@ export function decideAutoInvoke(input: AutoInvokeInput): AutoInvokeDecision {
   }
   const workflow = workflowForIntent(classified.intent);
   if (workflowRank(workflow) < workflowRank("engineering")) {
-    return skip(`workflow ${workflow} does not need a mission`, workflow, classified.confidence);
+    return skip(`workflow ${workflow} needs no engineering run`, workflow, classified.confidence);
   }
   const min = input.minConfidence ?? AUTO_INVOKE_MIN_CONFIDENCE;
   if (classified.confidence < min) {
     return skip(`intent confidence ${classified.confidence.toFixed(2)} below ${min}`, workflow, classified.confidence);
   }
   return { invoke: true, workflow, confidence: classified.confidence, reason: `engineering intent (${workflow})` };
-}
-
-// decideMissionDirective removed in MEF Phase 6 Step 2 (2026-12-01).
-// The legacy auto-invoke directive is gone; the foreground agent handles
-// engineering requests directly. Only delegation advice remains.
-
-/**
- * True when a mission tool result is the tool's own "cannot serve missions
- * here" message (src/tools/coreTools.ts `notInitialized`). Matching only that
- * prefix keeps an ordinary mission report ("validation evidence is
- * unavailable") from switching auto-invoke off for the session.
- */
-export function missionToolReportedUnavailable(text: string): boolean {
-  return /^(?:Orchestrator|Engineering runtime) not initialized for this directory\b/.test(text.trim());
 }

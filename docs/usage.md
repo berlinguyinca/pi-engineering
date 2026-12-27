@@ -69,13 +69,12 @@ up attempts. Run `/execute` again to continue: finished tasks are not repeated.
 Old missions can still be read:
 
 ```bash
-/mission-status                     # the old missions of this repository
-/mission inspect <id> [workerId]    # recorded activity
-/mission why <id>                   # how it ended, and what blocked it
-pi-engineering missions list        # every one on this machine
+/work                               # in a session: this repository's work, old missions included
+pi-engineering missions list        # every unfinished one on this machine (--all: finished ones too)
+pi-engineering missions why <id>    # how it ended, and what blocked it
 ```
 
-`/work` shows them too. An old mission that says `EXECUTING` was never finished;
+An old mission that says `EXECUTING` was never finished;
 nothing is running it. The remaining steps are in the
 [removal plan](specs/pi-engineering-missionless-fabric-20261028-v1/MISSION-REMOVAL-PLAN.md).
 
@@ -873,13 +872,10 @@ rather than a branch name that could move after verification.
 
 | Command        | Effect                                                        |
 | -------------- | ------------------------------------------------------------- |
-| `/mission inspect <id> [workerId]` | Recorded activity of an old mission: worker/model routing, last 20 summaries, changed files, tests, retries and blockers. A worker ID filters it. |
-| `/mission why <id>` | How an old mission ended: blocking task, failure category and reason, retry counters, stranded branches, per-task usage and per-model errors. Offline equivalent: `pi-engineering missions why --store <dir> <id> [--json]`. |
-| `/mission-status` | List the old missions of this repository (read only).      |
 | `/herdr update [--check] [--os] [--host <host>]...` | Update every herdr fabric system (this machine and every enabled `herdr machine list` machine) without interrupting running sessions, by running the herdr-engineering CLI `herdr-eng update --json` (`HERDR_ENG_BIN`, else the fleet install `~/.venvs/herdr-engineering/bin/herdr-eng`, else `herdr-eng` on PATH). Progress goes on the status line; one notification ends it with a per-host table. `--check` changes nothing, `--os` adds OS packages, `--host` narrows (repeatable). See "`/herdr update`" below. |
 | `/room [say <text> \| assign <agent> <text> \| rooms \| log [simple\|activity\|expert] [--after <sequence>]]` | Thin client over Herdr's room API (needs the `herdr:` block): project tree, current agents, attention inbox and a link to the full graph; post a message or assign work; `log` prints the room's events (simple = chat and finished or blocked tasks, activity adds every task change, expert adds sequence and event id) with terminal escapes stripped. No local state; closing Pi cancels nothing. |
 | `/engineering-mode [m]` | Show or set the execution mode (`auto`, `planner-worker`, `single`). |
-| `/engineering-status` / `-plan` / `-workers` | Planner/worker mission status, contract DAG, role/model telemetry. `-status` also shows the session's model (`model: X (operator pin)`). |
+| `/engineering-status` / `-plan` / `-workers` | Planner/worker run status, contract DAG, role/model telemetry. `-status` also shows the session's model (`model: X (operator pin)`). |
 | `/engineering-model [auto]` | Show the model this session's planner/worker runs use; `auto` clears the operator pin set by `/model`. |
 | `/engineering-tools [lean\|all\|status]` | Show or switch which engineering tools the model sees this session (see "Lean tool set"). |
 | `/engineer G`  | Full adaptive workflow (scout → implement → verify → review). |

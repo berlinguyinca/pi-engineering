@@ -3,7 +3,7 @@
  * phase 4). Pure: it never starts anything. `direct` and `adaptive` stay silent
  * so ordinary interactive behaviour is unchanged; `team` is an explicit opt-in
  * that tells the foreground agent to coordinate parallel agents. No preference
- * creates a Mission or relaxes review, verification or risk gates.
+ * relaxes review, verification or risk gates.
  */
 import type { ExecutionPreference } from "../lifecycle/policy.ts";
 import type { AutoInvokeDecision } from "./autoInvoke.ts";
@@ -16,7 +16,7 @@ export interface DelegationAdvice {
 }
 
 const TEAM_MESSAGE =
-  "[pi-engineering] Execution preference: team. For this engineering request, split independent parts across separate agents using the `subagent` tool (modes: single, parallel, chain), keep one owner for integration, and record each handover through the verified handoff protocol so the receiving agent acknowledges it. Delegation never replaces review or verification: every part still needs its own evidence before the work is called done. Do not create a Mission unless the user asks for one.";
+  "[pi-engineering] Execution preference: team. For this engineering request, split independent parts across separate agents using the `subagent` tool (modes: single, parallel, chain), keep one owner for integration, and record each handover through the verified handoff protocol so the receiving agent acknowledges it. Delegation never replaces review or verification: every part still needs its own evidence before the work is called done.";
 
 export function delegationAdvice(preference: ExecutionPreference, classified: AutoInvokeDecision): DelegationAdvice {
   if (!classified.invoke) return { advise: false, reason: `not an engineering request: ${classified.reason}` };

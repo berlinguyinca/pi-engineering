@@ -15,8 +15,6 @@ import {
 } from "../src/runtime/herdr/herdrUpdateCommand.ts";
 import { runRoomCommand } from "../src/runtime/herdr/roomClient.ts";
 import registerInteractiveSkills from "../src/skillpack/interactiveSkills.ts";
-import { formatMissionActivity } from "../src/status/missionActivity.ts";
-import { formatMissionInspection, missionActivityAge } from "../src/tools/missionReport.ts";
 import { InstallLayout } from "../src/update/installLayout.ts";
 
 import type { Model } from "@earendil-works/pi-ai/compat";
@@ -38,11 +36,7 @@ import { contextReading, planModelSwitch } from "../src/context/usage.ts";
 import { registerDoneCheck } from "../src/delivery/doneCheck.ts";
 import { registerDeliveryHints } from "../src/delivery/hints.ts";
 import { buildVerifyTools } from "../src/delivery/tools.ts";
-import {
-  MISSION_UNAVAILABLE_RETRY_TURNS,
-  decideAutoInvoke,
-  missionToolReportedUnavailable,
-} from "../src/execution/autoInvoke.ts";
+import { decideAutoInvoke } from "../src/execution/autoInvoke.ts";
 import { delegationAdvice } from "../src/execution/delegation.ts";
 import { gatewayWaitLabel } from "../src/gateway/admissionNotice.ts";
 import { AdvisedModelSwitch } from "../src/gateway/advisedSwitch.ts";
@@ -119,7 +113,6 @@ import { LedgerFeeder } from "../src/panel/feeders/LedgerFeeder.ts";
 import { DEFAULT_WORKSPACE_TTL_MS, WorkspaceFeeder } from "../src/panel/feeders/WorkspaceFeeder.ts";
 import { PanelRefreshLoop } from "../src/panel/refreshLoop.ts";
 import { registerPlannerWorker } from "../src/plannerWorker/extension.ts";
-import { MISSIONS_RETIRED } from "../src/platform/eventstore/readOnly.ts";
 import { defaultPriorartPaths, ensurePriorart } from "../src/platform/priorartDependency.ts";
 import { redactSecrets } from "../src/platform/redact.ts";
 import { registerRemoteDockerGuidance } from "../src/remoteDocker/guidance.ts";
@@ -156,7 +149,6 @@ import {
 } from "../src/runtime/janitor.ts";
 import {
   clearOperatorModelPin,
-  describeMissionControl,
   describeModelChoice,
   onOperatorModelSelect,
   resetSessionModelChoice,
@@ -326,33 +318,6 @@ const inferweave: InferweaveProvider | null = inferweaveConfig.enabled
 
 async function getRuntime(ctx: ExtensionCommandContext, worker?: EngineeringRuntime): Promise<EngineeringRuntime> {
   return getRuntimeByCwd(worker ? worker.cwd : runtimeCwd(ctx.cwd), ctx.model);
-}
-
-class AmbiguousMissionOwnerError extends Error {}
-
-/**
- * The runtime whose history holds an old mission. A session launched in a parent
- * directory rebinds to a nested worktree, so that is not necessarily the runtime
- * of the CURRENT binding. When none holds it, the current binding answers (and
- * reports the id unknown itself). Two holders is refused: guessing would show
- * the wrong mission.
- */
-async function runtimeForMission(
-  missionId: string | undefined,
-  current: () => Promise<EngineeringRuntime>,
-): Promise<EngineeringRuntime> {
-  if (!missionId) return current();
-  const refuse = (owners: EngineeringRuntime[]): never => {
-    throw new AmbiguousMissionOwnerError(
-      `mission ${missionId} is held by ${owners.length} open runtimes (${owners.map((r) => r.cwd).join(", ")}); refusing to guess which one to act on`,
-    );
-  };
-  const holders = [...runtimes.values()].map((e) => e.runtime).filter((r) => r.missionStore?.getMission(missionId));
-  if (holders.length === 0) return current();
-  const active = await current().catch(() => null);
-  if (active && holders.includes(active)) return active;
-  if (holders.length > 1) return refuse(holders);
-  return holders[0]!;
 }
 
 /**
@@ -526,9 +491,6 @@ async function getRuntimeByCwd(cwd: string, model?: Model<any>): Promise<Enginee
   }
 }
 
-// The activity vocabulary is shared with the panel; it lives in src/status.
-export { formatMissionActivity };
-
 /**
  * Compact work status row (one line). Reads only an already-open runtime, never opens one, and writes only when
  * the text changed, so an idle session causes no UI churn.
@@ -657,14 +619,13 @@ const runtimeOpenFailures = new Map<string, string>();
  * Resolve tools to the runtime for the calling cwd, opening it lazily so the
  * semantic tools work in the interactive session without a prior command.
  */
-async function resolveServices(cwd: string, missionId?: string): Promise<CoreServices | null> {
+async function resolveServices(cwd: string): Promise<CoreServices | null> {
   let rt: EngineeringRuntime;
   const effective = runtimeCwd(cwd);
   try {
-    rt = await runtimeForMission(missionId, () => getRuntimeByCwd(effective));
+    rt = await getRuntimeByCwd(effective);
     runtimeOpenFailures.delete(cwd);
   } catch (error) {
-    if (error instanceof AmbiguousMissionOwnerError) throw error;
     // Concurrency is not a failure mode any more (per-session event streams,
     // automatic stale-owner recovery), so what reaches here is a genuine
     // filesystem/permission problem. Surface the REAL reason — in the tool
@@ -768,7 +729,7 @@ export function registerEngineering(pi: ExtensionAPI) {
     })
     .catch(() => {});
   // Housekeeping: reclaim worktrees abandoned by crashed or killed runs and
-  // expire unused Rust target caches. Live missions keep their worktrees, and
+  // expire unused Rust target caches. Unfinished old missions keep their worktrees, and
   // uncommitted work is committed to its branch before a checkout goes away,
   // so this is safe to run at session start and periodically while the
   // session stays open. Never awaited: a slow sweep must not delay a session.
@@ -861,7 +822,7 @@ export function registerEngineering(pi: ExtensionAPI) {
     },
   });
   // One control socket per live PI session. The socket answers directly while
-  // a mission is awaiting a worker; another PI process never opens this
+  // a tool call is running; another PI process never opens this
   // session's transcript or writes its event store to ask for status.
   let activeControl: SessionControlServer | null = null;
   let maintenanceCompacting = false;
@@ -931,11 +892,7 @@ export function registerEngineering(pi: ExtensionAPI) {
     pi.on("tool_execution_start", (event, ctx) => {
       void observeWorkspaceActivity(ctx.cwd, event.args);
     });
-    pi.on("tool_execution_update", (event) => {
-      const content = event.toolName === "mission" ? event.partialResult?.content : null;
-      const progress = Array.isArray(content) && typeof content[0]?.text === "string" ? content[0].text : undefined;
-      activeControl?.toolUpdated(event.toolName, progress, event.toolCallId);
-    });
+    pi.on("tool_execution_update", (event) => activeControl?.toolUpdated(event.toolName, undefined, event.toolCallId));
     pi.on("tool_execution_end", (event) => activeControl?.toolEnded(event.toolName, event.toolCallId));
     // Upstream's subagent entry (pi 1.8.0) maps details.isError onto the
     // runtime error state through this hook; the vendored factory has no pi,
@@ -1011,9 +968,9 @@ export function registerEngineering(pi: ExtensionAPI) {
     });
   }
 
-  // ─── Operator model pin: missions follow an explicit /model switch ───────
-  // The operator's switch becomes this session's operator pin; its missions
-  // adopt it at their next worker dispatch (src/runtime/operatorModelPin.ts).
+  // ─── Operator model pin: planner/worker runs follow a /model switch ──────
+  // The operator's switch becomes this session's operator pin; its
+  // planner/worker runs adopt it at their next worker dispatch (src/runtime/operatorModelPin.ts).
   // Automatic fallback of the interactive model stays opt-in and is not a pin.
   if (typeof pi.on === "function") {
     pi.on("session_start", (event, ctx) => {
@@ -1021,7 +978,7 @@ export function registerEngineering(pi: ExtensionAPI) {
       const sessionId = RuntimeSession.current().sessionId;
       resetSessionModelChoice(sessionId, ctx.model);
       // The pin is process-wide; a fresh conversation (/new) explicitly
-      // returns this process's missions to automatic routing.
+      // returns this process's runs to automatic routing.
       if (event.reason === "new") clearOperatorModelPin(sessionId);
     });
     pi.on("model_select", (event, ctx) => {
@@ -1067,19 +1024,13 @@ export function registerEngineering(pi: ExtensionAPI) {
 
   // ─── Automatic engineering/review workflow invocation (spec 06) ─────────
   // Normal-language engineering intent is recognized by the deterministic
-  // IntentRouter. MEF Phase 6 retired the `mission` tool, so the result is
-  // never a directive to a tool: it is advisory (surfaced to the parent
-  // session, which stays the long-lived orchestrator). Enforcement is the
+  // IntentRouter. The result is never a directive to a tool: it is advisory
+  // (surfaced to the parent session, which stays the long-lived orchestrator). Enforcement is the
   // runtime completion gate, not injected instructions.
-  // The decision (bare retry/continue, questions, short chat, --print mode, a
-  // session that already reported the mission surface unavailable, low
+  // The decision (bare retry/continue, questions, short chat, --print mode, low
   // confidence) lives in
   // decideAutoInvoke so it is testable without a pi session.
   let lastAutoInvoked: { prompt: string; at: number } | null = null;
-  let missionToolUnavailable = false;
-  // User turns since the tool reported unavailable; after
-  // MISSION_UNAVAILABLE_RETRY_TURNS auto-invoke tries the tool again.
-  let turnsSinceMissionUnavailable = 0;
   // The auto-invoke handler uses pi.on(), which is only available in a real pi
   // session (not in the smoke-test stub). Guard accordingly.
   if (typeof pi.on === "function") {
@@ -1127,26 +1078,12 @@ export function registerEngineering(pi: ExtensionAPI) {
         if (notes.length > 0) console.error(`[pi-engineering] review-only guard: ${notes.join("; ")}`);
       })
       .catch((error) => console.error("[pi-engineering] review-only guard configuration failed", error));
-    pi.on("tool_result", async (event) => {
-      if (event.toolName !== "mission") return;
-      const text = event.content.map((part) => (part.type === "text" ? part.text : "")).join("\n");
-      // A later mission call that the runtime served clears a transient
-      // not-initialized (e.g. the runtime opened after a lock was released).
-      if (missionToolReportedUnavailable(text)) {
-        missionToolUnavailable = true;
-        turnsSinceMissionUnavailable = 0;
-      } else if (!event.isError) missionToolUnavailable = false;
-    });
     pi.on("before_agent_start", async (event, ctx) => {
       // `prompt` is the union's discriminator: custom-message runs carry none.
       const prompt = ("prompt" in event ? event.prompt : "").trim();
-      if (missionToolUnavailable && ++turnsSinceMissionUnavailable > MISSION_UNAVAILABLE_RETRY_TURNS) {
-        missionToolUnavailable = false;
-      }
       const input = {
         prompt,
         mode: ctx?.mode,
-        missionToolUnavailable,
         lastAutoInvoked,
         now: Date.now(),
       };
@@ -1155,9 +1092,8 @@ export function registerEngineering(pi: ExtensionAPI) {
       const classified = decideAutoInvoke(input);
       if (!classified.invoke) return;
       const execution = await loadExecutionConfig(runtimeCwd(ctx?.cwd ?? process.cwd()));
-      // MEF Phase 6 Step 2: the legacy auto-invoke directive is removed.
-      // The foreground agent handles the request directly; delegation
-      // advice is advisory only, never a directive to call the mission tool.
+      // The foreground agent handles the request directly; delegation advice
+      // is advisory only.
       const advice = delegationAdvice(execution.preference, classified);
       if (!advice.advise) return;
       lastAutoInvoked = { prompt, at: Date.now() };
@@ -2120,7 +2056,7 @@ ${RECOVERY_PROMPT}`;
     const applyClaimedFallback = async (ctx: FallbackContext, pending: PendingFallback) => {
       const result = await applyPendingFallback(
         {
-          // Our own fallback switch is not an operator choice: missions must
+          // Our own fallback switch is not an operator choice: runs must
           // not adopt it as an operator pin (see the model_select handler).
           setModel: async (m) => {
             automaticModelSwitch = true;
@@ -2171,7 +2107,7 @@ ${RECOVERY_PROMPT}`;
         noteOperatorDeclined: () => fallbackCoordinator.noteOperatorDeclined(),
         onSettled: () => fallbackCoordinator.endEpisode(),
         // The interactive picker's switch: the operator's own choice, so unlike
-        // the automatic switch it is NOT flagged automatic (a mission may adopt
+        // the automatic switch it is NOT flagged automatic (a run may adopt
         // it as an operator pin). It keeps the replay-safety rule and the
         // coordinator/stand-in bookkeeping.
         applyChosen: async (ctx, chosen, pending) => {
@@ -2659,19 +2595,6 @@ ${RECOVERY_PROMPT}`;
         reportAttention: (snapshot: Parameters<MissionAttentionReporter["update"]>[0]) => {
           void plannerAttention.then((r) => r?.update(snapshot)).catch(() => {});
         },
-        // Live missions an operator paused or pinned, for /engineering-status.
-        missionControlLines: () =>
-          (rt.missionStore?.listMissions() ?? [])
-            .filter((m) => !["COMPLETE", "FAILED", "CANCELED"].includes(m.status))
-            .flatMap((m) => [
-              ...describeMissionControl(m).map((line) => `${m.mission_id} [${m.status}] ${line}`),
-              ...formatModelErrors(
-                buildModelErrorRollups(
-                  rt.missionStore?.listExecutions(m.mission_id) ?? [],
-                  rt.missionStore?.listFailureClassifications(m.mission_id) ?? [],
-                ),
-              ).map((line) => `${m.mission_id} model errors:${line}`),
-            ]),
       };
     },
     sessionGuardActive: inferweave !== null,
@@ -2696,45 +2619,6 @@ ${RECOVERY_PROMPT}`;
         })
       : undefined;
   const whileIdle: GoalMode["duringCommand"] = (handler) => goalMode?.duringCommand(handler) ?? handler;
-
-  pi.registerCommand("mission", {
-    description:
-      "Read old missions: /mission inspect <missionId> [workerId] shows recorded activity, /mission why <missionId> explains how one ended. Missions are retired; use /engineer or /execute for new work.",
-    handler: async (args, ctx) => {
-      const request = args.trim();
-      const planned = /^resume\s+(PW-\S+)/i.exec(request);
-      if (planned) {
-        ctx.ui.notify(`Resume planner/worker runs with /execute ${planned[1]}`, "warning");
-        return;
-      }
-      const read = /^(inspect|why)\s+(\S+)(?:\s+(\S+))?$/i.exec(request);
-      if (!read?.[1] || !read[2]) {
-        ctx.ui.notify(
-          `${MISSIONS_RETIRED}\n/mission inspect <missionId> [workerId] | /mission why <missionId>`,
-          "warning",
-        );
-        return;
-      }
-      const [, verb, missionId, workerId] = read;
-      try {
-        const rt = await runtimeForMission(missionId, () => getRuntime(ctx));
-        if (verb.toLowerCase() === "why") {
-          if (!rt.missionStore) throw new Error("No mission history could be opened here.");
-          ctx.ui.notify(formatMissionWhy(explainMission(rt.missionStore, missionId)), "info");
-          return;
-        }
-        const projection = rt.missionObservability?.projection(missionId);
-        ctx.ui.notify(
-          projection
-            ? formatMissionInspection(projection, workerId)
-            : `No recorded telemetry for mission ${missionId}.`,
-          projection ? "info" : "warning",
-        );
-      } catch (error) {
-        ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
-      }
-    },
-  });
 
   // Thin client over Herdr's authenticated room API (src/runtime/herdr/roomClient.ts): no local state, closing the
   // terminal cancels nothing.
@@ -2766,7 +2650,7 @@ ${RECOVERY_PROMPT}`;
 
   pi.registerCommand("work", {
     description:
-      "Show tracked work (tasks, runs, verification) across the Ledger and existing Missions; /work <task id> shows the task's Herdr graph.",
+      "Show tracked work (tasks, runs, verification, old missions); /work <task id> shows the task's Herdr graph.",
     handler: async (args, ctx) => {
       const taskId = String(args ?? "").trim();
       if (taskId) {
@@ -2826,70 +2710,6 @@ ${RECOVERY_PROMPT}`;
       const rt = await getRuntime(ctx);
       const execution = await loadExecutionConfig(runtimeCwd(ctx.cwd ?? process.cwd()));
       ctx.ui.notify(formatTeamView(workGraphOf(rt), execution.preference), "info");
-    },
-  });
-
-  pi.registerCommand("mission-status", {
-    description: "Show orchestration mission/task/execution status.",
-    handler: async (_args, ctx) => {
-      const rt = await getRuntime(ctx);
-      const store = rt.missionStore;
-      if (!store) {
-        ctx.ui.notify("No orchestration store.", "error");
-        return;
-      }
-      const missions = store.listMissions();
-      if (missions.length === 0) {
-        ctx.ui.notify("No old missions in this repository.", "info");
-        return;
-      }
-      const lines = missions.slice(-10).map((m) => {
-        const tasks = store.listTasks(m.mission_id);
-        const summary = rt.missionObservability?.summary(m.mission_id);
-        const currentGeneration = store.listMissionResumptions(m.mission_id).at(-1)?.generation ?? 0;
-        const stop = store
-          .listMissionStops(m.mission_id)
-          .filter((candidate) => candidate.resumptionGeneration === currentGeneration)
-          .at(-1);
-        const acceptance = summary?.acceptanceCoverage;
-        const acceptanceText =
-          (acceptance?.total ?? m.acceptance_criteria.length) === 0
-            ? `acceptance unavailable (${summary && tasks.length === 0 ? "no material criteria" : "legacy"})`
-            : `acceptance ${acceptance?.completed ?? 0}/${acceptance?.total ?? m.acceptance_criteria.length} (${acceptance?.approximatePercent ?? 0}%)`;
-        const derivedWorkflow = {
-          completed: tasks.filter((task) => task.status === "SUCCEEDED").length,
-          total: tasks.length,
-        };
-        const workflow =
-          summary?.workflowProgress.total || derivedWorkflow.total === 0
-            ? (summary?.workflowProgress ?? { ...derivedWorkflow, approximatePercent: 0 })
-            : {
-                ...derivedWorkflow,
-                approximatePercent: Math.round((derivedWorkflow.completed / derivedWorkflow.total) * 100),
-              };
-        const recovery = summary?.recovery ?? { attempt: 0, maxAttempts: 0 };
-        const preserved = stop?.preservedWork ?? summary?.preservedWork ?? [];
-        return [
-          `- ${m.mission_id} [${m.status}] rev ${m.revision} ${m.workflow_class} — ${m.title}`,
-          ...(m.execution_mode ? [`  execution mode: ${m.execution_mode.mode} — ${m.execution_mode.reason}`] : []),
-          `  now: ${summary?.currentActivity?.summary ?? summary?.reason ?? "no activity recorded"} · heartbeat ${missionActivityAge(summary?.lastHeartbeatAt)} · progress ${missionActivityAge(summary?.lastMeaningfulProgressAt)}`,
-          `  inspect: /mission inspect ${m.mission_id} [workerId]`,
-          `  ${acceptanceText} · workflow ${workflow.completed}/${workflow.total} (${workflow.approximatePercent}%) · health ${summary?.health ?? "unknown"}`,
-          `  repo ${summary?.repository ?? m.repository} · task ${summary?.task ?? "none"} · owner ${summary?.owner ?? "unowned"} · last progress ${summary?.lastMeaningfulProgressAt ?? "none"}`,
-          // P4: routing provenance — which model serves which task.
-          ...(summary?.workersDetail?.some((w) => w.model)
-            ? [
-                `  models: ${summary.workersDetail
-                  .map((w) => `${(w.taskId ?? w.workerId).replace(/^TSK-/, "")} → ${w.model ?? "default"}`)
-                  .join(" · ")}`,
-              ]
-            : []),
-          `  recovery ${recovery.attempt}/${recovery.maxAttempts}; attempted ${stop?.attemptedRecoveries.length ?? 0} · next: ${stop?.resumeCondition ?? summary?.nextAction ?? "No further action is scheduled"}${summary?.nextActionAt ? ` at ${summary.nextActionAt}` : ""}`,
-          `  ${stop ? `stop: ${stop.reason}` : `action: ${summary?.action ?? m.status} — ${summary?.reason ?? "No additional reason recorded"}`} · preserved: ${preserved.join(", ") || "none"}`,
-          ...describeMissionControl(m).map((line) => `  ${line}`),
-        ].join("\n");
-      });
-      ctx.ui.notify(["Old missions (read only, none is running):", ...lines].join("\n"), "info");
     },
   });
 

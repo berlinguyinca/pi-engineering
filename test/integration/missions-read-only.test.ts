@@ -59,7 +59,7 @@ test("a refused backend rejects every way of appending and still reads", async (
   assert.equal(raw.all().length, count, "nothing was appended");
 });
 
-test("a session reads old missions through its commands and writes nothing to their history", async () => {
+test("a session has no mission command, shows old missions in /work and /summary, and writes nothing to their history", async () => {
   const root = await repo();
   const commands = new Map<string, Command>();
   const handlers = new Map<string, Handler[]>();
@@ -106,36 +106,17 @@ test("a session reads old missions through its commands and writes nothing to th
       setModel: async () => true,
       events: { on: () => {}, emit: () => {} },
     });
-    const status = await say("mission-status");
-    assert.match(status, /read only, none is running/);
-    assert.match(status, new RegExp(`${id} \\[EXECUTING\\]`));
+    assert.equal(commands.has("mission"), false);
+    assert.equal(commands.has("mission-status"), false);
 
     const runtime = await EngineeringRuntime.open({ cwd: root, worker: new FakeWorkerExecutor({}) });
     const eventsDir = runtime.runtimeBinding!.eventsDir!;
     const before = history(eventsDir);
     assert.ok(Object.values(before).join("").includes(id), "the old mission was imported");
 
-    const why = await say("mission", `why ${id}`);
-    assert.match(why, new RegExp(`Mission ${id} \\[EXECUTING\\] half finished`));
-    assert.match(why, /missions can only be read now/);
-    assert.doesNotMatch(why, /\/mission (resume|cancel)/, "no advice that no longer works");
     assert.match(await say("work"), /half finished/);
-
-    for (const args of [
-      "Add a health endpoint",
-      `resume ${id}`,
-      `resume ${id} --model auto`,
-      `cancel ${id}`,
-      `pause ${id}`,
-      `scope ${id} writable: src`,
-      "--mode local do it",
-      "why",
-      "inspect a b c",
-      "",
-    ]) {
-      assert.match(await say("mission", args), /Missions are retired.*\/engineer/, args);
-    }
-    assert.match(await say("mission", "resume PW-12"), /\/execute PW-12/);
+    assert.match(await say("summary"), /half finished/);
+    assert.doesNotMatch(await say("engineering-status"), new RegExp(id), "no mission line in the status");
 
     assert.throws(() => oldMission(runtime.missionStore!, root, "new"), /Missions are retired/);
     await runtime.close();

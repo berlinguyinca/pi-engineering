@@ -59,6 +59,33 @@ function namespaces(env: NodeJS.ProcessEnv): string[] {
   ].filter((dir) => existsSync(join(dir, "events")));
 }
 
+async function readNamespace(namespace: string): Promise<MissionStore> {
+  const eventsDir = join(namespace, "events");
+  // readMergedEvents reads what it cannot open as empty; say so instead.
+  readdirSync(eventsDir);
+  for (const file of listStreamFiles(eventsDir)) accessSync(join(eventsDir, file), constants.R_OK);
+  const backend = JsonlEventStore.inMemory();
+  await backend.appendAll(readMergedEvents(eventsDir));
+  return MissionStore.open(backend);
+}
+
+/** The history that holds a mission, wherever on this machine it ran, and the namespaces that could not be read. */
+export async function findMachineMission(
+  missionId: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ store: MissionStore | null; unreadable: MachineInventory["unreadable"] }> {
+  const unreadable: MachineInventory["unreadable"] = [];
+  for (const namespace of new Set(namespaces(env))) {
+    try {
+      const store = await readNamespace(namespace);
+      if (store.getMission(missionId)) return { store, unreadable };
+    } catch (error) {
+      unreadable.push({ namespace, error: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  return { store: null, unreadable };
+}
+
 export async function listMachineMissions(
   selector: MissionSelector = {},
   env: NodeJS.ProcessEnv = process.env,
@@ -68,13 +95,7 @@ export async function listMachineMissions(
   const dirs = [...new Set(namespaces(env))];
   for (const namespace of dirs) {
     try {
-      const eventsDir = join(namespace, "events");
-      // readMergedEvents reads what it cannot open as empty; say so instead.
-      readdirSync(eventsDir);
-      for (const file of listStreamFiles(eventsDir)) accessSync(join(eventsDir, file), constants.R_OK);
-      const backend = JsonlEventStore.inMemory();
-      await backend.appendAll(readMergedEvents(eventsDir));
-      const store = MissionStore.open(backend);
+      const store = await readNamespace(namespace);
       for (const row of listMissions(store, selector)) {
         const repository =
           store.getWorkspaceManifest(row.missionId)?.repositories[0]?.canonicalRoot ??

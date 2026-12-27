@@ -28,10 +28,7 @@ timeout sent missions to BLOCKED with "task execution budget exhausted".
   default). A suite that keeps printing runs to completion.
 - **Caps are opt-in.** An operator can still set a task or mission ceiling
   explicitly. Nothing applies one implicitly.
-- **Only the user ends a healthy mission early.** Cancelling (Esc on the running
-  `/mission` or `mission` tool, which aborts its signal) is the only way.
-  `mission {action:"status"}` and the BLOCKED report show the elapsed time, the
-  last activity and the current stage.
+- **Only the user ends healthy work early**, by cancelling it (Esc on the running command).
 
 ## Configuration
 

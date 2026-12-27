@@ -42,7 +42,6 @@ verified candidate is promoted.
 | You see | Do |
 | --- | --- |
 | `Tool "ledger_read" conflicts with …` | Two copies are loaded: [load just one](usage.md#loading-one-runtime-per-session) |
-| A mission that should stop | [Interrupting and cancelling](usage.md#interrupting-and-cancelling-a-mission) |
 | Your edit was refused in the main checkout | [Primary worktree guard](usage.md#primary-worktree-guard) |
 | A repeated tool call was refused | [Tool-call guard](usage.md#tool-call-guard) |
 | A slow start | [Session start time](usage.md#session-start-time) |

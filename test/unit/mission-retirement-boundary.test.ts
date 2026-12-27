@@ -26,9 +26,6 @@ const REMAINING_DEPENDANTS = [
   "src/runtime/janitor.ts",
   "src/runtime/maintenanceModel.ts",
   "src/runtime/operatorModelPin.ts",
-  "src/status/presence.ts",
-  "src/status/presenceSeed.ts",
-  "src/tools/missionReport.ts",
   "src/work/legacyMissionAdapter.ts",
 ];
 

@@ -105,7 +105,7 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
   let seenCalls = new Set<string>();
   const normalizer = new ToolCallNormalizer();
   let commandsRunning = 0;
-  /** A run settled while a mission command was running. */
+  /** A run settled while a command such as /engineer was running. */
   let owed = false;
   let unknownUsageTold = false;
   /** Why the current run failed, when the model or a guard ended it. */
@@ -450,7 +450,7 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
       failed: failure !== undefined,
       evaluating: evaluation !== undefined,
       queuedInput: ctx.hasPendingMessages(),
-      missionRunning: commandsRunning > 0,
+      commandRunning: commandsRunning > 0,
     };
     const step = onSettled(record, facts);
     // The goal's own message still waits for this run to end: it was not the goal's turn.
@@ -474,8 +474,8 @@ export function installGoalMode(pi: ExtensionAPI, deps: GoalDependencies): GoalM
       say(ctx, "This provider reports no token usage, so --max-tokens cannot be enforced.", "warning");
     }
     if (commandsRunning > 0) owed = true;
-    // The mission may have ended while the goal was saved.
-    else if (onSettled(record, { ...facts, missionRunning: false }).do === "evaluate") return startEvaluation(ctx);
+    // The command may have ended while the goal was saved.
+    else if (onSettled(record, { ...facts, commandRunning: false }).do === "evaluate") return startEvaluation(ctx);
   });
 
   /** Headless: Pi exits when the command returns, so wait for the goal to stop. */

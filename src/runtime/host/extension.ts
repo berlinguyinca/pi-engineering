@@ -506,11 +506,11 @@ export class EngineeringHostExtension {
     });
     // `/pie <anything>`: one short name for everything pi-engineering
     // registers. Host subcommands first (`/pie update`, `/pie reload`), then
-    // any command of the running generation (`/pie mission status` is
-    // `/mission status`), then the runtime's own `/engineering` subcommands.
+    // any command of the running generation (`/pie engineer fix it` is
+    // `/engineer fix it`), then the runtime's own `/engineering` subcommands.
     host.bridge.registerHostCommand("pie", {
       description:
-        "pi-engineering: update | reload | version | rollback | status | cancel, or any pi-engineering command (/pie mission …)",
+        "pi-engineering: update | reload | version | rollback | status | cancel, or any pi-engineering command (/pie engineer …)",
       getArgumentCompletions: (prefix: string) => this.pieCompletions(prefix),
       handler: (args, ctx) => this.pie(args, ctx as Ctx),
     });

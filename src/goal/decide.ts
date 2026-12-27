@@ -64,7 +64,7 @@ export interface SettleFacts {
   failed: boolean;
   evaluating: boolean;
   queuedInput: boolean;
-  missionRunning: boolean;
+  commandRunning: boolean;
 }
 
 export type SettleStep = { do: "nothing" } | { do: "pause"; reason: PauseReason } | { do: "evaluate" };
@@ -78,7 +78,7 @@ export function onSettled(record: GoalRecord | undefined, facts: SettleFacts): S
   if (facts.evaluating || facts.queuedInput) return { do: "nothing" };
   // Not aborted and no outcome: the run threw before it reached the settle boundary.
   if (facts.outcome !== "completed") return { do: "pause", reason: "inference_error" };
-  if (facts.missionRunning) return { do: "nothing" };
+  if (facts.commandRunning) return { do: "nothing" };
   return { do: "evaluate" };
 }
 

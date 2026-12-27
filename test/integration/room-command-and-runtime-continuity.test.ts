@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import extension from "../../extensions/index.ts";
 
-test("/room is registered next to the local /mission command (no collision) and explains a missing herdr block", async () => {
+test("/room is registered and explains a missing herdr block", async () => {
   const commands = new Map<string, { handler: (args: string, ctx: unknown) => Promise<void> | void }>();
   const pi = {
     on: () => {},
@@ -20,7 +20,6 @@ test("/room is registered next to the local /mission command (no collision) and 
   };
   (extension as unknown as (api: unknown) => void)(pi);
   assert.ok(commands.has("room"));
-  assert.ok(commands.has("mission"), "the local orchestrator command is untouched");
   const notices: Array<{ text: string; level: string }> = [];
   await commands
     .get("room")!

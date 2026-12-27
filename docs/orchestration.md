@@ -135,9 +135,9 @@ Pi Engineering remains the orchestration authority.
 
 ## Extension surface
 
-- **`/mission-status`** lists the old missions of this repository.
-- **`/mission inspect <id>`** and **`/mission why <id>`** show one of them.
-- `EngineeringRuntime.missionStore` and `missionObservability` are the read-only programmatic access.
+- There is no mission command any more. `/work` includes the old missions of this repository, and
+  `pi-engineering missions list` and `missions why` read them from the command line.
+- `EngineeringRuntime.missionStore` is the read-only programmatic access.
 
 ## Worktree isolation, harvest, and integration
 
@@ -180,9 +180,8 @@ imported automatically and preserved.
 ## Commands
 
 ```bash
-# in a normal pi session
-/mission-status
-/mission why <id>
+pi-engineering missions list
+pi-engineering missions why <id>
 ```
 
 ## Cross-session status
