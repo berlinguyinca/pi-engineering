@@ -63,3 +63,26 @@ test("sequential opens for one repository keep sharing the live mission view", a
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("close waits for the model inventory that is still being written", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pi-eng-close-inventory-"));
+  try {
+    let finishWrite: () => void = () => undefined;
+    const write = new Promise<void>((done) => {
+      finishWrite = done;
+    });
+    const roleRouter = { route: async () => undefined, registry: { flush: () => write } };
+    const runtime = await EngineeringRuntime.open({ cwd: root, worker: new FakeWorkerExecutor({}), roleRouter });
+    let closed = false;
+    const closing = runtime.close().then(() => {
+      closed = true;
+    });
+    await new Promise((done) => setTimeout(done, 50));
+    assert.equal(closed, false, "close returned while the write was pending");
+    finishWrite();
+    await closing;
+    assert.equal(closed, true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

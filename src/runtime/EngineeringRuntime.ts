@@ -6,6 +6,7 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { ArtifactStore } from "../artifacts/ArtifactStore.ts";
 import { BlackholeManager, type BlackholeManagerOptions } from "../blackhole/BlackholeManager.ts";
 import type { RoleRouterAdapter } from "../capability/adapter.ts";
+import type { ModelCapabilityRegistry } from "../capability/registry.ts";
 import { ContextBroker } from "../context/ContextBroker.ts";
 import { newRunId } from "../core/ids.ts";
 import type {
@@ -493,6 +494,8 @@ export class EngineeringRuntime {
   private githubStore: LedgerGithubStore | undefined;
   /** Which live session may run a plan. Null when no orchestration namespace could be opened. */
   private planCustody: MissionCustody | null = null;
+  /** Writes its inventory in the background, so `close()` waits for it. */
+  private capabilityRegistry: ModelCapabilityRegistry | null = null;
   /**
    * Serializes git mutations that touch the shared main repo (worktree create,
    * promotion merge). Parallel DAG execution (M13) runs independent tasks'
@@ -718,6 +721,7 @@ export class EngineeringRuntime {
                 allowModelNetwork: false,
               })
             : undefined);
+        rt.capabilityRegistry = (routerAdapter as Partial<RoleRouterAdapter> | undefined)?.registry ?? null;
       } catch {
         // No router: workers keep their construction-time model.
       }
@@ -906,6 +910,7 @@ export class EngineeringRuntime {
     this.closed = true;
     this.missionObservability = null;
     this.missionStore = null;
+    await this.capabilityRegistry?.flush();
   }
 
   private retainOpenReference(): void {
