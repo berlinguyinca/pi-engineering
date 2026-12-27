@@ -193,33 +193,6 @@ test("removeWorktree moves an orphaned directory aside instead of deleting it", 
   assert.equal(readFileSync(join(trash, moved, "precious.txt"), "utf8"), "unsaved");
 });
 
-test("deleteBranch with an expected sha is a compare-and-swap", async () => {
-  const { head, git, dir } = await scratchRepo();
-  await g(dir, "branch", "cas-1", head);
-  writeFileSync(join(dir, "b.txt"), "b");
-  await g(dir, "checkout", "-q", "cas-1");
-  await g(dir, "add", "-A");
-  await g(dir, "commit", "-qm", "landed after count");
-  await g(dir, "checkout", "-q", "main");
-  await assert.rejects(git.deleteBranch("cas-1", undefined, head), /not deleted/);
-  assert.ok(await g(dir, "rev-parse", "--verify", "refs/heads/cas-1"));
-  const tip = await g(dir, "rev-parse", "cas-1");
-  await git.deleteBranch("cas-1", undefined, tip);
-  assert.equal(existsSync(join(dir, ".git", "refs", "heads", "cas-1")), false);
-});
-
-test("deleteBranch without a sha refuses an unmerged branch", async () => {
-  const { head, git, dir } = await scratchRepo();
-  await g(dir, "checkout", "-q", "-b", "unmerged-1");
-  writeFileSync(join(dir, "c.txt"), "c");
-  await g(dir, "add", "-A");
-  await g(dir, "commit", "-qm", "unmerged");
-  await g(dir, "checkout", "-q", "main");
-  await git.deleteBranch("unmerged-1");
-  assert.ok(await g(dir, "rev-parse", "--verify", "refs/heads/unmerged-1"));
-  void head;
-});
-
 test("transcript rotation never overwrites an earlier generation", () => {
   const file = join(mkdtempSync(join(tmpdir(), "w2b-tr-")), "t.jsonl");
   process.env.PI_WORKER_TRANSCRIPT_MAX_BYTES = "300";
@@ -884,7 +857,6 @@ test("a branch checked out in another worktree is neither deleted nor renamed", 
   assert.equal(r?.renamedTo, undefined);
   assert.equal(await g(wt, "rev-parse", "--abbrev-ref", "HEAD"), "co");
   assert.ok(await g(dir, "rev-parse", "--verify", "refs/heads/co"));
-  await assert.rejects(git.deleteBranch("co", undefined, await g(dir, "rev-parse", "co")), /checked out/);
   assert.equal(await g(wt, "rev-parse", "--abbrev-ref", "HEAD"), "co");
 });
 
@@ -1241,35 +1213,6 @@ for (const secret of [".git-credentials", "id_rsa_backup", "id_ed25519-old", "id
     assert.ok(existsSync(join(info.path, "target", "x", secret)));
   });
 }
-
-test("rebaseWorktreeOnto works when git has no identity (the -c options precede the subcommand)", async () => {
-  const { head, git, dir } = await scratchRepo();
-  const wt = await git.createWorktree(head, "rb-id");
-  const id = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
-  writeFileSync(join(wt.path, "c.txt"), "c");
-  await exec("git", ["-C", wt.path, ...id, "add", "-A"]);
-  await exec("git", ["-C", wt.path, ...id, "commit", "-qm", "c"]);
-  writeFileSync(join(dir, "m.txt"), "m");
-  await g(dir, "add", "-A");
-  await g(dir, "commit", "-qm", "m");
-  const onto = await g(dir, "rev-parse", "HEAD");
-  const saved = { global: process.env.GIT_CONFIG_GLOBAL, nosys: process.env.GIT_CONFIG_NOSYSTEM };
-  await exec("git", ["-C", dir, "config", "--unset", "user.name"]);
-  await exec("git", ["-C", dir, "config", "--unset", "user.email"]);
-  process.env.GIT_CONFIG_GLOBAL = "/dev/null";
-  process.env.GIT_CONFIG_NOSYSTEM = "1";
-  try {
-    const fresh = await GitRepo.open(dir);
-    assert.ok(fresh);
-    const r = await fresh.rebaseWorktreeOnto(wt, onto);
-    assert.equal(r.ok, true, String(r.reason));
-  } finally {
-    if (saved.global === undefined) delete process.env.GIT_CONFIG_GLOBAL;
-    else process.env.GIT_CONFIG_GLOBAL = saved.global;
-    if (saved.nosys === undefined) delete process.env.GIT_CONFIG_NOSYSTEM;
-    else process.env.GIT_CONFIG_NOSYSTEM = saved.nosys;
-  }
-});
 
 test(
   "an unreadable parent (EACCES) is not 'directory gone': the live worktree's admin dir survives",

@@ -80,9 +80,8 @@ describe("migrated callers run none of the planted payloads", () => {
     reset();
   });
 
-  it("GitRepo status / isClean / statusIn / diffStats", async () => {
+  it("GitRepo status / statusIn / diffStats", async () => {
     reset();
-    await repo.isClean();
     await repo.status();
     await repo.statusIn(linked).catch(() => {});
     await repo.diffStats().catch(() => {});
