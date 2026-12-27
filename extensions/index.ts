@@ -3403,6 +3403,7 @@ ${RECOVERY_PROMPT}`;
         report.scout_summary ? `Scout: ${report.scout_summary.slice(0, 300)}` : "Scout: skipped (low risk)",
         report.review_summary ? `Review: ${report.review_summary.slice(0, 300)}` : "Review: none",
         `Incumbent: ${report.incumbent_candidate?.id ?? "none"} (outcome: ${report.outcome}, ${report.rounds} round(s))`,
+        ...(report.paused_reason ? [`${report.paused_reason}. Nothing was promoted; run it again later.`] : []),
         `Evidence: ${report.evidence_ids.join(", ") || "none"}`,
       ];
       ctx.ui.notify(lines.join("\n"), report.outcome === "promoted" ? "info" : "error");
@@ -3475,7 +3476,9 @@ ${RECOVERY_PROMPT}`;
       "Execute a planned task DAG (from /plan) in dependency order, running each task through the engineer pipeline.",
     handler: whileIdle(async (args, ctx) => {
       const rt = await getRuntime(ctx);
-      const planId = args.trim() || rt.ledger.listWorkItems().at(-1)?.id;
+      // Running a plan creates a work item per task, so the newest work item need not be the plan.
+      const plans = rt.ledger.listWorkItems().filter((w) => rt.ledger.listTasks(w.id).length > 0);
+      const planId = args.trim() || plans.at(-1)?.id;
       if (!planId) {
         ctx.ui.notify("/execute <plan-work-item-id>  (or run /plan first)", "error");
         return;

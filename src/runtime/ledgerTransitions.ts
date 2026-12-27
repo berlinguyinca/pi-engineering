@@ -31,7 +31,7 @@ export interface LedgerTransitionOptions {
  */
 export class LedgerTransitions {
   private readonly ledger: Ledger;
-  private readonly generation: number;
+  private generation: number;
   private readonly strict: boolean;
   private readonly projection: LedgerWorkProjection;
   private readonly chains = new Map<string, Promise<unknown>>();
@@ -48,6 +48,18 @@ export class LedgerTransitions {
 
   get authorityGeneration(): number {
     return this.generation;
+  }
+
+  /** Take over with a newer generation. Only for a caller that holds the exclusive claim on the work it will write. */
+  adoptGeneration(generation: number): void {
+    this.generation = Math.max(this.generation, generation);
+  }
+
+  /** Record why a work item cannot continue for now. It can be picked up again later. */
+  async blockWorkItem(id: string, reason: string, actor: Actor): Promise<void> {
+    await this.fenced(id, `work item ${id} -> BLOCKED`, (write) =>
+      this.ledger.updateWorkItem(id, { status: "BLOCKED", blocked_reason: reason }, actor, write),
+    );
   }
 
   /** Move a work item to `status`. COMPLETED is refused (item recorded BLOCKED with the reason) when the policy says so. */

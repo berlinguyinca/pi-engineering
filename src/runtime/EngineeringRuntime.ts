@@ -105,6 +105,7 @@ import { TestQuarantine } from "../verify/testQuarantine.ts";
 import { LedgerWorkProjection } from "../work/ledgerProjection.ts";
 import { TaskLineageProjector } from "../work/taskLineage.ts";
 import { ledgerTaskRefs } from "../work/taskRefs.ts";
+import { type WorkOutage, workOutage } from "../work/workOutage.ts";
 import { PiWorkerExecutor } from "../workers/PiWorkerExecutor.ts";
 import type { WorkerExecutor, WorkerRequest } from "../workers/WorkerExecutor.ts";
 import { WAITING_FOR_INFERENCE_SUMMARY } from "../workers/activity.ts";
@@ -125,6 +126,7 @@ import {
 import type { LineageEmitter } from "./herdr/lineage.ts";
 import { emitMissionPlanned } from "./herdr/missionLineage.ts";
 import { MAINTENANCE_STOP_REASON, OPERATOR_PAUSE_STOP_REASON, interruptibleRun } from "./interrupt.ts";
+import type { MissionCustody } from "./isolation/MissionCustody.ts";
 import { type RuntimeBinding, resolveRuntimeBinding, sessionBindingInfo } from "./isolation/RuntimeBinding.ts";
 import { RuntimeSession } from "./isolation/RuntimeSession.ts";
 import { resolveWorktreeIdentity } from "./isolation/WorktreeIdentity.ts";
@@ -184,6 +186,9 @@ function buildGatewayRecoveryProbe(
   return followUnavailableModels(catalog, unavailable);
 }
 
+/** Plans this process is running, by ledger file and plan id: two runtimes in one session share its cross-process claim. */
+const plansRunningHere = new Set<string>();
+
 export interface EngineerReport {
   work_item: WorkItem;
   risk: RiskLevel;
@@ -194,7 +199,10 @@ export interface EngineerReport {
   verification: VerifyOutcome | null;
   evidence_ids: string[];
   rounds: number;
-  outcome: "promoted" | "failed" | "blocked" | "stopped";
+  /** `paused`: the model or gateway was unavailable. The work was not judged and can be run again. */
+  outcome: "promoted" | "failed" | "blocked" | "stopped" | "paused";
+  /** Why the run paused, when it did. */
+  paused_reason?: string;
   /** Aggregate context/autonomy telemetry for the run (spec §41). */
   telemetry: Telemetry;
 }
@@ -400,7 +408,8 @@ export interface DagReport {
   tasks: Task[];
   /** Tasks in dependency (topological) order. */
   order: Task[];
-  outcome: "completed" | "partial" | "failed" | "blocked";
+  /** `paused`: the model or gateway was unavailable; run the plan again to continue. */
+  outcome: "completed" | "partial" | "failed" | "blocked" | "paused";
   summary: string | null;
   telemetry: Telemetry;
 }
@@ -848,6 +857,10 @@ export class EngineeringRuntime {
   private openReferences = 1;
   private readonly maintenanceObservedMissions = new Set<string>();
   private readonly missionResumeFlights = new Map<string, Promise<import("../orchestration/types.ts").Mission>>();
+  /** Work items whose latest worker run ended in an outage. */
+  private readonly outages = new Map<string, WorkOutage>();
+  /** Which live session may run a plan. Null when no orchestration namespace could be opened. */
+  private planCustody: MissionCustody | null = null;
   private readonly supervisorSettlementFlights = new Map<string, Promise<void>>();
   /** Spaces out supervisor repairs that keep reporting the same unchanged decision. */
   private readonly supervisorRepairBackoff = new SupervisorRepairBackoff();
@@ -1515,6 +1528,7 @@ export class EngineeringRuntime {
       }
       const orchestrationBackend = namespace.backend;
       const custody = namespace.custody;
+      rt.planCustody = custody;
       // An unbound session binds to the first worktree runtime it opens;
       // later moves are explicit rebinds driven by workspace activity.
       if (!session.binding) session.bindTo(sessionBindingInfo(binding));
@@ -3126,6 +3140,9 @@ export class EngineeringRuntime {
       );
       throw error;
     }
+    const outage = workOutage(run);
+    if (outage) this.outages.set(opts.wi.id, outage);
+    else this.outages.delete(opts.wi.id);
     await this.recordAgentEvent(
       run.result.status === "completed" ? "agent.completed" : "agent.failed",
       opts.wi.id,
@@ -3654,7 +3671,7 @@ Report concrete findings. Return your findings EXACTLY as details.findings, an a
     retries = 2,
   ): Promise<{ summary: string; findingIds: string[]; completed: boolean }> {
     let result = await this.review(wi, candidate, requirement);
-    for (let i = 0; i < retries && !result.completed; i++) {
+    for (let i = 0; i < retries && !result.completed && !this.outages.has(wi.id); i++) {
       result = await this.review(wi, candidate, requirement);
     }
     return result;
@@ -4183,6 +4200,47 @@ Goal: "${goal}"`;
     planWorkItemId: string,
     opts: { parallel?: boolean; concurrency?: number } = {},
   ): Promise<DagReport> {
+    const release = await this.claimPlan(planWorkItemId);
+    try {
+      return await this.executeClaimedPlan(planWorkItemId, opts);
+    } finally {
+      await release();
+    }
+  }
+
+  /**
+   * Take the exclusive right to run a plan, across sessions and processes. Throws when another live session has it;
+   * a claim whose session died is taken over. Then catch up with what the previous owner recorded, and fence it off.
+   */
+  private async claimPlan(planWorkItemId: string): Promise<() => Promise<void>> {
+    const ledgerFile = join(this.workDir, "ledger.jsonl");
+    const local = `${ledgerFile}#${planWorkItemId}`;
+    if (plansRunningHere.has(local)) throw new Error(`Plan ${planWorkItemId} is already running in this session.`);
+    plansRunningHere.add(local);
+    const resource = `plan:${planWorkItemId}`;
+    const release = async () => {
+      plansRunningHere.delete(local);
+      await this.planCustody?.release(resource);
+    };
+    try {
+      const claim = await this.planCustody?.claim(resource);
+      if (claim && !claim.ok)
+        throw new Error(`Plan ${planWorkItemId} cannot run here: it is held by ${claim.holder}. Nothing was started.`);
+      await this.ledger.refresh();
+      this.transitions.adoptGeneration(
+        await claimAuthorityGeneration(ledgerFile, this.ledger.highestAuthorityGeneration()),
+      );
+    } catch (error) {
+      await release();
+      throw error;
+    }
+    return release;
+  }
+
+  private async executeClaimedPlan(
+    planWorkItemId: string,
+    opts: { parallel?: boolean; concurrency?: number },
+  ): Promise<DagReport> {
     const actor = this.actor(newRunId(), "planner");
     const wi = this.ledger.getWorkItem(planWorkItemId);
     if (!wi) {
@@ -4261,7 +4319,9 @@ Goal: "${goal}"`;
     // concurrently via the Scheduler. The git lock serializes repo mutations
     // so concurrent tasks never race the shared index. When `parallel` is
     // false, execution stays sequential (single-model-safe default).
+    let pausedReason: string | undefined;
     const runTask = async (t: Task): Promise<void> => {
+      if (pausedReason) return;
       seen.add(t.id);
       // Idempotent re-execution: never re-run a task that already finished.
       if (t.status === "completed") {
@@ -4288,6 +4348,12 @@ Goal: "${goal}"`;
       this.taskLineage?.scheduleSync();
       summaries.push(`running ${t.id}: ${t.title}`);
       const report = await this.engineer(t.title);
+      if (report.outcome === "paused") {
+        // The task stays started, so the next run of this plan picks it up again.
+        pausedReason ??= report.paused_reason ?? "paused: the model is unavailable";
+        summaries.push(`${t.id} ${report.paused_reason}`);
+        return;
+      }
       if (report.outcome === "promoted") {
         const settled = await this.transitions.settleTask(t.id, "completed", wi.id, actor, report.work_item.id);
         this.taskLineage?.scheduleSync();
@@ -4326,6 +4392,19 @@ Goal: "${goal}"`;
       for (const t of order) {
         await runTask(t);
       }
+    }
+
+    if (pausedReason) {
+      await this.transitions.blockWorkItem(wi.id, pausedReason, actor);
+      summaries.push(`Plan paused. Run /execute ${wi.id} again to continue; finished tasks are not repeated.`);
+      return {
+        plan_work_item: this.ledger.getWorkItem(wi.id) ?? wi,
+        tasks: this.ledger.listTasks(wi.id),
+        order: order.map((t) => this.ledger.getTask(t.id) ?? t),
+        outcome: "paused",
+        summary: summaries.join("\n"),
+        telemetry: this.telemetry,
+      };
     }
 
     const status: WorkItemStatus =
@@ -4379,6 +4458,7 @@ Goal: "${goal}"`;
         this.taskLineage?.scheduleSync();
       });
     } finally {
+      this.outages.delete(workItemId);
       if (workItemId) this.emitPhase({ workItemId, phase: "settled", goal });
       this.taskLineage?.scheduleSync();
       this.currentWorkItemId = "";
@@ -4473,6 +4553,28 @@ Goal: "${goal}"`;
     let rounds = 0;
     let feedback = "";
 
+    // An outage says nothing about the candidate, so it must not use up a round or fail the work.
+    const pause = async (outage: WorkOutage, candidate: Candidate): Promise<EngineerReport> => {
+      const reason = `paused: ${outage.marker} (${redactSecrets(outage.detail).slice(0, 240)})`;
+      await this.ledger.rejectCandidate(candidate.id, wi.id, reason, this.actor(newRunId(), "reviewer"));
+      await this.releaseCandidate(candidate, wi);
+      await this.transitions.blockWorkItem(wi.id, reason, this.actor(newRunId(), "planner"));
+      return {
+        work_item: this.ledger.getWorkItem(wi.id) ?? wi,
+        risk,
+        incumbent_candidate: null,
+        scout_summary: scoutSummary,
+        review_summary: reviewSummary,
+        challenge_summary: challengeSummary,
+        verification: lastVerify,
+        evidence_ids: evidenceIds,
+        rounds,
+        outcome: "paused",
+        paused_reason: reason,
+        telemetry: this.telemetry,
+      };
+    };
+
     for (let round = 0; round < maxRounds; round++) {
       rounds = round + 1;
       const { candidate, worktreePath } = await this.createCandidateWorktree(
@@ -4485,7 +4587,9 @@ Goal: "${goal}"`;
 "${goal}"
 Risk level: ${risk}. Make the smallest coherent change. Use the provided context and repository tools. Run a quick targeted check (e.g. the project test command) before finishing.${feedback ? `\n\nPRIOR ATTEMPT FEEDBACK (repair these issues):\n${feedback}` : ""}`;
       this.emitPhase({ workItemId: wi.id, phase: "implement", goal });
-      const impl = await this.implementIn(wi, candidate, worktreePath, implTask, contextText);
+      await this.implementIn(wi, candidate, worktreePath, implTask, contextText);
+      const implementOutage = this.outages.get(wi.id);
+      if (implementOutage) return pause(implementOutage, candidate);
 
       this.emitPhase({ workItemId: wi.id, phase: "verify", goal });
       const { outcome, evidenceIds: ids, profile } = await this.verify(wi, candidate, worktreePath);
@@ -4522,6 +4626,8 @@ Risk level: ${risk}. Make the smallest coherent change. Use the provided context
       // review).
       const rev = await this.reviewWithRetry(wi, candidate, goal);
       reviewSummary = rev.summary;
+      const reviewOutage = rev.completed ? undefined : this.outages.get(wi.id);
+      if (reviewOutage) return pause(reviewOutage, candidate);
       const reviewCompleted = rev.completed;
       const findings = materialFindings(this.ledger, candidate.id);
 

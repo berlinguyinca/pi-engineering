@@ -296,6 +296,11 @@ export class Ledger {
     return stored ?? [];
   }
 
+  /** Catch up with what other processes appended. Writes nothing. */
+  async refresh(): Promise<void> {
+    await this.emitBatch({ type: "system" }, undefined, () => []);
+  }
+
   private async emit(
     type: LedgerEvent["type"],
     workItemId: string | null,
