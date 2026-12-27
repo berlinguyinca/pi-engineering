@@ -80,6 +80,9 @@ not be read, and `--store <repo>/.pi-eng` reads an old `orchestration.jsonl` dir
 runtime has already imported that file, the command says so: later missions are not in it.
 Nothing here changes a mission.
 
+Missions built Rust projects in `.pi-eng/build/<mission>/target`. Nothing uses or
+clears those folders any more, and they can be large. You can delete `.pi-eng/build`.
+
 ### Approving a plan before workers start
 
 Optional, and off unless `engineering.yaml` has a `plan_review:` block:

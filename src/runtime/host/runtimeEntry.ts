@@ -9,8 +9,7 @@
  * Mission state is durable (mission store, ledger). Stopping a generation
  * replays `session_shutdown`, which closes the EngineeringRuntime and flushes
  * those stores without changing any mission's status. The next generation's
- * `session_start` reopens them, and `MissionSupervisor.reconcileOnStartup()`
- * rehydrates the missions (spec §20, §24).
+ * `session_start` reopens them.
  */
 
 import { existsSync, readdirSync } from "node:fs";

@@ -58,123 +58,24 @@ test("two instances of one PI session stay distinct and clean up only their own 
   assert.deepEqual(await readdir(control), []);
 });
 
-test("a fresh status reply separates process heartbeat, tool activity, and stale mission progress", async () => {
+test("a status reply shows the tool and its progress, and no missions", async () => {
   const dir = await root();
+  // An earlier version left this file behind. It is not read any more.
   await mkdir(join(dir, ".pi-eng"));
   await writeFile(
     join(dir, ".pi-eng", "orchestration-snapshot.json"),
-    JSON.stringify({
-      generatedAt: "2026-09-28T20:39:12.867Z",
-      missions: [
-        {
-          id: "MSN-1",
-          status: "REPAIRING",
-          goal: "private prompt body",
-          tasks: [{ id: "TSK-1", status: "FAILED" }],
-          observability: {
-            health: "slow",
-            lastHeartbeatAt: "2026-09-28T20:09:11.443Z",
-            lastMeaningfulProgressAt: "2026-09-28T20:09:11.443Z",
-            errors: [{ summary: "Worker timed out" }],
-          },
-        },
-      ],
-    }),
+    JSON.stringify({ generatedAt: "2026-09-28T20:39:12.867Z", missions: [{ id: "MSN-1", status: "REPAIRING" }] }),
   );
   const server = await startSessionControl({ rootDir: join(dir, "control"), cwd: dir, sessionId: "s-1" });
   try {
-    server.toolStarted("mission");
-    server.toolUpdated("mission", "[mission MSN-1] repairing task TSK-1");
+    server.toolStarted("bash");
+    server.toolUpdated("bash", "running tests");
     const reply = await requestSession(server.descriptor, { version: 1, op: "status" });
-    assert.equal(reply.ok, true);
-    if (!reply.ok) return;
-    assert.equal(reply.data.currentTool, "mission");
+    if (!reply.ok) assert.fail("no status");
+    assert.equal(reply.data.currentTool, "bash");
     assert.equal(reply.data.instanceId, server.instanceId);
-    assert.equal(reply.data.missions[0]!.status, "REPAIRING");
-    assert.equal(reply.data.missions[0]!.tasks[0]!.status, "FAILED");
-    assert.equal(reply.data.missions[0]!.lastHeartbeatAt, "2026-09-28T20:09:11.443Z");
-    assert.equal(JSON.stringify(reply.data).includes("private prompt body"), false);
-    server.toolUpdated("mission", "[mission MSN-1] repair started");
-    const updated = await requestSession(server.descriptor, { version: 1, op: "status" });
-    if (updated.ok) assert.equal(updated.data.lastToolProgress, "[mission MSN-1] repair started");
-  } finally {
-    await server.close();
-  }
-});
-
-test("two sessions in one repository report only their own attributed missions", async () => {
-  const dir = await root();
-  await mkdir(join(dir, ".pi-eng"));
-  await writeFile(
-    join(dir, ".pi-eng", "orchestration-snapshot.json"),
-    JSON.stringify({
-      generatedAt: new Date().toISOString(),
-      missions: [
-        { id: "MSN-alpha", status: "EXECUTING", tasks: [] },
-        { id: "MSN-beta", status: "REPAIRING", tasks: [] },
-      ],
-    }),
-  );
-  const control = join(dir, "control");
-  const first = await startSessionControl({ rootDir: control, cwd: dir, sessionId: "same-repo-a" });
-  const second = await startSessionControl({ rootDir: control, cwd: dir, sessionId: "same-repo-b" });
-  try {
-    first.toolStarted("mission");
-    second.toolStarted("mission");
-    first.toolUpdated("mission", "[mission MSN-alpha] task A started");
-    second.toolUpdated("mission", "[mission MSN-beta] task B started");
-    const a = await requestSession(first.descriptor, { version: 1, op: "status" });
-    const b = await requestSession(second.descriptor, { version: 1, op: "status" });
-    if (a.ok && b.ok) {
-      assert.deepEqual(
-        a.data.missions.map((m) => m.id),
-        ["MSN-alpha"],
-      );
-      assert.deepEqual(
-        b.data.missions.map((m) => m.id),
-        ["MSN-beta"],
-      );
-    } else assert.fail("both sessions must respond");
-  } finally {
-    await first.close();
-    await second.close();
-  }
-});
-
-test("a process-owned runtime mission view overrides a stale shared snapshot", async () => {
-  const dir = await root();
-  await mkdir(join(dir, ".pi-eng"));
-  await writeFile(
-    join(dir, ".pi-eng", "orchestration-snapshot.json"),
-    JSON.stringify({
-      generatedAt: "2026-09-28T20:00:00Z",
-      missions: [{ id: "MSN-own", status: "EXECUTING", tasks: [] }],
-    }),
-  );
-  const server = await startSessionControl({
-    rootDir: join(dir, "control"),
-    cwd: dir,
-    sessionId: "owner",
-    getMissions: async () => [
-      {
-        id: "MSN-own",
-        status: "REPAIRING",
-        health: "slow",
-        lastHeartbeatAt: "2026-09-28T20:30:00Z",
-        lastMeaningfulProgressAt: null,
-        tasks: [{ id: "TSK-1", status: "FAILED" }],
-        lastError: "worker timed out",
-      },
-    ],
-  });
-  try {
-    server.toolStarted("mission");
-    server.toolUpdated("mission", "[mission MSN-own] retrying task TSK-1");
-    const reply = await requestSession(server.descriptor, { version: 1, op: "status" });
-    if (!reply.ok) assert.fail("process status missing");
-    assert.equal(reply.data.missionSource, "runtime");
-    assert.equal(reply.data.missions[0]!.status, "REPAIRING");
-    assert.equal(reply.data.missions[0]!.lastError, "worker timed out");
+    assert.equal(reply.data.lastToolProgress, "running tests");
+    assert.deepEqual([reply.data.missionSource, reply.data.missionIds, reply.data.missions], ["runtime", [], []]);
   } finally {
     await server.close();
   }
@@ -214,17 +115,17 @@ test("ping is a process-level response and concurrent tools do not make a sessio
   const dir = await root();
   const server = await startSessionControl({ rootDir: join(dir, "control"), cwd: dir, sessionId: "parallel" });
   try {
-    server.toolStarted("mission", "tool-a");
+    server.toolStarted("bash", "tool-a");
     server.toolStarted("read", "tool-b");
     server.toolEnded("read", "tool-b");
     const ping = await requestSession(server.descriptor, { version: 1, op: "ping", nonce: "n" });
     assert.equal(ping.ok, true);
     if (ping.ok) {
-      assert.equal(ping.data.currentTool, "mission");
+      assert.equal(ping.data.currentTool, "bash");
       assert.equal(ping.data.missions.length, 0);
       assert.equal(ping.data.snapshotAt, null);
     }
-    server.toolEnded("mission", "tool-a");
+    server.toolEnded("bash", "tool-a");
     const idle = await requestSession(server.descriptor, { version: 1, op: "ping", nonce: "n2" });
     if (idle.ok) assert.equal(idle.data.currentTool, null);
   } finally {

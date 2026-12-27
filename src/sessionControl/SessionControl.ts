@@ -43,21 +43,6 @@ export interface SessionDescriptor {
   socketPath: string;
 }
 
-export interface MissionBrief {
-  id: string;
-  status: string;
-  health: string | null;
-  lastHeartbeatAt: string | null;
-  lastMeaningfulProgressAt: string | null;
-  tasks: Array<{ id: string; status: string }>;
-  lastError: string | null;
-  revision?: number;
-  resumptionGeneration?: number;
-  operatorPaused?: boolean;
-  resumeEligible?: boolean;
-  namedWait?: { action: string; nextActionAt: string | null; deadline: string | null };
-}
-
 export interface SessionStatus {
   instanceId: string;
   sessionId: string;
@@ -69,10 +54,11 @@ export interface SessionStatus {
   toolStartedAt: string | null;
   lastToolProgressAt: string | null;
   lastToolProgress: string | null;
-  snapshotAt: string | null;
-  missionSource: "runtime" | "repo_snapshot" | "none";
-  missionIds: string[];
-  missions: MissionBrief[];
+  /** Missions are gone, but fleet coordinators refuse a status without these fields. Always empty. */
+  snapshotAt: null;
+  missionSource: "runtime";
+  missionIds: never[];
+  missions: never[];
   nonce?: string;
   delivered?: boolean;
   runtime?: RuntimeDescription;
@@ -97,8 +83,6 @@ export interface StartSessionControlOptions {
   cwd: string;
   sessionId: string;
   onNote?: (text: string) => void | Promise<void>;
-  getMissions?: (missionIds: readonly string[]) => Promise<MissionBrief[] | null>;
-  getOwnedMissions?: () => Promise<MissionBrief[]>;
   getRuntime?: () => RuntimeDescription | undefined | Promise<RuntimeDescription | undefined>;
   maintenanceRoot?: string;
   onMaintenance?: (request: MaintenanceRequest) => Promise<MaintenanceOutcome>;
@@ -225,45 +209,6 @@ async function writeDescriptor(path: string, value: SessionDescriptor): Promise<
   }
 }
 
-async function missionBriefs(cwd: string): Promise<{ snapshotAt: string | null; missions: MissionBrief[] }> {
-  try {
-    const path = join(cwd, ".pi-eng", "orchestration-snapshot.json");
-    const file = await stat(path);
-    if (file.size > 4 * 1024 * 1024) return { snapshotAt: null, missions: [] };
-    const raw = JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>;
-    const missions = Array.isArray(raw.missions) ? raw.missions.slice(-20) : [];
-    return {
-      snapshotAt: typeof raw.generatedAt === "string" ? raw.generatedAt : null,
-      missions: missions
-        .filter((m): m is Record<string, unknown> => !!m && typeof m === "object")
-        .map((m) => {
-          const observability =
-            m.observability && typeof m.observability === "object" ? (m.observability as Record<string, unknown>) : {};
-          const tasks = Array.isArray(m.tasks) ? m.tasks.slice(-40) : [];
-          const errors = Array.isArray(observability.errors) ? observability.errors : [];
-          const latest = errors.at(-1);
-          const summary = latest && typeof latest === "object" ? (latest as Record<string, unknown>).example : null;
-          return {
-            id: String(m.id ?? ""),
-            status: String(m.status ?? "unknown"),
-            health: typeof observability.health === "string" ? observability.health : null,
-            lastHeartbeatAt: typeof observability.lastHeartbeatAt === "string" ? observability.lastHeartbeatAt : null,
-            lastMeaningfulProgressAt:
-              typeof observability.lastMeaningfulProgressAt === "string"
-                ? observability.lastMeaningfulProgressAt
-                : null,
-            tasks: tasks
-              .filter((t): t is Record<string, unknown> => !!t && typeof t === "object")
-              .map((t) => ({ id: String(t.id ?? ""), status: String(t.status ?? "unknown") })),
-            lastError: typeof summary === "string" ? redactSecrets(summary).slice(0, 200) : null,
-          };
-        }),
-    };
-  } catch {
-    return { snapshotAt: null, missions: [] };
-  }
-}
-
 function failure(error: string): ControlReply {
   return { version: VERSION, ok: false, error };
 }
@@ -283,7 +228,6 @@ export class SessionControlServer {
   private readonly stateRoot: string;
   private readonly server: Server;
   private readonly onNote?: (text: string) => void | Promise<void>;
-  private readonly getMissions?: (missionIds: readonly string[]) => Promise<MissionBrief[] | null>;
   private readonly noteIds = new Set<string>();
   private readonly sockets = new Set<Socket>();
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -294,9 +238,7 @@ export class SessionControlServer {
   private lastToolProgressAt: string | null = null;
   private lastToolProgress: string | null = null;
   private readonly activeTools = new Map<string, { name: string; startedAt: string }>();
-  private readonly recentMissionIds: string[] = [];
   private maintenance?: MaintenanceOperations;
-  private getOwnedMissions?: () => Promise<MissionBrief[]>;
   private getRuntime?: () => RuntimeDescription | undefined | Promise<RuntimeDescription | undefined>;
 
   private constructor(
@@ -305,7 +247,6 @@ export class SessionControlServer {
     sessionId: string,
     server: Server,
     onNote?: (text: string) => void | Promise<void>,
-    getMissions?: (missionIds: readonly string[]) => Promise<MissionBrief[] | null>,
   ) {
     this.instanceId = randomUUID();
     this.stateRoot = rootDir;
@@ -313,7 +254,6 @@ export class SessionControlServer {
     this.socketPath = controlSocketPath(rootDir, this.instanceId);
     this.server = server;
     this.onNote = onNote;
-    this.getMissions = getMissions;
     const now = new Date().toISOString();
     this.descriptor = {
       version: VERSION,
@@ -330,15 +270,7 @@ export class SessionControlServer {
   static async start(options: StartSessionControlOptions & { rootDir: string }): Promise<SessionControlServer> {
     await privateDirectory(options.rootDir);
     const server = createServer();
-    const control = new SessionControlServer(
-      options.rootDir,
-      options.cwd,
-      options.sessionId,
-      server,
-      options.onNote,
-      options.getMissions,
-    );
-    control.getOwnedMissions = options.getOwnedMissions;
+    const control = new SessionControlServer(options.rootDir, options.cwd, options.sessionId, server, options.onNote);
     control.getRuntime = options.getRuntime;
     if (options.onMaintenance)
       control.maintenance = new MaintenanceOperations(
@@ -401,17 +333,7 @@ export class SessionControlServer {
   toolUpdated(name: string, summary?: string, id = name): void {
     if (this.activeTools.get(id)?.name !== name) return;
     this.lastToolProgressAt = new Date().toISOString();
-    if (summary) {
-      this.lastToolProgress = redactSecrets(summary).slice(0, 200);
-      if (name === "mission") this.missionProgress(summary);
-    }
-  }
-
-  missionProgress(line: string): void {
-    const missionId = /\[mission (MSN-[A-Za-z0-9_-]+)\]/.exec(line)?.[1];
-    if (!missionId || this.recentMissionIds.includes(missionId)) return;
-    this.recentMissionIds.push(missionId);
-    if (this.recentMissionIds.length > 5) this.recentMissionIds.shift();
+    if (summary) this.lastToolProgress = redactSecrets(summary).slice(0, 200);
   }
 
   toolEnded(name: string, id = name): void {
@@ -423,26 +345,8 @@ export class SessionControlServer {
     this.lastToolProgressAt = new Date().toISOString();
   }
 
-  private async status(includeMissions = true): Promise<SessionStatus> {
+  private async status(): Promise<SessionStatus> {
     const runtimeDescription = await this.getRuntime?.();
-    let snapshotAt: string | null = null;
-    let missions: MissionBrief[] = [];
-    let missionSource: SessionStatus["missionSource"] = "none";
-    if (includeMissions && this.getOwnedMissions) {
-      missions = await this.getOwnedMissions();
-      missionSource = "runtime";
-    } else if (includeMissions && this.recentMissionIds.length) {
-      const runtime = await this.getMissions?.([...this.recentMissionIds]).catch(() => null);
-      if (runtime) {
-        missions = runtime;
-        missionSource = "runtime";
-      } else {
-        const snapshot = await missionBriefs(this.descriptor.cwd);
-        snapshotAt = snapshot.snapshotAt;
-        missions = snapshot.missions;
-        missionSource = snapshotAt ? "repo_snapshot" : "none";
-      }
-    }
     return {
       instanceId: this.instanceId,
       sessionId: this.descriptor.sessionId,
@@ -454,12 +358,10 @@ export class SessionControlServer {
       toolStartedAt: this.toolStartedAt,
       lastToolProgressAt: this.lastToolProgressAt,
       lastToolProgress: this.lastToolProgress,
-      snapshotAt,
-      missionSource,
-      missionIds: this.getOwnedMissions ? missions.map((mission) => mission.id) : [...this.recentMissionIds],
-      missions: this.getOwnedMissions
-        ? missions.slice(-MAX_STATUS_MISSIONS).map((m) => ({ ...m, tasks: m.tasks.slice(-MAX_STATUS_TASKS) }))
-        : missions.filter((mission) => this.recentMissionIds.includes(mission.id)),
+      snapshotAt: null,
+      missionSource: "runtime",
+      missionIds: [],
+      missions: [],
       ...(runtimeDescription ? { runtime: runtimeDescription } : {}),
     };
   }
@@ -472,7 +374,7 @@ export class SessionControlServer {
     if (request.op === "ping") {
       if (typeof request.nonce !== "string" || request.nonce.length < 1 || request.nonce.length > 128)
         return failure("invalid_nonce");
-      return { version: VERSION, ok: true, data: { ...(await this.status(false)), nonce: request.nonce } };
+      return { version: VERSION, ok: true, data: { ...(await this.status()), nonce: request.nonce } };
     }
     if (request.op === "status") return { version: VERSION, ok: true, data: await this.status() };
     if (request.op === "maintenance") {

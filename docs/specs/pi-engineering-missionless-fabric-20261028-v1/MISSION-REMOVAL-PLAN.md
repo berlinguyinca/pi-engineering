@@ -1,6 +1,6 @@
 # Mission removal plan
 
-Status: in progress. Epic: #749. Approved by the operator on 2026-12-26.
+Status: done. Epic: #749. Approved by the operator on 2026-12-26.
 
 **Finish line:** nothing under `src/orchestration/` is left, `/mission` and `/mission-status` are gone, and missions
 recorded in the past can still be read.
@@ -8,11 +8,8 @@ recorded in the past can still be read.
 ## Where things stand
 
 - `src/orchestration/` was about 39,400 lines when this plan was written.
-- `test/unit/mission-retirement-boundary.test.ts` lists every file outside the engine that still imports it. A new
-  dependency fails the test, and so does a stale entry, so the list can only shrink. It is the progress measure.
-- Since step 5 nothing starts the engine. `src/runtime/EngineeringRuntime.ts` used 26 engine modules; it now opens the
-  mission history read-only and nothing else.
-
+- It is deleted. `test/unit/mission-retirement-boundary.test.ts` fails if it comes back or something imports it.
+- Planner/worker runs (`PW-`) use the word "mission" in their own code. They are a separate engine (decision 2 below).
 - `src/missions/` is the small reader that stays: `OldMissions` replays the recorded events, `why.ts`, `inventory.ts` and
   `cli.ts` answer `missions why` and `missions list`. It has no method that writes. `test/unit/old-missions-reader.test.ts`
   checks it against a real recorded history and what the engine derived from it.
@@ -36,7 +33,7 @@ Each step is its own reviewed PR and leaves `main` working.
 | 4 (done, #856) | Remove `pi-engineering mission submit, observe, cancel`, `openManagedAutoSpec` and the pump that started submitted requests. Nothing called them, and they did not work with a running session: `observe` kept reporting `NEW` and `cancel` reported success without stopping the work. | No external way to create a mission is left |
 | 5 (done) | List the unfinished missions (`pi-engineering missions list`); the operator confirmed them cleared on 2026-12-27. Block writes at the event-store append, take the engine out of the session runtime, and leave `/mission` with `inspect` and `why`. Remove `pi-engineering missions cancel`, the mission strip and the mission dogfood scripts. | Any write to mission history is refused, and `/work` still shows old missions |
 | 6 (done) | Remove `/mission`, `/mission-status`, the mission lines in `/engineering-status` and the mission displays (strip, footer text, panel rows). `/goal` never checked missions: it waits for running commands such as `/engineer`, and now says so. Old missions show in `/work`, `/summary` and `pi-engineering missions list` / `why`. | No command or screen offers missions |
-| 7 (in progress; approved 2026-12-27) | Delete the engine, its tests, scripts and docs. Keep a small reader for old event logs (`src/missions/`). The engine is deleted; still to do: the leftover names, the two capabilities below, and the caches. Clear the per-mission build caches left in `.pi-eng`: only a running mission freed them. | `src/orchestration/` is gone and nothing imports it |
+| 7 (done; approved 2026-12-27) | Delete the engine, its tests, scripts and docs. Keep a small reader for old event logs (`src/missions/`). Remove the leftover status fields, the per-mission build folders and the model-recovery capability. | `src/orchestration/` is gone and nothing imports it |
 
 ## Behaviour that must survive
 
@@ -50,8 +47,9 @@ and `test/unit/ledger-transitions.test.ts` (stale owner) test each one on the `/
 - a provider outage pauses work and does not use up attempts
 - write-conflicting tasks do not run at the same time
 
-Sessions still advertise the `mission.resumeAfterMaintenance` and `mission.resume.selected-model.v1` capabilities. Check
-that the Herdr fleet coordinator does not require them before removing them.
+Sessions still advertise `mission.resumeAfterMaintenance`, and their status still has an empty mission list: Herdr's fleet
+rollout (`fleet_rollout.py`) refuses to upgrade a session without them. They can go once Herdr stops asking.
+`mission.resume.selected-model.v1` is gone: Herdr checks it only for a session that reports a mission.
 
 Some opt-in features ran only for missions, so since step 5 they do nothing in a session. Before step 6, each one is
 either connected to `/engineer` and `/execute` or removed with its setting:
@@ -61,7 +59,7 @@ either connected to `/engineer` and `/execute` or removed with its setting:
 - the AutoSpec design gate and the decision-reference sweep (#510): **connected** to `/engineer`, `/execute` and
   `/tournament`, checked before the merge (`src/verify/completionChecks.ts`)
 - the automatic context handoff at the soft, preferred and emergency thresholds (`context_thresholds:`):
-  **removed**. Workers compact their own context and every step starts a new session. The code goes with the engine.
+  **removed**. Workers compact their own context and every step starts a new session. The code went with the engine.
 - switching to another model when provider quota runs out (`quota_fallbacks:`): **connected** to the worker runs of
   `/engineer`, `/execute <id>` and `/tournament` (`src/runtime/quotaSwitch.ts`)
 
