@@ -4,7 +4,7 @@
  *   /engineering-mode [auto|planner-worker|single]
  *   /engineering-status   /engineering-plan   /engineering-workers
  *
- * plus `runIfSelected`, which `/execute` (and `/mission`, until it is removed) calls first: when the effective mode
+ * plus `runIfSelected`, which `/execute` calls first: when the effective mode
  * (auto → nontrivial mission with distinct planner/implementer models) selects
  * planner-worker, the mission runs here on the runtime's own WorkerExecutor;
  * otherwise the caller continues with its single-model path.

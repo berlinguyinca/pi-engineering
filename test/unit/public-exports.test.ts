@@ -11,6 +11,8 @@ const REMOVED = new Set([
   "ConcreteAutoSpecAdapter",
   "createConcreteAutoSpecAdapter",
   "openManagedAutoSpec",
+  "SNAPSHOT_PUBLISH_INTERVAL_MS",
+  "missionRecoveryBudget",
 ]);
 
 test("src/index.ts keeps every public value export (except the deliberately removed ones)", () => {

@@ -1,5 +1,9 @@
 # Pi Engineering Orchestration
 
+> **Missions are retired.** They can no longer be started, resumed, paused or cancelled; the runtime refuses every write
+> to their history. Use `/engineer <goal>` or `/execute <request>`. This page describes how the engine worked, until it
+> is deleted ([removal plan](specs/pi-engineering-missionless-fabric-20261028-v1/MISSION-REMOVAL-PLAN.md)).
+
 The orchestration layer (spec: `docs/specs/pi-engineering-orchestration/`)
 turns the interactive Pi Engineering session into an orchestration runtime. A
 developer says:
@@ -131,18 +135,9 @@ Pi Engineering remains the orchestration authority.
 
 ## Extension surface
 
-- **Semantic tool `mission`** — the parent session calls it with a
-  normal-language request; the runtime auto-invokes the orchestration workflow.
-- **Auto-invocation hook** — a `before_agent_start` handler classifies every
-  user prompt with the deterministic `IntentRouter`; engineering/review intent
-  injects a directive to call the `mission` tool, making auto-invocation
-  hands-free (not model-discretionary). Deduped per prompt for 30s; enforcement
-  still comes from the runtime completion gate.
-- **`/mission <request>`** — optional power-user control (correctness never
-  depends on it).
-- **`/mission-status`** — list missions and task progress.
-- `EngineeringRuntime.orchestrator` + `EngineeringRuntime.missionStore` are the
-  programmatic entry points.
+- **`/mission-status`** lists the old missions of this repository.
+- **`/mission inspect <id>`** and **`/mission why <id>`** show one of them.
+- `EngineeringRuntime.missionStore` and `missionObservability` are the read-only programmatic access.
 
 ## Worktree isolation, harvest, and integration
 
@@ -186,11 +181,9 @@ imported automatically and preserved.
 
 ```bash
 # in a normal pi session
-/mission Add a health endpoint
 /mission-status
+/mission why <id>
 ```
-
-Or use the `mission` semantic tool from any normal-language request.
 
 ## Cross-session status
 
@@ -218,44 +211,13 @@ processes acquire this channel after restarting with the updated extension.
 The protocol and trust boundary are defined in
 [`docs/specs/session-control.md`](specs/session-control.md).
 
-## Closing out stale missions
-
-A mission whose controlling `pi` process is gone keeps being reported (and,
-when repairable, repaired) by the supervisor of every later runtime over the
-same namespace. End it from any `pi` session in that repository with
-`/mission cancel <id>`; that is the supported path.
+## Listing old missions
 
 To see every unfinished mission on this machine, whichever repository or worktree
 it belongs to, run `pi-engineering missions list` without `--store`. It only
 reads, so it is safe while sessions are running. Add `--all` for finished
 missions too, or `--json` for scripts. It exits 1 if a store could not be read.
 
-`pi-engineering missions list|cancel --store <repo>/.pi-eng ...` works only on a
-legacy single-writer `orchestration.jsonl` that no current runtime has imported
-yet (that is, a repository only older Pi Engineering versions have used):
-
-```bash
-pi-engineering missions list   --store <repo>/.pi-eng [--repo-id <id>] [--created-after <ISO>] [--all] [--json]
-pi-engineering missions cancel --store <repo>/.pi-eng --repo-id <id> --created-after <ISO>   # dry run
-pi-engineering missions cancel --store <repo>/.pi-eng --mission <id> [--mission <id> ...] --yes
-```
-
-There, `cancel` takes the legacy store's single-writer lock (it refuses while an
-older live session owns the store) and refuses a mission whose controller lease
-is still live or unreadable. It cancels unfinished tasks and executions, fails
-open recovery decisions and moves the mission to `CANCELED` through the normal
-lifecycle transitions. It starts no supervisor and leaves Git alone: candidate
-worktrees and branches stay in place for diagnosis and are listed in the output.
-
-Current runtimes import that file once into a machine-local runtime namespace
-(see [zero-config runtime isolation](specs/zero-config-runtime-isolation.md))
-and keep every later mission there, with no cross-process writer lock. Once a
-store has been imported, `missions cancel` refuses (the file lacks later
-missions, and its lock no longer excludes a live session) and `missions list`
-marks its output as a legacy snapshot.
-
-A gate repair that has no Git-verified current candidate (for example because
-the only integration failed, so no candidate evidence was ever published) is
-refused once, recorded as one `recovery_candidate_baseline` finding, and the
-mission is durably stopped with a `resumeCondition`. It is not retried on every
-supervisor tick.
+`pi-engineering missions list --store <repo>/.pi-eng [--repo-id <id>] [--created-after <ISO>] [--all] [--json]` reads a
+legacy `orchestration.jsonl`, and `missions why --store <repo>/.pi-eng <id>` explains one of its missions. If a runtime
+has already imported that file, the command says so: later missions are not in it. Nothing here changes a mission.

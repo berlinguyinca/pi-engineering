@@ -6,7 +6,6 @@ import type { ContextBroker } from "../context/ContextBroker.ts";
 import { type Actor, type Evidence, type LedgerEntity, isMachineEvidence } from "../core/types.ts";
 import type { Ledger } from "../ledger/Ledger.ts";
 import { countClaims, countGuardMessage, countsAreBacked, metricsFromOutput } from "../ledger/claimDiscipline.ts";
-import type { Orchestrator } from "../orchestration/orchestrator.ts";
 
 /** Shared services bound to the current repository's runtime. */
 export interface CoreServices {
@@ -15,8 +14,6 @@ export interface CoreServices {
   broker: ContextBroker | null;
   currentWorkItemId: () => string | null;
   actor: () => Actor;
-  /** Optional orchestrator for automatic intent-driven missions (spec 06). */
-  orchestrator?: Orchestrator | null;
   /** Resolve the current repo base ref. */
   baseRef?: () => Promise<string> | string;
   /** Authorized repository selected for this tool execution. */

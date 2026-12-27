@@ -1,23 +1,18 @@
-import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { mkdir, rename, statfs, unlink, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type { Model } from "@earendil-works/pi-ai/compat";
-import { SettingsManager, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { ArtifactStore } from "../artifacts/ArtifactStore.ts";
 import { BlackholeManager, type BlackholeManagerOptions } from "../blackhole/BlackholeManager.ts";
 import type { RoleRouterAdapter } from "../capability/adapter.ts";
-import type { RouteModel } from "../capability/modelRoute.ts";
-import { differentFamilyReviewerAvailable } from "../capability/registryCandidates.ts";
+import type { ModelCapabilityRegistry } from "../capability/registry.ts";
 import { ContextBroker } from "../context/ContextBroker.ts";
-import { envTtlMs } from "../core/envKnob.ts";
 import { newRunId } from "../core/ids.ts";
 import type {
   Actor,
   Candidate,
   EventMeta,
-  Evidence,
   RiskLevel,
   Task,
   TaskKind,
@@ -27,77 +22,19 @@ import type {
   WorkerRole,
 } from "../core/types.ts";
 import { ROLE_BUDGETS } from "../core/types.ts";
-import type { PlanTaskInput } from "../core/workTypes.ts";
-import { workflowMutatesRepo } from "../execution/intentRouter.ts";
-import { sharedAdmissionController } from "../gateway/config.ts";
 import { GitRepo } from "../git/GitRepo.ts";
 import { LedgerGithubStore } from "../github/ledgerStore.ts";
-import { classifyError } from "../guard/transient.ts";
 import { MissionCapacityScheduler } from "../inference/missionCapacityScheduler.ts";
 import { Ledger } from "../ledger/Ledger.ts";
 import { claimAuthorityGeneration } from "../ledger/authority.ts";
-import { autospecConfigured } from "../lifecycle/autospecProbe.ts";
-import { DEFAULT_POLICY, loadExecutionConfig, loadMissionLimits, loadPolicy } from "../lifecycle/policy.ts";
+import { DEFAULT_POLICY, loadExecutionConfig } from "../lifecycle/policy.ts";
 import { acceptsCustomTools, selectOmpWorker } from "../omp/selectWorker.ts";
-import type { MissionMergeQueueOptions } from "../orchestration/broker.ts";
-import {
-  PlannerTransientError,
-  missionPlannerMode,
-  planMission,
-  plannerTimeoutMs,
-} from "../orchestration/missionPlanner.ts";
-import {
-  MISSION_SNAPSHOT_FILENAME,
-  type MissionSnapshotFile,
-  acquireSnapshotPublisherLock,
-  buildMissionSnapshotFile,
-  mergeSnapshotFiles,
-  readMissionSnapshotFile,
-  tagSnapshotPublisher,
-} from "../orchestration/missionSnapshot.ts";
 import { MissionStore } from "../orchestration/missionStore.ts";
-import { buildVerifierStages } from "../orchestration/missionWhy.ts";
-import { ClockOnlyGate, MissionActivityTicker } from "../orchestration/observability/MissionActivityTicker.ts";
-import { MissionObservability, boundedToolOutputPreview } from "../orchestration/observability/MissionObservability.ts";
-import { type MissionAttention, attentionFromSummary } from "../orchestration/observability/attention.ts";
-import { Orchestrator } from "../orchestration/orchestrator.ts";
-import type { OrchestratorOptions } from "../orchestration/orchestrator.ts";
-import { MissionOwnership } from "../orchestration/ownership.ts";
-import { missionCustodyKey } from "../orchestration/ownership.ts";
-import { realBackends } from "../orchestration/realBackends.ts";
-import {
-  DEFAULT_MISSION_RECOVERY_CEILING,
-  DEFAULT_STRATEGY_MAX_ATTEMPTS,
-  FailureClassifier,
-  RecoveryPlanner,
-  type RecoveryPlannerOptions,
-  describeRecoveryOutcome,
-} from "../orchestration/recovery.ts";
-import { canTransitionMission } from "../orchestration/state.ts";
-import { resolveSteeringTarget } from "../orchestration/steeringResolve.ts";
-import { MissionSupervisor, type SupervisorStatus } from "../orchestration/supervisor.ts";
-import { SupervisorRepairBackoff } from "../orchestration/supervisorBackoff.ts";
-import {
-  type Mission,
-  type MissionStop,
-  type MissionStopQueue,
-  PLANNER_CLARIFICATION_CATEGORY,
-} from "../orchestration/types.ts";
-import { type PlanLineageEmitter, gatePlanBeforeWorkers } from "../plan/planReview.ts";
-import { loadPlanReviewSettings } from "../plan/planReviewConfig.ts";
+import { MissionObservability } from "../orchestration/observability/MissionObservability.ts";
+import type { MissionAttention } from "../orchestration/observability/attention.ts";
 import { tasksConflict, topoSort } from "../plan/taskDag.ts";
 import { redactSecrets } from "../platform/redact.ts";
-import type { StorageHints } from "../resilience/classify.ts";
-import { type GatewayResilienceConfig, resolveGatewayResilienceConfig } from "../resilience/config.ts";
-import {
-  CatalogRecoveryProbe,
-  HttpRecoveryProbe,
-  type RecoveryProbe,
-  resolveCatalogProbeTarget,
-} from "../resilience/probe.ts";
-import { SnapshotPressureGuard } from "../resilience/snapshotPressureGuard.ts";
 import { ResourceRegistry } from "../resources/ResourceRegistry.ts";
-import type { StatfsReader } from "../resources/buildBudget.ts";
 import { Scheduler } from "../sched/Scheduler.ts";
 import { emitTelemetry } from "../telemetry/sink.ts";
 import { buildCoreTools, hasRecordedEvidence } from "../tools/coreTools.ts";
@@ -111,8 +48,6 @@ import { PiWorkerExecutor } from "../workers/PiWorkerExecutor.ts";
 import type { WorkerExecutor, WorkerRequest } from "../workers/WorkerExecutor.ts";
 import { WAITING_FOR_INFERENCE_SUMMARY } from "../workers/activity.ts";
 import { RepositoryRegistry } from "../workspace/repositoryRegistry.ts";
-import { WorkspaceManifestResolver } from "../workspace/workspaceManifest.ts";
-import { buildContinuityConfig } from "./continuityWiring.ts";
 import { type SteeringReceiver, createSteeringReceiver } from "./herdr/SteeringReceiver.ts";
 import { type ExternalBridge, startExternalBridge } from "./herdr/externalAgent.ts";
 import {
@@ -125,8 +60,6 @@ import {
   workForkSources,
 } from "./herdr/forkWiring.ts";
 import type { LineageEmitter } from "./herdr/lineage.ts";
-import { emitMissionPlanned } from "./herdr/missionLineage.ts";
-import { MAINTENANCE_STOP_REASON, OPERATOR_PAUSE_STOP_REASON, interruptibleRun } from "./interrupt.ts";
 import type { MissionCustody } from "./isolation/MissionCustody.ts";
 import { type RuntimeBinding, resolveRuntimeBinding, sessionBindingInfo } from "./isolation/RuntimeBinding.ts";
 import { RuntimeSession } from "./isolation/RuntimeSession.ts";
@@ -136,56 +69,9 @@ import {
   namespaceKey,
   openOrchestrationNamespace,
 } from "./isolation/orchestrationNamespace.ts";
-import { assessProcess } from "./isolation/processIdentity.ts";
 import { isReloadShutdown } from "./isolation/reloadCustody.ts";
 import { resolveStateRoot, worktreeRuntimeDir } from "./isolation/stateDir.ts";
 import { LedgerTransitions } from "./ledgerTransitions.ts";
-import { validateMaintenanceModel } from "./maintenanceModel.ts";
-import { UnavailableModels, createRouteModel, followUnavailableModels } from "./modelRouting.ts";
-import {
-  type PinTransition,
-  adoptOperatorModelPin,
-  claimMissionForSession,
-  releaseMissionModelPin,
-  releaseSessionMissionPins,
-} from "./operatorModelPin.ts";
-
-/**
- * Build the mission gateway recovery probe.
- *
- * Default: an authenticated `GET {baseUrl}/models` against the provider the
- * implementer is routed to (CatalogRecoveryProbe), healthy only when that
- * model is listed with capacity — so a paused mission resumes itself without
- * any configuration. PI_GATEWAY_HEALTH_URL overrides it with a plain
- * readiness probe. With no model runtime at all (a non-Pi worker) there is
- * nothing to probe and the scheduler's pass-through probe applies.
- */
-function buildGatewayRecoveryProbe(
-  worker: WorkerExecutor,
-  routeModel: RouteModel | undefined,
-  unavailable: UnavailableModels,
-): RecoveryProbe | undefined {
-  const url = process.env.PI_GATEWAY_HEALTH_URL;
-  // Not wrapped with followUnavailableModels: the health-URL probe has no model
-  // target, so it never reports a model unlisted, the unlisted-model gate never
-  // engages, and the scheduler has no model to report through it. A removed
-  // model is still taken over on the worker's own 404; one that answers 503
-  // instead is relaunched like any outage, up to max_relaunches.
-  if (url) return new HttpRecoveryProbe({ baseUrl: url, timeoutMs: 5_000 });
-  if (!(worker instanceof PiWorkerExecutor)) return undefined;
-  // The target is resolved through routeModel, which skips unavailable models;
-  // following the record keeps a removed model out of the probe too.
-  const catalog = new CatalogRecoveryProbe({
-    resolve: async () => {
-      const runtime = await worker.getModelRuntime();
-      const routed = await routeModel?.("implementer").catch(() => undefined);
-      const fallback = routed ? undefined : (await runtime.getAvailable())[0];
-      const ref = routed ?? (fallback ? { provider: fallback.provider, id: fallback.id } : undefined);
-      return ref ? resolveCatalogProbeTarget(runtime as never, ref) : undefined;
-    },
-  });
-  return followUnavailableModels(catalog, unavailable);
-}
 
 /** Plans this process is running, by ledger file and plan id: two runtimes in one session share its cross-process claim. */
 const plansRunningHere = new Set<string>();
@@ -206,30 +92,6 @@ export interface EngineerReport {
   paused_reason?: string;
   /** Aggregate context/autonomy telemetry for the run (spec §41). */
   telemetry: Telemetry;
-}
-
-/** Max in-call snapshot publish retries before surfacing the diagnostic. */
-const SNAPSHOT_PUBLISH_MAX_RETRIES = 4;
-/** Base backoff (ms) between snapshot publish retries; grows linearly (~1s total). */
-const SNAPSHOT_PUBLISH_BACKOFF_MS = 100;
-/** Consecutive publishes skipped while another session holds the publisher lock (#427). */
-const SNAPSHOT_LOCK_BUSY_MAX_ATTEMPTS = 5;
-/** How long a publish waits for a live holder before skipping (#427). */
-const SNAPSHOT_LOCK_WAIT_MS = 250;
-/** Upper bound on how long close() waits for snapshot publication to finish. */
-const SNAPSHOT_CLOSE_DRAIN_MAX_MS = 15_000;
-/** Minimum interval between internal live-view snapshot publications; `PI_ENG_SNAPSHOT_PUBLISH_MS` retunes it. */
-/**
- * How long a scheduled snapshot publication waits for coalescing. Exported because
- * it is an OPERATOR knob (`PI_ENG_SNAPSHOT_PUBLISH_MS`) and the tests that observe
- * publication have to wait for the value actually in force: a host tuned to 3000 ms
- * makes a test that assumes the 750 ms default report "0 publications" and look
- * like a regression in the publisher.
- */
-export const SNAPSHOT_PUBLISH_INTERVAL_MS = envTtlMs("PI_ENG_SNAPSHOT_PUBLISH_MS", 750, 50);
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
 }
 
 /** Read-only tool allowlist (scout/reviewer/challenger). */
@@ -326,9 +188,6 @@ export function challengerMayDisplace(lead: TournamentEntry, runner: TournamentE
 }
 
 /** Registry id of the worktree + branch pair a candidate owns. */
-/** Mission statuses after which a mission no longer uses its build caches. */
-const FINISHED_MISSION_STATUSES: ReadonlySet<string> = new Set(["COMPLETE", "FAILED", "CANCELED"]);
-
 /** State directories whose ResourceRegistry this process already reconciled. */
 const reconciledStateDirs = new Set<string>();
 
@@ -349,42 +208,6 @@ function findingsBlock(findings: string[]): string {
   const joined = findings.join("\n");
   return joined.length > 8000 ? `${joined.slice(0, 8000)}\n… [truncated]` : joined;
 }
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-/**
- * The durable recovery budget, resolved in ONE place from the engineering
- * policy (#112). The scheduler derived its planner from the resolved gateway
- * policy while the supervisor ran on built-in defaults, so the two could
- * disagree about how often one failure may repeat: a saturated gateway produced
- * two identical fingerprints and the supervisor STOPped the mission the
- * scheduler was still probing.
- */
-export function missionRecoveryBudget(resilience: GatewayResilienceConfig): RecoveryPlannerOptions {
-  return {
-    missionCeiling: DEFAULT_MISSION_RECOVERY_CEILING,
-    strategyMaxAttempts: DEFAULT_STRATEGY_MAX_ATTEMPTS,
-    // The same OPT-IN outage ceiling the scheduler applies. Unset by default:
-    // waiting for gateway capacity is bounded by capacity, never by a clock.
-    decisionTtlMs: resilience.max_outage_ms,
-  };
-}
-
-const SUPPORTED_SUPERVISOR_REPAIR_ACTIONS = new Set([
-  "REBUILD_WORKSPACE_MANIFEST",
-  "RECONSTRUCT_EVIDENCE",
-  "CHECKPOINT_SPLIT_AND_REPLACE",
-  "PROBE_AND_BACKOFF",
-  "REPAIR_WORKER_OUTPUT",
-  "CREATE_REPAIR_TASKS",
-  "REBUILD_INTEGRATION_CANDIDATE",
-  "FENCE_RECONCILE_AND_RESUME",
-  "WAIT_FOR_REQUIREMENT",
-  "PAUSE_FOR_PERSISTENCE",
-  "REPAIR_BLOCKED_MISSION",
-]);
 
 /** One tournament entrant and its independent assessment. */
 export interface TournamentEntry {
@@ -552,20 +375,11 @@ export interface EngineeringRuntimeOptions {
   /** T12: inject a steering receiver (tests); undefined = decide from the global YAML and the configured control plane. */
   steeringReceiver?: SteeringReceiver | null;
   /**
-   * Route mission roles through this instead of a router built from the
-   * agent dir's policy and discovered models. Hosts and tests that must not
-   * depend on the operator's installed providers supply their own. Only
-   * routing is replaced: without `model`, a Pi worker still discovers the
-   * review fallback model from its runtime.
+   * Use this instead of a router built from the agent dir's policy and
+   * discovered models. Hosts and tests that must not depend on the operator's
+   * installed providers supply their own.
    */
   roleRouter?: Pick<RoleRouterAdapter, "route">;
-  /**
-   * Merge-queue policy and hooks for mission promotion (issue #153), layered
-   * over the runtime defaults: independence required only when
-   * PI_ENGINEERING_REQUIRE_INDEPENDENT_REVIEW is set, and a different-family
-   * reviewer counted as available when the session registry serves one.
-   */
-  mergeQueue?: MissionMergeQueueOptions;
   /**
    * Concise operator-facing inference status lines (fault-tolerance spec
    * §26): "model X penalized · falling back to Y", "waiting for inference
@@ -576,8 +390,6 @@ export interface EngineeringRuntimeOptions {
   inferenceStatus?: (line: string) => void;
   /** Override the durable state directory (default: <repoRoot>/.pi-eng). */
   workDir?: string;
-  /** Test seam: the filesystem reader behind mission build disk admission (default: real statfs). */
-  buildStatfs?: StatfsReader;
   /**
    * Autonomous-stop gate (spec §14.5, roadmap spec §13). When the roadmap is
    * complete, `engineer()` refuses to invent new work. Returns true when the
@@ -598,117 +410,6 @@ export interface EngineeringRuntimeOptions {
    * listener are swallowed so status rendering can never fail a run.
    */
   onPhase?: (event: RuntimePhaseEvent) => void;
-  /**
-   * Optional concise user-facing mission-progress emitter (Communication Gate —
-   * always open). Emitted on meaningful transitions (phase/task/worker/test/
-   * review/stall/recovery/gate). Never suppresses ordinary Pi output.
-   */
-  onMissionObservabilityUpdate?: (missionId: string, message: string) => void;
-  /** Persistent, non-notification UI feed. Values are redacted and bounded. */
-  /** `replay` is true only for the open-time re-emission of stored missions. */
-  onMissionActivity?: (event: RuntimeMissionActivityEvent, meta?: { replay: boolean }) => void;
-  /** Bounded diagnostic when the live mission snapshot cannot be written. */
-  onMissionSnapshotError?: (message: string) => void;
-  /**
-   * Overrides for the snapshot storage-pressure guard (sampler, sentinel,
-   * probe scheduling, controller config, typed event hook). Production omits
-   * this; the runtime owns `republish`, `workDir`, and `log`. House style of
-   * `FileLockRecoveryHooks`: deterministic fault-injection seam, never used
-   * in production paths.
-   */
-  snapshotPressureOverrides?: Partial<
-    import("../resilience/snapshotPressureGuard.ts").SnapshotPressureGuardOptions & {
-      config?: Partial<import("../resilience/storagePressure.ts").StoragePressureConfig>;
-    }
-  >;
-  /**
-   * TEST-ONLY fault injection: when set, each snapshot publish calls this and
-   * throws the returned error (return null to allow the write). Models an
-   * ENOSPC-class write failure without filling a real disk.
-   */
-  snapshotWriteFault?: () => unknown | null;
-  /**
-   * Optional orchestrator planner (spec 06). Defaults to a single implementer
-   * task. Injected so deterministic tests and the extension can supply one.
-   */
-  orchestrationPlanner?: (
-    mission: import("../orchestration/types.ts").Mission,
-    risk: import("../core/workTypes.ts").RiskProfile,
-  ) => Promise<PlanTaskInput[]>;
-  /**
-   * Pre-implementation plan gate (T03). Off unless given. When set, the default
-   * planner's tasks pass through {@link gatePlanBeforeWorkers} before any worker
-   * starts: risk-based skip | offer | require review bound to the plan digest.
-   * A blocked plan yields no tasks (fail closed) and an open finding that says why.
-   */
-  planReview?: Pick<
-    import("../plan/planReview.ts").PlanGateInput,
-    "adapter" | "policy" | "emitter" | "replan" | "maxRevisions"
-  > & { configNotes?: string[] };
-  /**
-   * Optional autonomous spec approval hook (design 2026-09-28). When provided,
-   * material mutations are reviewed/refined/approved and their tasks are
-   * materialized only from the current approval before dispatch. Defaults to
-   * off so the existing fast path is preserved.
-   */
-  orchestrationSpecApproval?: OrchestratorOptions["specApproval"];
-}
-
-/**
- * Whether the runtime that wrote an in-store mission/repository lease is
- * provably gone, so custody may take the mission over without waiting for the
- * lease to expire. Owners are `session-<uuid>-…` (checked against the machine
- * registry) or legacy `runtime-<pid>-…` (checked by pid).
- */
-/**
- * Mission-ownership ids of runtimes that are open in THIS process, on
- * globalThis so it spans an in-process reload. A lease written by this session
- * whose owner is no longer open here (closed, or from before a reload) belongs
- * to no live controller and must not be mistaken for live ownership.
- */
-/** Manifest scope for planner pre-validation: writable domains and read-only prefixes under the repo. */
-function plannerScope(
-  manifest: import("../core/workTypes.ts").WorkspaceManifest | undefined,
-  repoRoot: string,
-): { writableDomains?: string[]; readOnlyPrefixes?: string[] } {
-  if (!manifest) return {};
-  const binding = manifest.repositories.find((r) => r.canonicalRoot === repoRoot) ?? manifest.repositories[0];
-  const readOnlyPrefixes = manifest.authorizedRoots
-    .filter((root) => root.access === "read")
-    .map((root) => relative(repoRoot, root.canonicalPath))
-    .filter((rel) => rel !== "" && !rel.startsWith("..") && !isAbsolute(rel));
-  return { ...(binding ? { writableDomains: binding.writableDomains } : {}), readOnlyPrefixes };
-}
-
-function liveOwnerIds(): Set<string> {
-  const key = Symbol.for("pi-engineering.live-mission-owner-ids");
-  const holder = globalThis as unknown as Record<symbol, Set<string> | undefined>;
-  let set = holder[key];
-  if (!set) {
-    set = new Set();
-    holder[key] = set;
-  }
-  return set;
-}
-
-function isLeaseOwnerGone(ownerId: string, session: RuntimeSession): boolean {
-  const sessionOwner = /^session-([0-9a-f-]{36})-/.exec(ownerId);
-  if (sessionOwner) {
-    if (sessionOwner[1] === session.sessionId) return !liveOwnerIds().has(ownerId);
-    const registry = session.registry();
-    if (!registry) return false;
-    try {
-      return !registry.isSessionLive(sessionOwner[1]!);
-    } catch {
-      return false;
-    }
-  }
-  const legacy = /^runtime-(\d+)-/.exec(ownerId);
-  if (legacy) {
-    const liveness = assessProcess({ pid: Number(legacy[1]), host: hostname(), bootId: null, processStartTime: null });
-    return liveness.state === "dead";
-  }
-  return false;
 }
 
 /**
@@ -736,18 +437,6 @@ async function ensureStateDirIgnored(dir: string): Promise<void> {
  * exposes the vertical-slice workflows: scout, implement, verify, review,
  * challenge, and the adaptive `engineer` pipeline.
  */
-function snapshotErrorCode(error: unknown): string {
-  return (error as NodeJS.ErrnoException | undefined)?.code ?? (error instanceof Error ? error.name : "unknown");
-}
-
-function describeSnapshotError(error: unknown): string {
-  if (error instanceof Error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    return code && !error.message.startsWith(code) ? `${code}: ${error.message}` : error.message;
-  }
-  return String(error);
-}
-
 export class EngineeringRuntime {
   ledger: Ledger;
   /** Guarded Ledger status transitions (completion policy, expected_revision, authority_generation); assigned by open(). */
@@ -774,18 +463,10 @@ export class EngineeringRuntime {
   blackhole: BlackholeManager | null;
   /** Orchestration mission store (spec 00 §3) — durable, restart-recoverable. */
   missionStore: MissionStore | null;
-  /** Durable fenced authority used by orchestration dispatch. */
-  missionOwnership: MissionOwnership | null;
-  /** Clock-driven owner of startup and periodic nonterminal-mission reconciliation. */
-  missionSupervisor: MissionSupervisor | null;
   /** T12: outbound-only steering poller; null unless enabled in the global YAML with a control plane configured. */
   steeringReceiver: SteeringReceiver | null = null;
   forkRuntime: ForkRuntime | null = null;
   externalBridge: ExternalBridge | null = null;
-  /** Orchestrator facade (spec 06) — auto-invokes workflows from intent. */
-  orchestrator: Orchestrator | null;
-  /** The planner the orchestrator uses to turn a mission into tasks. */
-  missionPlanner: NonNullable<EngineeringRuntimeOptions["orchestrationPlanner"]> | null;
   /**
    * Mission observability service (spec 00 §observability): weighted-DAG
    * progress, health/stall/loop detection, structured events, projection. Lives
@@ -796,78 +477,25 @@ export class EngineeringRuntime {
   repositoryRegistry: RepositoryRegistry;
   /** Semantic tools whose repository services are selected from execution cwd. */
   coreTools: ReturnType<typeof buildCoreTools>;
-  /**
-   * Mission-level gateway resilience config (spec §resilience). Time-based
-   * retry window (default 90m), 10s recovery probes, circuit breaker, and
-   * auto-resume — resolved from environment with injectable defaults. Lives
-   * beside the orchestrator; the orchestrator remains authoritative.
-   */
-  resilience: import("../resilience/config.ts").GatewayResilienceConfig;
-  /**
-   * Models the gateway confirmed it no longer serves (a mission worker got
-   * model_not_found). Mission routing excludes them for a TTL so another model
-   * takes over; the interactive session model is not affected.
-   */
-  readonly unavailableModels = new UnavailableModels();
-  readonly supportsMaintenanceModelSelection = true;
-  private maintenanceModelRouter?: Pick<RoleRouterAdapter, "registry" | "select">;
-  private maintenanceModelBaseline?: { contextWindow?: number; input?: readonly string[]; reasoning?: boolean };
   private readonly onPhase: ((event: RuntimePhaseEvent) => void) | null;
-  private readonly onMissionSnapshotError: ((message: string) => void) | null;
-  /** TEST-ONLY write-fault injector (see EngineeringRuntimeOptions). */
-  private readonly snapshotWriteFault: (() => unknown | null) | null;
-  /** Guard construction overrides (sampler/sentinel/schedule/config/events). */
-  private readonly snapshotPressureOverrides: Partial<
-    import("../resilience/snapshotPressureGuard.ts").SnapshotPressureGuardOptions & {
-      config?: Partial<import("../resilience/storagePressure.ts").StoragePressureConfig>;
-    }
-  > | null;
-  private readonly onMissionActivity: ((event: RuntimeMissionActivityEvent, meta?: { replay: boolean }) => void) | null;
   /** Work item whose phases are currently being reported (status surfaces only). */
   /** `execution.stale_after_ms` for work-run liveness; undefined = projection default. */
   private livenessStaleMs: number | undefined;
-  private missionActivityTicker: MissionActivityTicker | null = null;
-  private readonly missionActivityClock = new ClockOnlyGate();
-  private unsubscribeMissionActivity: (() => void) | null = null;
   private currentWorkItemId = "";
   private currentPhaseGoal = "";
-  private snapshotPublishPending: Promise<MissionSnapshotFile | null> | null = null;
-  private snapshotPublishDirty = false;
-  private snapshotPublishTimer: ReturnType<typeof setTimeout> | null = null;
-  private snapshotPublishRetries = 0;
-  /** Consecutive publishes skipped because another session held the publisher lock (#427). */
-  private snapshotLockBusyAttempts = 0;
-  /** Set by close(): stops the background republish chain so the drain is bounded. */
-  private snapshotClosing = false;
-  /**
-   * FR-03/04/05 — storage-pressure wiring: the controller the snapshot
-   * publisher is connected to (lazy; healthy runs never construct it).
-   */
-  private snapshotPressure: SnapshotPressureGuard | null = null;
-  /** Last successfully published snapshot; returned while publishing is paused. */
-  private lastPublishedSnapshot: MissionSnapshotFile | null = null;
-  /** Exactly one stale-tagged publish attempt is made after a new suspension. */
-  private snapshotPublishFinalAttempt = false;
-  /** This runtime's mission-ownership identity (`session-<session-id>-<uuid>`). */
-  private ownershipId: string | null = null;
   /** In-process key of the orchestration namespace this runtime shares. */
   private orchestrationPath: string | null = null;
   /** Where this runtime's orchestration namespace lives (worktree / override / fallback). */
   runtimeBinding: RuntimeBinding | null = null;
   private closed = false;
   private openReferences = 1;
-  private readonly maintenanceObservedMissions = new Set<string>();
-  private readonly missionResumeFlights = new Map<string, Promise<import("../orchestration/types.ts").Mission>>();
   /** Work items whose latest worker run ended in an outage. */
   private readonly outages = new Map<string, WorkOutage>();
   private githubStore: LedgerGithubStore | undefined;
   /** Which live session may run a plan. Null when no orchestration namespace could be opened. */
   private planCustody: MissionCustody | null = null;
-  private readonly supervisorSettlementFlights = new Map<string, Promise<void>>();
-  /** Spaces out supervisor repairs that keep reporting the same unchanged decision. */
-  private readonly supervisorRepairBackoff = new SupervisorRepairBackoff();
-  /** External missions currently being started by this runtime's pump (dedupes in-flight starts). */
-
+  /** Writes its inventory in the background, so `close()` waits for it. */
+  private capabilityRegistry: ModelCapabilityRegistry | null = null;
   /**
    * Serializes git mutations that touch the shared main repo (worktree create,
    * promotion merge). Parallel DAG execution (M13) runs independent tasks'
@@ -886,346 +514,6 @@ export class EngineeringRuntime {
     return run;
   }
 
-  /** Record why publication failed on each live mission (deduplicated per message). */
-  private recordSnapshotPublicationFinding(code: string, detail: string): void {
-    // One open finding per mission, keyed on category: the detail embeds a
-    // fresh temp path on every attempt, so it lives in evidence, not the
-    // summary, and a repeated failure never adds findings (which would
-    // republish and loop).
-    try {
-      for (const mission of this.missionStore?.listMissions() ?? []) {
-        if (["COMPLETE", "FAILED", "CANCELED"].includes(mission.status)) continue;
-        const known = this.missionStore!.listFindings(mission.mission_id).some(
-          (f) => f.category === "snapshot-publication" && f.status === "open",
-        );
-        if (known) continue;
-        this.missionStore!.addFinding({
-          mission_id: mission.mission_id,
-          task_id: null,
-          severity: "minor",
-          category: "snapshot-publication",
-          file: null,
-          line: null,
-          summary: `Mission snapshot publication failed (${code})`,
-          evidence: detail,
-          recommended_action: "Check disk space and permissions of the work directory, then /mission resume.",
-        });
-      }
-    } catch {
-      // The store that failed to publish may fail to record too; the warning still carries the detail.
-    }
-  }
-
-  /**
-   * Publish the versioned mission snapshot file the PI WEB plugin reads
-   * (spec 08). Writes `<workDir>/orchestration-snapshot.json` and returns the
-   * snapshot. Never throws; callers may fire-and-forget it after any mission
-   * mutation.
-   */
-  async publishMissionSnapshot(opts?: { force?: boolean }): Promise<MissionSnapshotFile | null> {
-    if (!this.missionStore) return null;
-    // A closed runtime writes nothing more (close() drained the last publish).
-    if (this.closed) return this.lastPublishedSnapshot;
-    // FR-04: while a storage incident is suspended, do not touch the disk at
-    // all — the recovery probe republishes after resume. Callers still get the
-    // last successfully published snapshot so live views degrade gracefully.
-    // `force` bypasses the gate: it is the recovery republish pipeline itself.
-    if (!opts?.force && this.snapshotPressure?.publishPaused) return this.lastPublishedSnapshot;
-    this.snapshotPublishDirty = true;
-    if (this.snapshotPublishPending) return this.snapshotPublishPending;
-    this.snapshotPublishPending = (async () => {
-      let latest: MissionSnapshotFile | null = null;
-      let lastError: unknown;
-      while (this.snapshotPublishDirty) {
-        this.snapshotPublishDirty = false;
-        try {
-          // A snapshot is presented as the durable mission view. Do not publish
-          // newer in-memory state over a failed event-log head: retry queued
-          // writes in order and surface persistent failure through the existing
-          // operator diagnostic hook.
-          await this.missionStore!.flush();
-          await this.missionObservability?.flush();
-          const missions = this.missionStore!.listMissions().map((m) => ({
-            mission: m,
-            tasks: this.missionStore!.listTasks(m.mission_id),
-            findings: this.missionStore!.listFindings(m.mission_id),
-            observability: this.missionObservability?.projection(m.mission_id) ?? null,
-            stop: this.currentMissionStop(m.mission_id),
-            spec: this.buildSpecApprovalSnapshot(m.mission_id),
-            executions: this.missionStore!.listExecutions(m.mission_id),
-            classifications: this.missionStore!.listFailureClassifications(m.mission_id),
-            verifierStages: buildVerifierStages(this.missionStore!.listValidationEvidence(m.mission_id)),
-            lifecycle: this.missionStore!.getCanonicalLifecycle(m.mission_id),
-            routingDecisions: this.missionStore!.listRoutingDecisions(m.mission_id),
-            githubLinks: [
-              ...this.missionStore!.listGithubLinks(m.mission_id),
-              ...this.githubRecords().listGithubLinks(m.mission_id),
-            ],
-          }));
-          // FR-04: after recovery is granted, the republish finalizes the stale
-          // tag before the file is built so the freshly written file is clean;
-          // while suspended the guard is a no-op and the tag survives.
-          this.snapshotPressure?.notePublishSuccess();
-          latest = buildMissionSnapshotFile(missions, this.snapshotPressure?.state() ?? null);
-          // TEST-ONLY fault seam (see EngineeringRuntimeOptions.snapshotWriteFault):
-          // throws at the exact point an fs write would fail, so tests can
-          // model ENOSPC without filling a disk.
-          const writeFault = this.snapshotWriteFault?.();
-          if (writeFault) throw writeFault;
-          const path = join(this.workDir, MISSION_SNAPSHOT_FILENAME);
-          const published = await this.writeSnapshotMerged(path, latest);
-          if (!published) {
-            // Another session holds the publisher lock. Skipping loses nothing —
-            // the snapshot stays dirty and the next mutation republishes — but a
-            // publisher must not spin against a long-lived holder, so this flight
-            // gives up after a bounded number of attempts.
-            this.snapshotLockBusyAttempts += 1;
-            if (this.snapshotLockBusyAttempts >= SNAPSHOT_LOCK_BUSY_MAX_ATTEMPTS) {
-              this.snapshotLockBusyAttempts = 0;
-              this.snapshotPublishDirty = true;
-              break;
-            }
-            this.snapshotPublishDirty = true;
-            await delay(SNAPSHOT_PUBLISH_BACKOFF_MS * this.snapshotLockBusyAttempts);
-            continue;
-          }
-          this.snapshotLockBusyAttempts = 0;
-          // A successful publish resets the in-call retry counter so the next
-          // failure starts fresh instead of inheriting an elevated backoff.
-          this.snapshotPublishRetries = 0;
-          this.snapshotPublishFinalAttempt = false;
-          this.lastPublishedSnapshot = published;
-        } catch (error) {
-          latest = null;
-          lastError = error;
-          // FR-03/04: a recoverable storage incident SUSPENDS instead of
-          // retrying — no retry storm against a full disk. One best-effort
-          // stale-tagged attempt is made, then the write yields to the recovery
-          // probe, which republishes after resume (no duplicate finding: the
-          // incident event already notified once).
-          if (await this.noteSnapshotStoragePressure(error)) {
-            this.snapshotPublishRetries = 0;
-            if (!this.snapshotPublishFinalAttempt) {
-              this.snapshotPublishFinalAttempt = true;
-              this.snapshotPublishDirty = true;
-              continue;
-            }
-            this.snapshotPublishDirty = false;
-            break;
-          }
-          // Retry within this call with bounded backoff instead of giving up on
-          // the first error. A transient non-storage error self-heals once the
-          // condition clears; only after the in-call retries are exhausted do we
-          // surface the diagnostic and leave retry to a later observability
-          // change. The dirty flag stays set across retries so a concurrent
-          // publish call coalesces into this flight.
-          if (this.snapshotPublishRetries < SNAPSHOT_PUBLISH_MAX_RETRIES) {
-            this.snapshotPublishRetries += 1;
-            this.snapshotPublishDirty = true;
-            await delay(SNAPSHOT_PUBLISH_BACKOFF_MS * this.snapshotPublishRetries);
-            continue;
-          }
-          this.snapshotPublishDirty = false;
-          this.snapshotPublishRetries = 0;
-          const detail = describeSnapshotError(lastError);
-          this.recordSnapshotPublicationFinding(snapshotErrorCode(lastError), detail);
-          try {
-            this.onMissionSnapshotError?.(
-              `Mission snapshot publication failed (${detail}); live mission detail may be stale.`,
-            );
-          } catch {
-            // Diagnostics are observers, never participants in execution.
-          }
-          break;
-        }
-      }
-      return latest;
-    })().finally(() => {
-      this.snapshotPublishPending = null;
-      // While closing, close() makes the last publish itself; restarting here would loop for as
-      // long as another live process holds the publisher lock.
-      if (this.snapshotPublishDirty && !this.snapshotClosing) void this.publishMissionSnapshot();
-    });
-    return this.snapshotPublishPending;
-  }
-
-  /**
-   * Write the snapshot as a merge under the publisher lock (#427).
-   *
-   * Several `pi` sessions share one `.pi-eng` directory. Each one only knows the
-   * missions IT holds live, so a plain write made the published file whichever
-   * session wrote last — a blocked mission read back as absent minutes later.
-   * Here the write reads the file first, replaces only this publisher's entries,
-   * and keeps every other publisher's, so no session can erase another's view.
-   *
-   * Returns null when a live holder owns the publisher lock: merging without it
-   * would have both publishers merge against the pre-merge file, which is the
-   * same loss with extra steps. The caller leaves the snapshot dirty instead.
-   */
-  private async writeSnapshotMerged(path: string, snapshot: MissionSnapshotFile): Promise<MissionSnapshotFile | null> {
-    const lock = await acquireSnapshotPublisherLock({
-      dir: this.workDir,
-      pid: process.pid,
-      waitMs: SNAPSHOT_LOCK_WAIT_MS,
-    });
-    if (!lock) return null;
-    try {
-      const existing = await readMissionSnapshotFile(path);
-      const tag = { ownerPid: process.pid, publishedAtMs: Date.now() };
-      const merged = mergeSnapshotFiles(existing, tagSnapshotPublisher(snapshot, tag), tag);
-      const temporary = join(this.workDir, `.${MISSION_SNAPSHOT_FILENAME}.${process.pid}.${randomUUID()}.tmp`);
-      try {
-        await writeFile(temporary, JSON.stringify(merged, null, 2), "utf8");
-        await rename(temporary, path);
-      } catch (error) {
-        await unlink(temporary).catch(() => undefined);
-        throw error;
-      }
-      // The tags describe the FILE this process wrote, not the logical snapshot the
-      // runtime reasons about. Returning them would make the value differ by code path
-      // — a disk-backed read carries tags, an in-memory retry does not — and callers
-      // that compare consecutive publishes would see a change that is only bookkeeping.
-      return {
-        ...merged,
-        missions: merged.missions.map(({ ownerPid: _owner, publishedAtMs: _at, ...rest }) => rest),
-      };
-    } finally {
-      await lock.release().catch(() => undefined);
-    }
-  }
-
-  /**
-   * Classify a snapshot publish failure. On a recoverable storage incident
-   * this suspends the pressure controller (pauses snapshot retries, tags the
-   * published snapshot stale, starts the recovery probe). Returns true while
-   * the publisher is paused — the caller must stop retrying.
-   */
-  private async noteSnapshotStoragePressure(error: unknown): Promise<boolean> {
-    const guard = this.snapshotPressureGuard;
-    await guard.notePublishError(error, await this.storagePressureHints());
-    return guard.publishPaused;
-  }
-
-  /** Coalesce high-frequency observability updates before rebuilding the full snapshot. */
-  private scheduleMissionSnapshot(): void {
-    if (this.snapshotPublishTimer || this.closed) return;
-    this.snapshotPublishTimer = setTimeout(() => {
-      this.snapshotPublishTimer = null;
-      void this.publishMissionSnapshot();
-    }, SNAPSHOT_PUBLISH_INTERVAL_MS);
-    this.snapshotPublishTimer.unref?.();
-  }
-
-  /** Best-effort measurement hints for storage classification (never throws). */
-  private async storagePressureHints(): Promise<StorageHints> {
-    const hints: StorageHints = { path: this.workDir };
-    try {
-      const st = await statfs(this.workDir);
-      hints.freeBytes = st.bavail * st.bsize;
-      hints.freeInodes = st.ffree;
-    } catch {
-      // Hints are best-effort; classification falls back to the errno code.
-    }
-    return hints;
-  }
-
-  /** The storage-pressure guard, created lazily on first need. */
-  private get snapshotPressureGuard(): SnapshotPressureGuard {
-    if (!this.snapshotPressure) {
-      this.snapshotPressure = new SnapshotPressureGuard({
-        ...(this.snapshotPressureOverrides ?? {}),
-        workDir: this.workDir,
-        // The recovery republish pipeline (bypasses the pause gate).
-        republish: () => this.publishMissionSnapshot({ force: true }),
-        log: (_level, message) => {
-          try {
-            this.onMissionSnapshotError?.(message);
-          } catch {
-            // Diagnostics are observers, never participants in execution.
-          }
-        },
-        // (#416) The suspend marks which tasks were RUNNING so their later
-        // failures classify as DISK_SUSPENDED (checkpoint-resume, capacity
-        // budget) instead of generic noise; the recovery event closes the
-        // episode so post-recovery failures are judged normally again. The
-        // override-supplied observer still runs — this hook chains, never
-        // replaces.
-        onEvent: (event) => {
-          try {
-            this.snapshotPressureOverrides?.onEvent?.(event);
-          } catch {
-            // Observer failures never participate in execution.
-          }
-          const store = this.missionStore;
-          if (!store) return;
-          try {
-            if (event.kind === "incident") {
-              for (const mission of store.listMissions()) {
-                if (["COMPLETE", "FAILED", "CANCELED"].includes(mission.status)) continue;
-                const running = store
-                  .listTasks(mission.mission_id)
-                  .filter((task) => task.status === "RUNNING")
-                  .map((task) => task.task_id);
-                if (running.length === 0) continue;
-                store.markDiskSuspendEpisode(mission.mission_id, {
-                  taskIds: running,
-                  ...(event.incident.path ? { incidentPath: event.incident.path } : {}),
-                });
-              }
-            } else if (event.kind === "recovered") {
-              for (const mission of store.listMissions()) store.resolveDiskSuspendEpisode(mission.mission_id);
-            }
-          } catch {
-            // Episode bookkeeping is durable best-effort here: the store is the
-            // authority and never depends on this hook (a lost mark degrades
-            // to today's generic classification, never to corruption).
-          }
-        },
-      });
-    }
-    return this.snapshotPressure;
-  }
-
-  private currentMissionStop(missionId: string) {
-    const generation = this.missionStore?.listMissionResumptions(missionId).at(-1)?.generation ?? 0;
-    return (
-      this.missionStore
-        ?.listMissionStops(missionId)
-        .filter((stop) => stop.resumptionGeneration === generation)
-        .at(-1) ?? null
-    );
-  }
-
-  /** Project the durable autonomous-spec-approval state into the mission snapshot. */
-  private buildSpecApprovalSnapshot(
-    missionId: string,
-  ): import("../orchestration/missionSnapshot.ts").MissionSpecInput | null {
-    const store = this.missionStore;
-    if (!store) return null;
-    const approval = store.getSpecApproval(missionId);
-    const revision = store.getSpecRevision(missionId);
-    const invalidation = store.getSpecInvalidation(missionId);
-    const stages = store.listSpecStages(missionId);
-    if (!approval && !revision && stages.length === 0) return null;
-    const latestStage = stages.at(-1) ?? null;
-    return {
-      phase: approval ? "materialize" : latestStage ? latestStage.stage : "idle",
-      revisionNumber: revision?.revisionNumber ?? 0,
-      semanticSpecHash: revision?.semanticSpecHash ?? null,
-      planHash: revision?.planHash ?? null,
-      semanticRoundsUsed: 0,
-      semanticRoundsLimit: 2,
-      activeStage: latestStage?.stage ?? null,
-      activeStageDeadlineAt: latestStage?.deadlineAt ?? null,
-      overallDeadlineAt: latestStage?.deadlineAt ?? null,
-      approvalId: approval?.approvalId ?? null,
-      invalidatedApprovalId: invalidation?.approvalId ?? null,
-      warning: null,
-      stopReason: null,
-      resumeCondition: null,
-    };
-  }
-
   /** Notify status surfaces of pipeline progress. Never throws into the run. */
   private emitPhase(event: RuntimePhaseEvent): void {
     if (!this.onPhase) return;
@@ -1236,155 +524,14 @@ export class EngineeringRuntime {
     }
   }
 
-  /** Project observability into a compact surface event without raw commands or metadata. */
-  private emitMissionActivity(missionId: string, observedAt = new Date().toISOString(), replay = false): void {
-    if (!this.onMissionActivity) return;
-    this.missionActivityTicker?.watch(missionId);
-    const projection = this.missionObservability?.projection(missionId);
-    if (!projection) return;
-    const summary = projection.summary;
-    const mission = this.missionStore?.getMission(missionId);
-    const safe = (value: string) =>
-      redactSecrets(
-        [...value]
-          .map((character) => {
-            const code = character.charCodeAt(0);
-            return code < 32 || code === 127 ? " " : character;
-          })
-          .join(""),
-      )
-        .trim()
-        .slice(0, 240);
-    const raw = summary.currentActivity?.summary ?? summary.currentObjective ?? summary.title;
-    const bounded = redactSecrets(raw)
-      .replace(/[\r\n\t]+/g, " ")
-      .trim()
-      .slice(0, 240);
-    try {
-      const event: RuntimeMissionActivityEvent = {
-        observedAt,
-        waitingReason: summary.waitingReason,
-        waitingSince: summary.waitingSince,
-        lastOutputAt: projection.workers
-          .map((worker) => worker.lastOutputAt)
-          .filter((at): at is string => !!at)
-          .sort()
-          .at(-1),
-        workersDetail: [...projection.workers]
-          .sort((a, b) => {
-            const priority = (worker: typeof a) =>
-              worker.health === "stalled" ? 0 : worker.state === "running" || worker.state === "waiting" ? 1 : 2;
-            return priority(a) - priority(b);
-          })
-          .slice(0, 32)
-          .map((worker) => ({
-            workerId: safe(worker.workerId),
-            taskId: worker.taskId ? safe(worker.taskId) : undefined,
-            model: worker.model ? safe(worker.model) : undefined,
-            route: worker.route ? safe(worker.route) : undefined,
-            node: worker.node ? safe(worker.node) : undefined,
-            currentActivity: worker.currentActivity ? safe(worker.currentActivity) : undefined,
-            currentActivityStartedAt: worker.currentActivityStartedAt,
-            startedAt: worker.startedAt,
-            lastHeartbeatAt: worker.lastHeartbeatAt,
-            lastMeaningfulProgressAt: worker.lastMeaningfulProgressAt,
-            lastOutputAt: worker.lastOutputAt,
-            lastOutputPreview: worker.lastOutputPreview
-              ? boundedToolOutputPreview(worker.lastOutputPreview)
-              : undefined,
-            status: worker.state,
-            health: worker.health,
-          })),
-        recentActivity: projection.activity.slice(-8).map((activity) => ({
-          timestamp: activity.at,
-          summary: safe(activity.summary),
-          workerId: activity.workerId ? safe(activity.workerId) : undefined,
-        })),
-        missionId,
-        title: redactSecrets(summary.title)
-          .replace(/[\r\n\t]+/g, " ")
-          .trim()
-          .slice(0, 160),
-        phase: summary.phase,
-        state: summary.state,
-        health: summary.health,
-        approximatePercent: summary.progress.approximatePercent,
-        acceptanceCoverage: { ...summary.acceptanceCoverage },
-        workflowProgress: { ...summary.workflowProgress },
-        summary: bounded,
-        activeWorkers: summary.workers.active,
-        waitingWorkers: summary.workers.waiting,
-        failedWorkers: summary.workers.failed,
-        ...(summary.lastHeartbeatAt ? { lastHeartbeatAt: summary.lastHeartbeatAt } : {}),
-        lastMeaningfulProgressAt: summary.lastMeaningfulProgressAt,
-        action: safe(summary.action),
-        reason: redactSecrets(summary.reason)
-          .replace(/[\r\n\t]+/g, " ")
-          .trim()
-          .slice(0, 240),
-        recovery: { ...summary.recovery },
-        nextAction: redactSecrets(summary.nextAction)
-          .replace(/[\r\n\t]+/g, " ")
-          .trim()
-          .slice(0, 240),
-        nextActionAt: summary.nextActionAt,
-        owner: summary.owner,
-        repository: summary.repository,
-        task: summary.task,
-        preservedWork: summary.preservedWork.map((value) => redactSecrets(value).slice(0, 240)).slice(0, 8),
-        operatorPausedAt: mission?.operator_paused_at ?? null,
-        attention: attentionFromSummary(summary, {
-          now: Date.parse(observedAt) || Date.now(),
-          // The counters live per worker; the strongest one across live workers
-          // is what an operator would act on.
-          loopSignals: projection.workers
-            .filter((worker) => worker.state === "running" || worker.state === "waiting")
-            .flatMap((worker) => this.missionObservability?.loopSignals(missionId, worker.workerId) ?? []),
-          operatorPausedAt: mission?.operator_paused_at ?? null,
-          review: { blockingOpen: projection.review.blockingOpen },
-          tests: { failed: projection.tests.failed },
-        }),
-        operatorModelPin: mission?.operator_model_pin
-          ? `${mission.operator_model_pin.provider}/${mission.operator_model_pin.id}`
-          : null,
-      };
-      this.missionActivityClock.remember(
-        missionId,
-        [
-          event.waitingSince,
-          event.lastOutputAt,
-          event.lastHeartbeatAt,
-          event.lastMeaningfulProgressAt,
-          ...(event.workersDetail ?? []).flatMap((worker) => [
-            worker.currentActivityStartedAt,
-            worker.lastHeartbeatAt,
-            worker.lastMeaningfulProgressAt,
-            worker.lastOutputAt,
-          ]),
-        ],
-        Date.parse(observedAt),
-      );
-      this.onMissionActivity(event, { replay });
-    } catch {
-      // UI listeners are observers, never participants in mission execution.
-    }
-  }
-
   private constructor(opts: EngineeringRuntimeOptions) {
     this.cwd = opts.cwd;
-    this.maintenanceModelBaseline = opts.model
-      ? { contextWindow: opts.model.contextWindow, input: opts.model.input, reasoning: opts.model.reasoning }
-      : undefined;
     this.workDir = opts.workDir ?? "";
     this.worker = opts.worker ?? new PiWorkerExecutor({ model: opts.model, agentDir: opts.agentDir });
     this.reviewerWorker = opts.reviewerWorker ?? null;
     this.verifier = opts.verifier ?? new CommandVerifier();
     this.roadmapComplete = opts.roadmapComplete ?? null;
     this.onPhase = opts.onPhase ?? null;
-    this.onMissionSnapshotError = opts.onMissionSnapshotError ?? null;
-    this.snapshotWriteFault = opts.snapshotWriteFault ?? null;
-    this.snapshotPressureOverrides = opts.snapshotPressureOverrides ?? null;
-    this.onMissionActivity = opts.onMissionActivity ?? null;
     this.blackhole = null;
     this.telemetry = {
       workers: {},
@@ -1406,15 +553,9 @@ export class EngineeringRuntime {
     this.broker = null;
     this.git = null;
     this.missionStore = null;
-    this.missionOwnership = null;
-    this.missionSupervisor = null;
-    this.orchestrator = null;
-    this.missionPlanner = null;
     this.missionObservability = null;
     this.repositoryRegistry = new RepositoryRegistry();
     this.coreTools = [];
-    // Resolve the time-based gateway resilience config from environment.
-    this.resilience = resolveGatewayResilienceConfig();
   }
 
   static async open(options: EngineeringRuntimeOptions): Promise<EngineeringRuntime> {
@@ -1507,12 +648,10 @@ export class EngineeringRuntime {
     rt.broker = broker;
     rt.git = git;
     rt.workDir = workDir;
-    // Orchestration: durable mission store + orchestrator wired to the existing
-    // worker/verifier/git primitives. Restart-recoverable via the session event
-    // streams of this worktree's namespace (merged on read). Runtimes over the
-    // same namespace in this process share one writer, mission store and
-    // custody set. A legacy `.pi-eng/orchestration.jsonl` is imported, never
-    // modified.
+    // History of retired missions, merged from this worktree's event streams and
+    // read-only, plus the custody that lets one live session run a plan. Runtimes
+    // over the same namespace in this process share both. A legacy
+    // `.pi-eng/orchestration.jsonl` is imported, never modified.
     const orchestrationPath = namespaceKey(binding);
     rt.runtimeBinding = binding;
     if (rt.worker instanceof PiWorkerExecutor && binding.kind !== "memory") {
@@ -1544,19 +683,9 @@ export class EngineeringRuntime {
       rt.orchestrationPath = orchestrationPath;
       rt.missionStore = openedMissionStores.get(orchestrationPath) ?? MissionStore.open(orchestrationBackend);
       openedMissionStores.set(orchestrationPath, rt.missionStore);
-      if (opts.lineage) rt.missionStore.setLineage(opts.lineage);
-      rt.ownershipId = `session-${session.sessionId}-${randomUUID()}`;
-      liveOwnerIds().add(rt.ownershipId);
-      rt.missionOwnership = new MissionOwnership(rt.missionStore, {
-        ownerId: rt.ownershipId,
-        custody,
-        isOwnerGone: (ownerId) => isLeaseOwnerGone(ownerId, session),
-      });
       // Register the workspace authority for every mission so the repository
-      // binding survives a runtime restart (reopen/resume). A manifest whose
-      // bound worktree has been reclaimed (cleanup, disk pressure) must not
-      // prevent the orchestrator from starting: register each one defensively
-      // and log, rather than letting a single stale manifest abort init.
+      // binding of an old mission still resolves. A manifest whose bound worktree
+      // has been reclaimed is logged and skipped, never fatal.
       for (const mission of rt.missionStore.listMissions()) {
         const manifest = rt.missionStore.getWorkspaceManifest(mission.mission_id);
         if (manifest) {
@@ -1569,63 +698,19 @@ export class EngineeringRuntime {
           }
         }
       }
-      // Mission observability shares the SAME durable event store as the mission
-      // controller: its `mission.obs.*` events are ignored by MissionStore replay
-      // and replayed by the observability service, so progress/activity/workers/
-      // tests/review survive restart/reconnect (spec 01/05). Communication gate
-      // is always open — the update emitter never suppresses ordinary Pi output.
+      // Progress and activity of old missions, replayed from the same event store.
       rt.missionObservability = openedMissionObservability.get(orchestrationPath) ?? null;
       if (!rt.missionObservability) {
         rt.missionObservability = MissionObservability.open({
           backend: orchestrationBackend,
           store: rt.missionStore,
-          onUpdate: opts.onMissionObservabilityUpdate,
         });
         openedMissionObservability.set(orchestrationPath, rt.missionObservability);
       }
-      rt.missionActivityTicker = new MissionActivityTicker({
-        state: (missionId) => rt.missionStore?.getMission(missionId)?.status,
-        emit: (missionId, observedAt) => {
-          // Clock-only tick: skip the rebuild and redraw while no displayed age has changed.
-          if (!rt.missionActivityClock.due(missionId, Date.parse(observedAt))) return;
-          rt.emitMissionActivity(missionId, observedAt);
-        },
-      });
-      rt.unsubscribeMissionActivity = rt.missionObservability.subscribe((missionId) => {
-        rt.scheduleMissionSnapshot();
-        rt.emitMissionActivity(missionId);
-      });
-      for (const missionId of rt.missionObservability.listMissionIds()) {
-        rt.emitMissionActivity(missionId, undefined, true);
-      }
-      // Route orchestration worker roles through the capability router so per-role
-      // model placement (policy.routing.roles, e.g. a pinned implementer/reviewer)
-      // is honored by the mission pipeline, matching the lifecycle roleRunner
-      // path. Degrades to the worker's construction-time default model when the
-      // router cannot be built, so core never requires discovery or network.
-      let routeModel: RouteModel | undefined;
-      const holdPin = (await loadExecutionConfig(repoRoot)).hold_mission_model;
-      let reviewFallbackModel = opts.model ? { provider: opts.model.provider, id: opts.model.id } : undefined;
-      // The operator's explicit model switch (Pi `/model`), adopted by this
-      // session's missions at their next inference boundary and persisted on
-      // the mission (src/runtime/operatorModelPin.ts).
-      const currentOperatorPin = (missionId: string) =>
-        rt.missionStore
-          ? adoptOperatorModelPin({
-              store: rt.missionStore,
-              missionId,
-              sessionId: RuntimeSession.current().sessionId,
-              onTransition: (transition) => rt.reportPinTransition(transition),
-            })
-          : null;
       let routerAdapter: RoleRouterAdapter | Pick<RoleRouterAdapter, "route"> | undefined;
       try {
         const { createRoleRouter } = await import("../capability/adapter.ts");
         const sharedRuntime = rt.worker instanceof PiWorkerExecutor ? await rt.worker.getModelRuntime() : undefined;
-        if (!reviewFallbackModel && sharedRuntime) {
-          const available = (await sharedRuntime.getAvailable())[0];
-          if (available) reviewFallbackModel = { provider: available.provider, id: available.id };
-        }
         routerAdapter =
           opts.roleRouter ??
           (rt.worker instanceof PiWorkerExecutor
@@ -1636,39 +721,16 @@ export class EngineeringRuntime {
                 allowModelNetwork: false,
               })
             : undefined);
-        // Models the gateway stopped serving are excluded for a TTL, so a
-        // mission's workers (and the recovery probe) move to another model.
-        // Custom executors own model execution unless the caller supplies a
-        // router. An absent Pi catalog is not an explicitly empty routing pool.
-        routeModel = routerAdapter
-          ? createRouteModel({
-              router: routerAdapter,
-              unavailable: rt.unavailableModels,
-              reviewFallbackModel,
-              operatorPin: currentOperatorPin,
-              holdPin,
-            })
-          : undefined;
+        rt.capabilityRegistry = (routerAdapter as Partial<RoleRouterAdapter> | undefined)?.registry ?? null;
       } catch {
-        // No router: role pins and ranking are unavailable, an operator pin
-        // still places every role.
-        routeModel = createRouteModel({
-          unavailable: rt.unavailableModels,
-          reviewFallbackModel,
-          operatorPin: currentOperatorPin,
-          holdPin,
-        });
+        // No router: workers keep their construction-time model.
       }
-      const maintenanceRouter = routerAdapter as RoleRouterAdapter | undefined;
-      if (maintenanceRouter?.registry && typeof maintenanceRouter.select === "function")
-        rt.maintenanceModelRouter = maintenanceRouter;
       // Production arming (fault-tolerance spec §23): the capability pool
       // (registry + router) now exists, so arm the worker's resilient runtime
       // with capability-based fallback (RoleRouter + RequiredModelEnvelope),
-      // the durable WAITING_FOR_INFERENCE_CAPACITY park — persisted as the
-      // real mission state, not a comment — and operator status lines. The
-      // install is idempotent-but-updatable, so this re-arm updates the live
-      // runtime even though the executor armed itself earlier.
+      // the capacity check, and operator status lines. The install is
+      // idempotent-but-updatable, so this re-arm updates the live runtime even
+      // though the executor armed itself earlier.
       if (rt.worker instanceof PiWorkerExecutor) {
         const pool = routerAdapter as RoleRouterAdapter | undefined;
         if (pool?.registry && pool.router) {
@@ -1677,416 +739,11 @@ export class EngineeringRuntime {
             roleRouter: pool.router,
             inferenceScheduler: new MissionCapacityScheduler({
               registry: () => pool.registry,
-              transitionMission: (missionId, state) => {
-                try {
-                  // The durable fact is the state transition itself; the
-                  // orchestrator's observability surfaces it like any other
-                  // mission transition.
-                  rt.missionStore?.transitionMission(missionId, state, "system");
-                } catch {
-                  // guarded transition — the orchestrator owns the state
-                }
-              },
             }),
             ...(opts.inferenceStatus ? { inferenceStatus: opts.inferenceStatus } : {}),
           });
         }
       }
-      const registryWorker = rt.worker instanceof PiWorkerExecutor ? rt.worker : undefined;
-      const backends = realBackends({
-        worker: rt.worker,
-        verifier: rt.verifier,
-        artifacts: rt.artifacts,
-        git: rt.git,
-        cwd: repoRoot,
-        quarantine: rt.testQuarantine,
-        // Mission verification builds into a per-mission target dir under the
-        // runtime state dir, is refused on a full disk, and frees idle caches
-        // of finished missions under pressure (R-BUILD, issue #259). A mission
-        // this store does not know is treated as active, never collected.
-        build: {
-          stateDir: workDir,
-          registry: rt.resourceRegistry,
-          ...(opts.buildStatfs ? { statfs: opts.buildStatfs } : {}),
-          isMissionActive: (missionId) => {
-            const status = rt.missionStore?.getMission(missionId)?.status;
-            return status === undefined || !FINISHED_MISSION_STATUSES.has(status);
-          },
-        },
-        routeModel,
-        // A takeover mark is gateway-confirmed (404 model_not_found or a model
-        // pruned from the runtime); an attempt that succeeds clears it.
-        onModelUnavailable: (model, context) => rt.unavailableModels.mark(model, context, { confirmed: true }),
-        onModelServed: (model) => rt.unavailableModels.clear(model),
-        isModelUnavailable: (model) => rt.unavailableModels.has(model),
-        recordRoutingDecision: (decision) => rt.missionStore?.recordRoutingDecision(decision),
-        reviewFallbackModel,
-        // Gate roles routing cannot place (no repo policy, candidates dead) are
-        // placed from the session's model registry.
-        registryModels: registryWorker
-          ? async () =>
-              (await (await registryWorker.getModelRuntime()).getAvailable()).map((model) => ({
-                provider: model.provider,
-                id: model.id,
-                contextWindow: model.contextWindow,
-                input: model.input,
-                reasoning: model.reasoning,
-                // Match PiModelRuntimeSource: Pi registry models support tools.
-                toolCall: true,
-              }))
-          : undefined,
-        enabledModels: () => {
-          try {
-            return SettingsManager.create(repoRoot, opts.agentDir ?? getAgentDir()).getEnabledModels();
-          } catch {
-            return undefined;
-          }
-        },
-        currentOperatorPin,
-        repository: async (repoId) => {
-          if (repoId) {
-            const context = await rt.repositoryRegistry.resolveActiveForExecution(repoId);
-            return { git: context.git, cwd: context.root };
-          }
-          if (!rt.git) throw new Error(`No legacy Git repository is bound for ${repoRoot}`);
-          return { git: rt.git, cwd: repoRoot };
-        },
-      });
-      // The default plan honours the routed workflow class. A research or
-      // investigation mission MUST NOT get a repo-mutating worker: mutation is
-      // derived from the workflow, never assumed. (Dogfood caught the planner
-      // hardcoding mutates_repo:true, which let a read-only "why is this failing?"
-      // request write to the repository.)
-      // Plan review is opt-in: an explicit option, else the `plan_review` block of
-      // the repo's engineering.yaml; absent means OFF and nothing below changes.
-      const planReviewSettings =
-        opts.planReview !== undefined ? opts.planReview : await loadPlanReviewSettings(repoRoot, opts.agentDir);
-      const defaultPlanner: NonNullable<typeof opts.orchestrationPlanner> = async (mission) => {
-        const mutates = workflowMutatesRepo(mission.workflow_class);
-        const acceptanceIds = mission.acceptance_criteria.flatMap((criterion) =>
-          criterion.acceptance_id ? [criterion.acceptance_id] : [],
-        );
-        const single = (): PlanTaskInput => ({
-          kind: "agent",
-          role: mutates ? "implementer" : "investigator",
-          objective: mission.goal,
-          mutates_repo: mutates,
-          write_domains: mutates ? ["**"] : [],
-          isolation: mutates ? "worktree" : "none",
-          depends_on: [],
-          priority: 0,
-          execution_requirements: {},
-          acceptance_ids: acceptanceIds,
-          deliverables: mutates ? ["implementation", "targeted-tests"] : ["investigation-report"],
-          // No execution_budget_ms: a task runs as long as it shows activity
-          // (an opt-in limits.max_task_wall_clock_ms is applied by the
-          // orchestrator when configured).
-          checkpoint_policy: { activity_milestone: 5, before_deadline_ms: 30_000 },
-          max_attempts: 3,
-          failure_policy: "retry",
-        });
-        // Non-trivial goals get ONE planner call (PLANNER_PROMPT) on the best
-        // "planner"-routed model so independent work gets real write domains;
-        // a malformed plan falls back to the single task and never blocks.
-        const planWith = (planGoal: string, objective: string) =>
-          planMission({
-            goal: planGoal,
-            mutates,
-            mode: missionPlannerMode(),
-            acceptanceIds,
-            single: () => ({ ...single(), objective }),
-            ...plannerScope(rt.missionStore?.getWorkspaceManifest(mission.mission_id), repoRoot),
-            runPlanner: async (task) => {
-              const route = await routeModel?.("planner", { missionId: mission.mission_id }).catch(() => undefined);
-              // Bounded: a hard timeout aborts the one call; thinking is allowed
-              // for role "planner" (thinkingPolicy) and the role's token budget applies.
-              const abort = new AbortController();
-              const timer = setTimeout(() => abort.abort(), plannerTimeoutMs());
-              try {
-                const run = await rt.worker.run({
-                  role: "planner",
-                  task,
-                  tools: READ_ONLY_TOOLS,
-                  cwd: repoRoot,
-                  signal: abort.signal,
-                  maxContextTokens: ROLE_BUDGETS.planner.hardMaxTokens,
-                  ...(route ? { modelOverride: { provider: route.provider, id: route.id } } : {}),
-                });
-                if (abort.signal.aborted) throw new Error(`planner timed out after ${plannerTimeoutMs()} ms`);
-                if (run.error) {
-                  if (run.error.startsWith("transient:") || classifyError(run.error).retryable) {
-                    throw new PlannerTransientError(run.error);
-                  }
-                  throw new Error(run.error);
-                }
-                return run.result;
-              } catch (error) {
-                if (error instanceof PlannerTransientError || abort.signal.aborted) throw error;
-                if (classifyError(error).retryable) throw new PlannerTransientError(String(error));
-                throw error;
-              } finally {
-                clearTimeout(timer);
-              }
-            },
-          });
-        const planned = await planWith(mission.goal, mission.goal);
-        if (planned.fallbackReason) {
-          rt.missionStore?.addFinding({
-            mission_id: mission.mission_id,
-            task_id: null,
-            severity: "minor",
-            category: "mission_planner",
-            file: null,
-            line: null,
-            summary: "Mission planner output unusable; ran the goal as a single task.",
-            evidence: planned.fallbackReason.slice(0, 1000),
-            recommended_action: "None required; the mission continues with one task.",
-          });
-        }
-        if (planned.notes?.length) {
-          rt.missionStore?.addFinding({
-            mission_id: mission.mission_id,
-            task_id: null,
-            severity: "minor",
-            category: "mission_planner",
-            file: null,
-            line: null,
-            summary: "Mission planner intent was only partly honoured.",
-            evidence: planned.notes.join("; ").slice(0, 1000),
-            recommended_action: "None required; the allowed scope was kept.",
-          });
-        }
-        if (planned.clarification) {
-          rt.missionStore?.addFinding({
-            mission_id: mission.mission_id,
-            task_id: null,
-            severity: "minor",
-            category: PLANNER_CLARIFICATION_CATEGORY,
-            file: null,
-            line: null,
-            summary: "Mission planner needs clarification of the goal.",
-            evidence: planned.clarification.slice(0, 1000),
-            recommended_action: "Confirm or restate what this mission should do.",
-          });
-        }
-        if (planReviewSettings && rt.missionStore && !planned.clarification && planned.tasks.length > 0) {
-          // Herdr projection: the mission node first (the plan's `produced` edge needs it), then the gate's own
-          // revision / decision events through the same emitter. Null without a configured `herdr:` block.
-          emitMissionPlanned(opts.lineage, {
-            missionId: mission.mission_id,
-            title: mission.title || mission.goal.slice(0, 80),
-            source: "standalone",
-          });
-          const gated = await gatePlanBeforeWorkers({
-            // Changes requested: plan again with the reviewer's feedback as input.
-            // The single-task fallback carries the feedback too, so the revision
-            // always differs and needs its own decision.
-            replan: async ({ annotations, revision }) => {
-              const feedback = annotations.length
-                ? annotations.map((a) => `- ${a}`).join("\n")
-                : "- (the reviewer asked for changes without comments)";
-              const augmented = `${mission.goal}\n\nA plan reviewer requested changes to revision ${revision.revision}. Address this feedback:\n${feedback}`;
-              const replanned = await planWith(augmented, augmented);
-              return replanned.tasks.length > 0 ? replanned.tasks : revision.tasks;
-            },
-            ...planReviewSettings,
-            emitter: (planReviewSettings as { emitter?: PlanLineageEmitter | null }).emitter ?? opts.lineage ?? null,
-            missionId: mission.mission_id,
-            goal: mission.goal,
-            plan: async () => planned.tasks,
-            ledger: rt.missionStore,
-          });
-          if (gated.status === "blocked") {
-            rt.missionStore.addFinding({
-              mission_id: mission.mission_id,
-              task_id: null,
-              severity: "major",
-              category: PLANNER_CLARIFICATION_CATEGORY,
-              file: null,
-              line: null,
-              summary: `Plan review blocked implementation (${gated.code}).`,
-              evidence: [gated.reason, ...(planReviewSettings.configNotes ?? [])].join("\n").slice(0, 1000),
-              recommended_action:
-                gated.code === "plannotator_unavailable"
-                  ? "Restore the plan review service or record an explicit operator override with a reason."
-                  : "Revise the plan and resubmit for review.",
-            });
-            return [];
-          }
-          if (planReviewSettings.configNotes?.length) {
-            rt.missionStore.addFinding({
-              mission_id: mission.mission_id,
-              task_id: null,
-              severity: "minor",
-              category: "plan_review_config",
-              file: null,
-              line: null,
-              summary: "Plan review configuration was only partly honoured.",
-              evidence: planReviewSettings.configNotes.join("\n").slice(0, 1000),
-              recommended_action: "Fix or remove the ignored plan_review settings.",
-            });
-          }
-          return gated.tasks;
-        }
-        return planned.tasks;
-      };
-      rt.missionPlanner = opts.orchestrationPlanner ?? defaultPlanner;
-      const limits = await loadMissionLimits(repoRoot, opts.agentDir);
-      const recoveryBudget = missionRecoveryBudget(rt.resilience);
-      // Optional AutoSpec design gate for orchestrated missions (T04). Nothing from
-      // the integration is imported unless an `autospec` block exists or a layer is unparsable.
-      let completionEvidence: ConstructorParameters<typeof Orchestrator>[0]["completionEvidence"];
-      let autospecOn = false;
-      try {
-        if (await autospecConfigured(repoRoot, opts.agentDir ? { agentDir: opts.agentDir } : {})) {
-          autospecOn = true;
-          const provider = await import("../integrations/autospec/provider.ts");
-          const autospecConfig = await provider.loadAutoSpecConfig(
-            repoRoot,
-            opts.agentDir ? { agentDir: opts.agentDir } : {},
-          );
-          completionEvidence = (_mission, candidates) =>
-            provider.missionDesignGateReasons(autospecConfig, {
-              repoRoot,
-              candidates: candidates.map((c) => ({
-                baseSha: c.identity.baseSha,
-                candidateSha: c.identity.candidateSha,
-              })),
-            });
-        }
-      } catch (error) {
-        // Configured-but-unloadable must block, not silently disable.
-        const why = error instanceof Error ? error.message : String(error);
-        if (autospecOn) completionEvidence = () => [`autospec_config: integration failed to load: ${why}`];
-      }
-      // A decision that drops an identifier completes only with a clean reference
-      // sweep over what users read or type (issue #510). The decisions in scope are
-      // the ones recorded against the work item this session is working on — the
-      // same scoping the ledger tools use — so a mission that records no drop
-      // decision is untouched.
-      const decisionSweeps: NonNullable<ConstructorParameters<typeof Orchestrator>[0]["decisionSweeps"]> = () => {
-        const workItemId = rt.ledger.listWorkItems().at(-1)?.id;
-        if (!workItemId) return [];
-        return rt.ledger.listEntities("decision", workItemId).map((entity) => ({
-          statement: entity.claim,
-          evidence: entity.evidence.flatMap((id) => {
-            const record = rt.ledger.getEvidence(id);
-            return record ? [record] : [];
-          }),
-          // A sweep artifact is the recorded file path (`ledger_evidence` stores
-          // paths); an artifact-store URI needs the async reader, so it reads as
-          // unreadable and blocks conservatively.
-          readArtifact: (artifact: string) => {
-            if (/^[a-z+][a-z0-9+.-]*:\/\//i.test(artifact)) return null;
-            try {
-              return readFileSync(resolve(repoRoot, artifact), "utf8").split("\n");
-            } catch {
-              return null;
-            }
-          },
-        }));
-      };
-      // Context-threshold continuity: enables the phase-boundary handoff, the live context trigger and the quota handoff.
-      const continuityModels = registryWorker
-        ? async () =>
-            (await (await registryWorker.getModelRuntime()).getAvailable()).map((model) => ({
-              provider: model.provider,
-              id: model.id,
-              contextWindow: model.contextWindow,
-            }))
-        : async () => [];
-      const rolePins: Record<string, string | undefined> = {};
-      try {
-        const { policy } = await loadPolicy({ cwd: repoRoot, agentDir: opts.agentDir ?? getAgentDir() });
-        for (const [role, cfg] of Object.entries(policy.routing.roles)) rolePins[role] = cfg?.model;
-      } catch {
-        // Pins only sharpen the quota_fallbacks validation; without them that one check is skipped.
-      }
-      const phaseHandoff = await buildContinuityConfig({
-        agentDir: opts.agentDir ?? getAgentDir(),
-        rolePins,
-        models: continuityModels,
-        isModelUnavailable: (model) => rt.unavailableModels.has(model),
-        log: (line) => console.error(line),
-      });
-      rt.orchestrator = new Orchestrator({
-        phaseHandoff,
-        ...(completionEvidence ? { completionEvidence } : {}),
-        decisionSweeps,
-        recovery: recoveryBudget,
-        store: rt.missionStore,
-        backends,
-        mergeQueue: {
-          requireIndependentReview: /^(1|true|yes)$/i.test(process.env.PI_ENGINEERING_REQUIRE_INDEPENDENT_REVIEW ?? ""),
-          // A live session model in the operator's enabled scope whose family
-          // differs from the reviewer's could have reviewed independently.
-          differentFamilyReviewerAvailable: async ({ reviewer }) => {
-            if (!(rt.worker instanceof PiWorkerExecutor)) return false;
-            try {
-              const models = (await (await rt.worker.getModelRuntime()).getAvailable()).map((model) => ({
-                provider: model.provider,
-                id: model.id,
-                contextWindow: model.contextWindow,
-                input: model.input,
-                reasoning: model.reasoning,
-                toolCall: true,
-              }));
-              let enabledPatterns: string[] | undefined;
-              try {
-                enabledPatterns = SettingsManager.create(repoRoot, opts.agentDir ?? getAgentDir()).getEnabledModels();
-              } catch {
-                enabledPatterns = undefined;
-              }
-              return differentFamilyReviewerAvailable(models, reviewer.model, {
-                enabledPatterns,
-                isUnavailable: (model) => rt.unavailableModels.has(model),
-              });
-            } catch {
-              return false;
-            }
-          },
-          ...opts.mergeQueue,
-        },
-        worksetPolicy: { maxTaskBudgetMs: limits.max_task_wall_clock_ms },
-        // Re-read `limits` before every mission/resume so an operator edit to
-        // engineering.yaml applies without restarting pi (the caps above are the
-        // snapshot taken at construction).
-        limitsProvider: () => loadMissionLimits(repoRoot, opts.agentDir),
-        timeLimits: {
-          // The environment override (PI_ENGINEERING_WORKER_INACTIVITY_MS) wins.
-          workerInactivityMs: process.env.PI_ENGINEERING_WORKER_INACTIVITY_MS ? undefined : limits.worker_inactivity_ms,
-          maxMissionWallClockMs: limits.max_mission_wall_clock_ms,
-        },
-        observability: rt.missionObservability,
-        planner: opts.orchestrationPlanner ?? defaultPlanner,
-        specApproval: opts.orchestrationSpecApproval,
-        // Missions remember the session that started them: its operator
-        // model pin applies to them and to no other session's missions.
-        parentSessionId: session.sessionId,
-        git: rt.git,
-        artifacts: rt.artifacts,
-        // A repo with no commit yet is a legitimate target: no base until the first commit.
-        baseRef: rt.git ? await rt.git.headCommit().catch(() => "") : "",
-        workspaceResolver: new WorkspaceManifestResolver(),
-        repositoryRegistry: rt.repositoryRegistry,
-        launchCwd: opts.cwd,
-        ownership: rt.missionOwnership,
-        // Mission-level gateway resilience: a worker transient-infra failure retries
-        // within the (env-resolved) time-based window, parking the mission in a
-        // WAITING state, and pauses (not fails) on exhaustion. When an operator sets
-        // PI_GATEWAY_HEALTH_URL, a real HTTP recovery probe is used so recovery is
-        // detected without burning a full worker session; otherwise the scheduler's
-        // pass-through probe applies.
-        resilience: rt.resilience,
-        probe: buildGatewayRecoveryProbe(rt.worker, routeModel, rt.unavailableModels),
-        onPhase: (mission, phase) => {
-          const mapped: RuntimePhaseEvent["phase"] =
-            phase === "complete" ? "settled" : phase === "classified" ? "scout" : "implement";
-          rt.emitPhase({ workItemId: mission.mission_id, goal: mission.goal, phase: mapped });
-          // Keep the PI WEB mission snapshot fresh as missions progress.
-          rt.scheduleMissionSnapshot();
-        },
-      });
       if (opts.blackhole) rt.blackhole = await BlackholeManager.open({ ...opts.blackhole, ledger: rt.ledger });
       // Bind the semantic tools (ledger_read, repo_search, ...) to THIS runtime so
       // worker sessions get the tools their prompts require and always address the
@@ -2100,7 +757,6 @@ export class EngineeringRuntime {
           broker: context?.contextBroker ?? rt.broker,
           currentWorkItemId: () => rt.ledger.listWorkItems().at(-1)?.id ?? null,
           actor: () => ({ type: "system" }),
-          orchestrator: rt.orchestrator,
           baseRef: async () => (context ? context.git.headCommit() : (rt.git?.headCommit() ?? "")),
           repoId: context?.repoId,
           repositoryRoot: context?.root,
@@ -2110,34 +766,6 @@ export class EngineeringRuntime {
       if (acceptsCustomTools(rt.worker)) rt.worker.setCustomTools(tools);
       // A distinct reviewer worker also needs the shared-ledger tools bound.
       if (acceptsCustomTools(rt.reviewerWorker)) rt.reviewerWorker.setCustomTools(tools);
-      // Supervision is the final initialized service: reconciliation can
-      // dispatch repair workers, so every fallible backend and every semantic
-      // tool binding must already be ready. The same consumer handles startup,
-      // explicit ticks, and interval ticks.
-      const supervisedStore = rt.missionStore;
-      rt.missionSupervisor = new MissionSupervisor({
-        store: supervisedStore,
-        observability: rt.missionObservability,
-        // The same budget the scheduler plans with: the supervisor and the
-        // scheduler must never disagree about how often one failure repeats.
-        recoveryPlanner: new RecoveryPlanner(recoveryBudget),
-        onStatuses: (statuses) => rt.consumeSupervisorStatuses(statuses),
-        planningInFlight: (missionId) => rt.orchestrator?.isPlanning(missionId) ?? false,
-        runInFlight: (missionId) => rt.orchestrator?.hasLiveRun(missionId) ?? false,
-        // Other live sessions in this worktree see the same missions; each
-        // mission is supervised only by its custodian, and a dead custodian's
-        // missions are adopted automatically.
-        beforeTick: () => {
-          supervisedStore.syncExternal();
-        },
-        admit: async (mission) => {
-          const claim = await custody.claim(missionCustodyKey(mission.mission_id));
-          if (claim.ok) supervisedStore.syncExternal();
-          return claim.ok;
-        },
-      });
-      await rt.missionSupervisor.reconcileOnStartup();
-      rt.missionSupervisor.start();
       rt.steeringReceiver = await EngineeringRuntime.startSteering(rt, opts);
       // Pi as an external coworker agent: only when `pi-engineering herdr join` stored a credential AND the global YAML
       // names a control plane. Otherwise null: no timer, no request.
@@ -2151,11 +779,6 @@ export class EngineeringRuntime {
       rt.steeringReceiver?.stop();
       rt.forkRuntime?.stop();
       rt.externalBridge?.stop();
-      rt.missionActivityTicker?.close();
-      rt.missionActivityClock.clear();
-      rt.unsubscribeMissionActivity?.();
-      await rt.missionSupervisor?.shutdown();
-      if (rt.ownershipId) liveOwnerIds().delete(rt.ownershipId);
       EngineeringRuntime.releaseOrchestrationReference(orchestrationPath);
       throw error;
     }
@@ -2175,8 +798,8 @@ export class EngineeringRuntime {
 
   /**
    * T12. Start the steering poller only when the GLOBAL engineering YAML enables it and a Herdr control plane is
-   * configured; otherwise nothing is constructed and no network call is ever made. The poller can reach exactly two
-   * things: `MissionStore.steerTask` (labelled, untrusted text) and `Orchestrator.resume`.
+   * configured; otherwise nothing is constructed and no network call is ever made. It serves forks and promotion;
+   * redirect and resume requests are refused, because only missions could take them.
    */
   private static async startSteering(
     rt: EngineeringRuntime,
@@ -2184,18 +807,12 @@ export class EngineeringRuntime {
   ): Promise<SteeringReceiver | null> {
     const store = rt.missionStore;
     if (!store) return null;
-    const orchestrator = (): NonNullable<EngineeringRuntime["orchestrator"]> => {
-      if (!rt.orchestrator) throw new Error("orchestrator is not running");
-      return rt.orchestrator;
-    };
     const ports: import("./herdr/steering.ts").SteeringPorts = {
       now: () => Date.now() / 1000,
-      resolve: (nodeId) => resolveSteeringTarget(store, nodeId),
-      steerRunning: (taskId, text) => orchestrator().broker.steerRunningTask(taskId, text, "herdr-steering"),
-      resumeMission: async (missionId) => {
-        const mission = await orchestrator().resume(missionId);
-        return { changed: mission.status !== "PAUSED_INFRASTRUCTURE" };
-      },
+      // Only missions could be redirected or resumed; they are read-only now.
+      resolve: () => null,
+      steerRunning: () => "not_running",
+      resumeMission: async () => ({ changed: false }),
       log: (message) => console.error(message),
     };
     if (opts.steeringReceiver !== undefined) return opts.steeringReceiver;
@@ -2278,673 +895,22 @@ export class EngineeringRuntime {
   }
 
   /** Release this runtime's share of its orchestration namespace. Idempotent. */
-  /**
-   * Let snapshot publication finish before close() returns. A publish that finds more changes
-   * queued used to start the next one in the background, so a write could still be running
-   * after close() returned and race whoever removed the work directory (ENOTEMPTY in CI).
-   * Bounded twice: closing stops the background restart, so at most the in-flight publish plus
-   * one final one run (each gives up after SNAPSHOT_LOCK_BUSY_MAX_ATTEMPTS on a held lock), and
-   * a deadline caps the wait even if a write itself stalls.
-   */
-  private async drainSnapshotPublication(): Promise<void> {
-    // Stays set: close() marks the runtime closed right after the drain, and nothing may
-    // publish in between.
-    this.snapshotClosing = true;
-    const drain = (async () => {
-      await this.snapshotPublishPending?.catch(() => undefined);
-      if (this.snapshotPublishDirty) await this.publishMissionSnapshot().catch(() => undefined);
-    })();
-    let timer: NodeJS.Timeout | undefined;
-    const deadline = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, SNAPSHOT_CLOSE_DRAIN_MAX_MS);
-      timer.unref?.();
-    });
-    await Promise.race([drain, deadline]);
-    clearTimeout(timer);
-  }
-
   async close(): Promise<void> {
     if (this.closed) return;
-    if (this.snapshotPublishTimer) {
-      clearTimeout(this.snapshotPublishTimer);
-      this.snapshotPublishTimer = null;
-    }
     if (this.openReferences > 1) {
       this.openReferences--;
       if (this.orchestrationPath) EngineeringRuntime.releaseOrchestrationReference(this.orchestrationPath);
       return;
     }
     const path = this.orchestrationPath;
-    try {
-      this.steeringReceiver?.stop();
-      this.forkRuntime?.stop();
-      this.externalBridge?.stop();
-      await this.missionSupervisor?.shutdown();
-      await this.missionStore?.flush();
-      await this.missionObservability?.flush();
-      await this.drainSnapshotPublication();
-    } catch (error) {
-      // A failed flush has not completed shutdown. Keep the runtime and writer
-      // reference live so callers can retry without losing the only durable
-      // owner; supervision resumes because close did not succeed.
-      this.missionSupervisor?.start();
-      throw error;
-    }
+    this.steeringReceiver?.stop();
+    this.forkRuntime?.stop();
+    this.externalBridge?.stop();
     if (path) EngineeringRuntime.releaseOrchestrationReference(path);
     this.closed = true;
-    this.missionActivityTicker?.close();
-    this.missionActivityClock.clear();
-    this.unsubscribeMissionActivity?.();
-    if (this.ownershipId) liveOwnerIds().delete(this.ownershipId);
-    this.snapshotPressure?.dispose();
-    this.orchestrator = null;
-    this.missionSupervisor = null;
-    this.missionOwnership = null;
     this.missionObservability = null;
     this.missionStore = null;
-  }
-
-  /** Log a mission's operator-pin change as a MODEL_TRANSITION (observability + operator notice). */
-  private reportPinTransition(transition: PinTransition): void {
-    const text = `MODEL_TRANSITION mission ${transition.missionId}: ${transition.from ?? "auto"} → ${transition.to ?? "auto"} (${transition.reason})`;
-    this.missionObservability?.activity(transition.missionId, { type: "model_request", summary: text });
-    emitTelemetry({
-      level: "info",
-      text: `[mission ${transition.missionId}] ${transition.to ? `model: ${transition.to} (operator pin)` : "model: auto (operator pin cleared)"} from its next worker dispatch`,
-      key: `operator-pin:${transition.missionId}:${transition.to ?? "auto"}`,
-      detail: { type: "MODEL_TRANSITION", ...transition },
-    });
-  }
-
-  /**
-   * Release one mission from its operator pin: it returns to role pins and the
-   * capability router until the operator switches models again.
-   */
-  async clearMissionModelPin(missionId: string): Promise<import("../orchestration/types.ts").Mission> {
-    if (!this.missionStore) throw new Error("Orchestrator not initialized for this directory.");
-    releaseMissionModelPin({
-      store: this.missionStore,
-      missionId,
-      onTransition: (transition) => this.reportPinTransition(transition),
-    });
-    await this.missionStore.flush();
-    return this.missionStore.getMission(missionId)!;
-  }
-
-  /** `/engineering-model auto`: release the pins stored on this session's live missions. */
-  async releaseSessionMissionPins(): Promise<string[]> {
-    if (!this.missionStore) return [];
-    const released = releaseSessionMissionPins({
-      store: this.missionStore,
-      sessionId: RuntimeSession.current().sessionId,
-      onTransition: (transition) => this.reportPinTransition(transition),
-    });
-    await this.missionStore.flush();
-    return released;
-  }
-
-  /** Explicitly cancel a mission: the only operator action that terminates a healthy mission. */
-  async cancelMission(missionId: string): Promise<import("../orchestration/types.ts").Mission> {
-    if (!this.missionStore || !this.orchestrator) throw new Error("Orchestrator not initialized for this directory.");
-    const mission = await this.orchestrator.cancel(missionId);
-    await this.missionStore.flush();
-    return mission;
-  }
-
-  /** Current custody plus terminal outcomes previously observed here; never adopts sibling missions. */
-  async maintenanceOwnedMissionIds(): Promise<string[]> {
-    const namespace = this.orchestrationPath ? openedOrchestrationStores.get(this.orchestrationPath) : undefined;
-    if (!namespace || !this.missionStore) return [];
-    this.missionStore.syncExternal();
-    const owned: string[] = [];
-    for (const mission of this.missionStore.listMissions()) {
-      const resource = missionCustodyKey(mission.mission_id);
-      if (namespace.custody.holds(resource) && (await namespace.custody.claim(resource)).ok) {
-        this.maintenanceObservedMissions.add(mission.mission_id);
-        owned.push(mission.mission_id);
-      } else if (
-        this.maintenanceObservedMissions.has(mission.mission_id) &&
-        ["COMPLETE", "FAILED", "CANCELED"].includes(mission.status)
-      ) {
-        // Completion releases custody. Keep its read-only outcome visible to
-        // the maintenance receipt that observed this runtime owning it.
-        owned.push(mission.mission_id);
-      }
-    }
-    return owned;
-  }
-
-  async prepareForMaintenance(options: { timeoutMs: number }): Promise<
-    { status: "ready" } | { status: "busy"; reason: string }
-  > {
-    if (!this.orchestrator || !this.missionStore) return { status: "ready" };
-    const missionIds = await this.maintenanceOwnedMissionIds();
-    const result = await this.orchestrator.prepareForMaintenance({ ...options, missionIds });
-    if (result.status === "ready") {
-      const namespace = this.orchestrationPath ? openedOrchestrationStores.get(this.orchestrationPath) : undefined;
-      for (const missionId of missionIds) {
-        // Draining releases its worker lease; retain custody of only the missions
-        // this runtime proved it held before the drain, for the activation handoff.
-        if (!namespace || !(await namespace.custody.claim(missionCustodyKey(missionId))).ok) {
-          return { status: "busy", reason: `mission ${missionId} custody changed during maintenance` };
-        }
-      }
-    }
-    return result;
-  }
-
-  /** Release the dispatch gate after failed activation; durable mission stops remain intact. */
-  endMaintenance(): void {
-    this.orchestrator?.endMaintenance();
-  }
-
-  /** Automatic maintenance never clears operator pause or creates a replacement mission. */
-  async resumeMissionAfterMaintenance(
-    missionId: string,
-    expected: {
-      expectedRevision: number;
-      expectedResumptionGeneration: number;
-      selectedModel?: { provider: string; id: string };
-      isInteractiveIdle?: () => boolean;
-    },
-    signal?: AbortSignal,
-  ): Promise<
-    | { status: "resumed"; mission: Mission; selectedModel?: { provider: string; id: string } }
-    | { status: "skipped"; reason: string; code?: string }
-  > {
-    const store = this.missionStore;
-    const orchestrator = this.orchestrator;
-    if (!store || !orchestrator)
-      return { status: "skipped", code: "RUNTIME_UNAVAILABLE", reason: "runtime unavailable" };
-    if (!(await this.maintenanceOwnedMissionIds()).includes(missionId))
-      return { status: "skipped", code: "CUSTODY_CHANGED", reason: "mission custody belongs to another session" };
-    store.syncExternal();
-    const mission = store.getMission(missionId);
-    const generation = store.listMissionResumptions(missionId).at(-1)?.generation ?? 0;
-    if (
-      !mission ||
-      mission.revision !== expected.expectedRevision ||
-      generation !== expected.expectedResumptionGeneration
-    )
-      return { status: "skipped", code: "STALE_MISSION_FENCE", reason: "mission revision or resumption changed" };
-    if (
-      signal?.aborted ||
-      mission.operator_paused_at ||
-      ["COMPLETE", "FAILED", "CANCELED", "CANCELING", "WAITING_FOR_USER", "NEEDS_ATTENTION"].includes(mission.status)
-    )
-      return {
-        status: "skipped",
-        code: "OPERATOR_INTENT",
-        reason: "mission is paused, terminal, or awaiting operator input",
-      };
-    if (store.listExecutions(missionId).some((execution) => execution.status === "RUNNING"))
-      return { status: "skipped", code: "ACTIVE_EXECUTION", reason: "mission has an active execution" };
-    const stop = store
-      .listMissionStops(missionId)
-      .filter((item) => item.resumptionGeneration === generation)
-      .at(-1);
-    if (!stop) return { status: "skipped", code: "NO_DURABLE_STOP", reason: "mission has no durable stop" };
-    const legacy = store.legacyCanceledRecovery(missionId);
-    if (legacy.ambiguousTaskIds.length)
-      return {
-        status: "skipped",
-        code: "LEGACY_REPAIR_REQUIRED",
-        reason: `Canceled implementation tasks lack exact ownership-loss evidence: ${legacy.ambiguousTaskIds.join(", ")}. Explicit repair must reconcile preserved work and operator intent.`,
-      };
-    if (expected.selectedModel) {
-      const refusal = await validateMaintenanceModel({
-        router: this.maintenanceModelRouter,
-        selectedModel: expected.selectedModel,
-        previousModel: mission.operator_model_pin,
-        baseline: this.maintenanceModelBaseline,
-        tasks: store.listTasks(missionId),
-        unavailable: this.unavailableModels,
-      });
-      if (refusal) return { status: "skipped", code: "MODEL_INCOMPATIBLE", reason: refusal };
-      if (!(await this.maintenanceOwnedMissionIds()).includes(missionId))
-        return {
-          status: "skipped",
-          code: "CUSTODY_CHANGED",
-          reason: "mission custody changed during model validation",
-        };
-      if (signal?.aborted) return { status: "skipped", code: "OPERATOR_INTENT", reason: "recovery interrupted" };
-    }
-    const resumed = await store.resumeMissionIfCurrent(
-      missionId,
-      "verified runtime maintenance resumed preserved work",
-      {
-        revision: expected.expectedRevision,
-        resumptionGeneration: expected.expectedResumptionGeneration,
-        status: mission.status,
-        blockedEpisodeId: mission.blocked_episode_id ?? null,
-      },
-      expected.selectedModel ? { ...expected.selectedModel, set_at: new Date().toISOString() } : undefined,
-      expected.isInteractiveIdle,
-    );
-    if (!resumed)
-      return {
-        status: "skipped",
-        code: "STALE_MISSION_FENCE",
-        reason: "mission changed or operator intent prevents automatic resume",
-      };
-    store.syncExternal();
-    if (store.getMission(missionId)?.operator_paused_at || signal?.aborted)
-      return { status: "skipped", code: "OPERATOR_INTENT", reason: "operator interrupted maintenance recovery" };
-    orchestrator.endMaintenance();
-    let result: Mission;
-    if (mission.status === "PAUSED_INFRASTRUCTURE" && stop.reason === MAINTENANCE_STOP_REASON) {
-      result = await orchestrator.resume(missionId, { force: true, signal, interrupt: "pause" });
-    } else {
-      await this.normalizeMissionForRepair(missionId);
-      result = await orchestrator.repairBlockedMission(missionId, signal);
-    }
-    return {
-      status: "resumed",
-      mission: result,
-      ...(expected.selectedModel && result.operator_model_pin
-        ? { selectedModel: { provider: result.operator_model_pin.provider, id: result.operator_model_pin.id } }
-        : {}),
-    };
-  }
-
-  /** Explicit, idempotent operator fallback for one durably stopped blocked mission. */
-  resumeBlockedMission(
-    missionId: string,
-    signal?: AbortSignal,
-    origin: "operator" | "model" = "operator",
-  ): Promise<import("../orchestration/types.ts").Mission> {
-    this.endMaintenance();
-    const active = this.missionResumeFlights.get(missionId);
-    if (active) return active;
-    const flight = this.performBlockedMissionResume(missionId, signal, origin).finally(() => {
-      if (this.missionResumeFlights.get(missionId) === flight) this.missionResumeFlights.delete(missionId);
-    });
-    this.missionResumeFlights.set(missionId, flight);
-    return flight;
-  }
-
-  /**
-   * Pause one named mission — the case Esc cannot express, because Esc pauses
-   * the turn the operator is watching and dozens of missions run at once.
-   * Works with no live turn: the store records the pause, then whatever is live
-   * is stopped or parked. Only resume un-parks it; no scheduler or supervisor
-   * will run it again on its own.
-   */
-  async pauseMission(missionId: string): Promise<import("../orchestration/types.ts").Mission> {
-    if (!this.orchestrator) throw new Error("Orchestrator not initialized for this directory.");
-    return this.orchestrator.pauseMission(missionId);
-  }
-
-  /**
-   * #629: a mission whose workspace could not be resolved blocks before any task
-   * exists, and every automatic retry re-runs the same wording into the same
-   * refusal. The resolver's own error names the way out — state scope explicitly
-   * — but until now nothing accepted it, so the mission could only be cancelled
-   * and re-submitted.
-   *
-   * This is that door. The operator's scope statement is appended to the request
-   * the resolver reads, and only after it is PROVEN to resolve: a supplement that
-   * still fails is refused with the resolver's own message, so a mission never
-   * resumes into the same dead end with a newer timestamp. The original request
-   * stays in the durable log (`mission.created`); the amendment is its own record.
-   */
-  async supplementMissionScope(
-    missionId: string,
-    scopeText: string,
-  ): Promise<import("../orchestration/types.ts").Mission> {
-    if (!this.missionStore || !this.orchestrator) throw new Error("Orchestrator not initialized for this directory.");
-    const mission = this.missionStore.resolveMission(missionId);
-    if (!mission) throw new Error(`unknown mission ${missionId}`);
-    const statement = scopeText.trim();
-    if (!statement) throw new Error('scope statement is empty; state scope, e.g. "writable: /path/to/repo"');
-    if (mission.status !== "BLOCKED") {
-      throw new Error(
-        `mission ${missionId} is not blocked (${mission.status}); scope supplements are for blocked missions`,
-      );
-    }
-
-    const amended = `${mission.user_request}\n\n${statement}`;
-    // Prove the amendment resolves before touching anything. This is the same
-    // resolver the planning pass uses, run against the mission's own repository.
-    try {
-      await new WorkspaceManifestResolver().resolve(amended, mission.repository);
-    } catch (error) {
-      throw new Error(
-        `scope statement did not resolve; the mission stays blocked: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-
-    // Recorded as its own durable amendment: the user's request stays immutable,
-    // and the recovery path resolves the request plus what the operator added.
-    this.missionStore.recordScopeSupplement(missionId, statement);
-    await this.missionStore.flush();
-    return this.resumeBlockedMission(missionId);
-  }
-
-  private recoveryBudgetExhausted(missionId: string, generation: number): boolean {
-    return (this.missionStore?.listRecoveryDecisions(missionId) ?? []).some(
-      (decision) => (decision.resumptionGeneration ?? 0) === generation && decision.status === "exhausted",
-    );
-  }
-
-  private async performBlockedMissionResume(
-    missionId: string,
-    signal?: AbortSignal,
-    origin: "operator" | "model" = "operator",
-  ): Promise<import("../orchestration/types.ts").Mission> {
-    if (!this.missionStore || !this.orchestrator) throw new Error("Orchestrator not initialized for this directory.");
-    // #427: the live projection is not the authority. A mission another session
-    // appended to this namespace is resumable here — declaring it unknown strands
-    // work the durable log still describes perfectly.
-    let mission = this.missionStore.resolveMission(missionId);
-    if (!mission) throw new Error(`unknown mission ${missionId}`);
-    // The session that resumes a mission is the one whose model choice it follows.
-    claimMissionForSession(RuntimeSession.current().sessionId, missionId);
-    if (["COMPLETE", "CANCELED"].includes(mission.status)) {
-      throw new Error(`mission ${missionId} is terminal (${mission.status}) and cannot be resumed`);
-    }
-
-    // Reopen a FAILED mission for repair: the repair path recreates replacement
-    // tasks for the failed tasks and re-runs them on the current base.
-    // Transition FAILED -> BLOCKED (which stamps a fresh blocked_episode_id).
-    // Reopened failed missions are re-run from their failed tasks, so the
-    // durable-stop requirement below is bypassed for them.
-    const reopeningFailed = mission.status === "FAILED";
-    if (reopeningFailed) {
-      mission = this.missionStore.transitionMission(missionId, "BLOCKED");
-      await this.missionStore.flush();
-    }
-
-    // The operator resumes: automatic recovery may act on it again.
-    const wasOperatorPaused = !!mission.operator_paused_at;
-    this.missionStore.clearOperatorPause(missionId);
-    const generation = this.missionStore.listMissionResumptions(missionId).at(-1)?.generation ?? 0;
-    const stop = this.missionStore
-      .listMissionStops(missionId)
-      .filter((candidate) => candidate.resumptionGeneration === generation)
-      .at(-1);
-    if (!stop && wasOperatorPaused) {
-      // Interrupted in a state it was left in (e.g. NEEDS_ATTENTION): handing
-      // it back to supervision is the resume.
-      await this.missionStore.flush();
-      return this.missionStore.getMission(missionId)!;
-    }
-    if (!stop && !reopeningFailed) throw new Error(`mission ${missionId} has no current durable stop to resume`);
-    // A reopened failed mission has no durable stop; use a synthetic recovery
-    // source so the post-repair bookkeeping below stays well-formed.
-    const recoverySource: Pick<MissionStop, "attemptedRecoveries" | "preservedWork" | "resumeCondition"> =
-      stop ??
-      ({
-        attemptedRecoveries: [],
-        preservedWork: this.missionStore
-          .listTaskCheckpoints(missionId)
-          .flatMap((checkpoint) => [checkpoint.worktree, checkpoint.branch])
-          .filter((value): value is string => !!value?.trim()),
-        resumeCondition: "operator reopened a failed mission",
-      } as Pick<MissionStop, "attemptedRecoveries" | "preservedWork" | "resumeCondition">);
-    if (
-      (stop?.reason === OPERATOR_PAUSE_STOP_REASON || stop?.reason === MAINTENANCE_STOP_REASON) &&
-      mission.status === "PAUSED_INFRASTRUCTURE"
-    ) {
-      // Paused by an operator interrupt: continue exactly where it stopped. The
-      // interrupted tasks were left resumable; another interrupt pauses again.
-      this.missionStore.resumeMission(missionId, "operator resumed an interrupted mission", origin);
-      await this.missionStore.flush();
-      return this.orchestrator.resume(missionId, { force: true, ...(signal ? { signal } : {}), interrupt: "pause" });
-    }
-    if (origin === "model" && this.recoveryBudgetExhausted(missionId, generation)) {
-      // The model may not spend an exhausted budget by calling resume again.
-      throw new Error(
-        `recovery budget for mission ${missionId} is exhausted; only the operator can resume it (/mission resume ${missionId})`,
-      );
-    }
-    mission = await this.normalizeMissionForRepair(missionId);
-    this.missionStore.resumeMission(missionId, "operator requested mission recovery", origin);
-    await this.missionStore.flush();
-    // An interrupt during the operator's recovery pauses it again; it never cancels.
-    const run = interruptibleRun(signal, "pause");
-    run.onPause(() => this.missionStore?.markOperatorPause(missionId));
-    try {
-      await this.orchestrator.repairBlockedMission(missionId, run.signal);
-    } catch (error) {
-      await this.persistRecoveryStop(missionId, `Manual recovery failed: ${errorMessage(error)}`, recoverySource);
-      throw error;
-    } finally {
-      run.dispose();
-    }
-    mission = this.missionStore.getMission(missionId)!;
-    if ((mission.status === "BLOCKED" || mission.status === "REPAIRING") && !this.currentMissionStop(missionId)) {
-      const generation = this.missionStore.listMissionResumptions(missionId).at(-1)?.generation ?? 0;
-      const ran = this.missionStore
-        .listRecoveryDecisions(missionId)
-        .filter((decision) => (decision.resumptionGeneration ?? 0) === generation)
-        .at(-1);
-      await this.persistRecoveryStop(
-        missionId,
-        `Recovery did not produce material progress: ${describeRecoveryOutcome(ran, this.orchestrator.gate.evaluate(mission))}`,
-        recoverySource,
-      );
-    }
-    return this.missionStore.getMission(missionId)!;
-  }
-
-  private async consumeSupervisorStatuses(statuses: SupervisorStatus[]): Promise<void> {
-    if (!this.missionStore || !this.orchestrator) return;
-    for (const status of statuses) {
-      await this.consumeSupervisorStatus(status);
-    }
-  }
-
-  private consumeSupervisorStatus(status: SupervisorStatus): Promise<void> {
-    const key = [
-      status.missionId,
-      status.missionRevision,
-      status.missionStatus,
-      status.missionBlockedEpisodeId ?? "",
-      status.resumptionGeneration,
-    ].join(":");
-    const active = this.supervisorSettlementFlights.get(key);
-    if (active) return active;
-    const flight = this.settleSupervisorStatus(status).finally(() => {
-      if (this.supervisorSettlementFlights.get(key) === flight) this.supervisorSettlementFlights.delete(key);
-    });
-    this.supervisorSettlementFlights.set(key, flight);
-    return flight;
-  }
-
-  private async settleSupervisorStatus(status: SupervisorStatus): Promise<void> {
-    if (!this.missionStore || !this.orchestrator) return;
-    let failureFence: Mission | null = null;
-    try {
-      const mission = this.missionStore.getMission(status.missionId);
-      if (!mission || !this.isCurrentSupervisorStatus(status, mission)) return;
-      // Only the operator resumes a mission the operator paused.
-      if (mission.operator_paused_at) return;
-      failureFence = mission;
-      if (mission.status === "PAUSED_INFRASTRUCTURE") {
-        if (status.action === "STOP" || status.action === "MONITOR") return;
-        if (status.action !== "FENCE_RECONCILE_AND_RESUME") {
-          throw new Error(`invalid worker output: unsupported supervisor action ${status.action}`);
-        }
-        const resumed = await this.orchestrator.resume(status.missionId);
-        if (resumed.status === "PAUSED_INFRASTRUCTURE") {
-          await this.persistRecoveryStop(
-            status.missionId,
-            `Automatic recovery ${status.action} is waiting for a healthy infrastructure probe: ${status.reason}`,
-            {
-              attemptedRecoveries: status.decision ? [status.decision.recoveryId] : [],
-              preservedWork: status.preservedWork,
-              resumeCondition: status.nextAction,
-            },
-            status.resumptionGeneration,
-            failureFence,
-          );
-        }
-        return;
-      }
-      if (status.decision && status.action !== "STOP") {
-        if (status.action !== status.decision.action || !SUPPORTED_SUPERVISOR_REPAIR_ACTIONS.has(status.action)) {
-          throw new Error(`invalid worker output: unsupported supervisor action ${status.action}`);
-        }
-        const repairFingerprint = [
-          status.decision.recoveryId,
-          status.missionStatus,
-          status.missionBlockedEpisodeId ?? "",
-        ].join("|");
-        if (!this.supervisorRepairBackoff.shouldAttempt(status.missionId, repairFingerprint, Date.now())) return;
-        this.supervisorRepairBackoff.recordAttempt(status.missionId, repairFingerprint, Date.now());
-        failureFence = await this.normalizeMissionForRepair(status.missionId);
-        await this.orchestrator.repairBlockedMission(status.missionId);
-      } else if (status.health !== "HEALTHY" && status.action !== "STOP") {
-        throw new Error(`invalid worker output: unsupported supervisor action ${status.action}`);
-      }
-    } catch (error) {
-      await this.persistSupervisorFailure(status, error, failureFence);
-    } finally {
-      await this.publishMissionSnapshot();
-      this.emitMissionActivity(status.missionId);
-    }
-  }
-
-  private isCurrentSupervisorStatus(status: SupervisorStatus, mission: Mission): boolean {
-    if (["COMPLETE", "FAILED", "CANCELED"].includes(mission.status)) return false;
-    const generation = this.missionStore?.listMissionResumptions(status.missionId).at(-1)?.generation ?? 0;
-    return (
-      generation === status.resumptionGeneration &&
-      mission.status === status.missionStatus &&
-      mission.revision === status.missionRevision &&
-      (mission.blocked_episode_id ?? null) === status.missionBlockedEpisodeId
-    );
-  }
-
-  private async normalizeMissionForRepair(missionId: string): Promise<Mission> {
-    if (!this.missionStore) throw new Error("Mission store is not initialized");
-    let mission = this.missionStore.getMission(missionId);
-    if (!mission) throw new Error(`unknown mission ${missionId}`);
-    if (["COMPLETE", "FAILED", "CANCELED"].includes(mission.status)) {
-      throw new Error(`mission ${missionId} is terminal (${mission.status}) and cannot enter repair`);
-    }
-    if (mission.status === "REPAIRING" || mission.status === "BLOCKED") return mission;
-    if (mission.status === "NEW") mission = this.missionStore.transitionMission(missionId, "CLASSIFYING");
-    if (!canTransitionMission(mission.status, "BLOCKED")) {
-      throw new Error(`mission ${missionId} cannot normalize ${mission.status} into a repairable BLOCKED episode`);
-    }
-    mission = this.missionStore.transitionMission(missionId, "BLOCKED");
-    await this.missionStore.flush();
-    return mission;
-  }
-
-  private async persistSupervisorFailure(
-    status: SupervisorStatus,
-    error: unknown,
-    failureFence: Mission | null,
-  ): Promise<void> {
-    if (!this.missionStore) throw error;
-    const mission = this.missionStore.getMission(status.missionId);
-    const generation = this.missionStore.listMissionResumptions(status.missionId).at(-1)?.generation ?? 0;
-    if (!mission || ["COMPLETE", "FAILED", "CANCELED"].includes(mission.status)) return;
-    if (generation !== status.resumptionGeneration) return;
-    if (!failureFence) return;
-    const exactFence =
-      mission.status === failureFence.status &&
-      mission.revision === failureFence.revision &&
-      mission.blocked_episode_id === failureFence.blocked_episode_id;
-    const enteredFencedRepair =
-      failureFence.status === "BLOCKED" &&
-      mission.status === "REPAIRING" &&
-      mission.blocked_episode_id === failureFence.blocked_episode_id;
-    if (!exactFence && !enteredFencedRepair) return;
-    const reason = `Automatic recovery ${status.action} failed: ${errorMessage(error)}`;
-    const classification = new FailureClassifier().classify({
-      missionId: status.missionId,
-      taskId: status.task,
-      summary: reason,
-      observedAt: new Date().toISOString(),
-    });
-    if (
-      !this.missionStore
-        .listFailureClassifications(status.missionId)
-        .some((item) => item.fingerprint === classification.fingerprint)
-    ) {
-      this.missionStore.classifyFailure(classification);
-    }
-    await this.persistRecoveryStop(
-      status.missionId,
-      reason,
-      {
-        attemptedRecoveries: status.decision ? [status.decision.recoveryId] : [],
-        preservedWork: status.preservedWork,
-        resumeCondition: status.nextAction,
-      },
-      status.resumptionGeneration,
-    );
-  }
-
-  private async persistRecoveryStop(
-    missionId: string,
-    reason: string,
-    source: Pick<MissionStop, "attemptedRecoveries" | "preservedWork" | "resumeCondition">,
-    expectedResumptionGeneration?: number,
-    expectedMission?: Mission,
-  ): Promise<void> {
-    if (!this.missionStore) throw new Error("Mission store is not initialized");
-    const mission = this.missionStore.getMission(missionId);
-    if (!mission || ["COMPLETE", "FAILED", "CANCELED"].includes(mission.status)) return;
-    const currentGeneration = this.missionStore.listMissionResumptions(missionId).at(-1)?.generation ?? 0;
-    if (expectedResumptionGeneration !== undefined && currentGeneration !== expectedResumptionGeneration) return;
-    const decisions = this.missionStore.listRecoveryDecisions(missionId).map((decision) => decision.recoveryId);
-    const queueState = this.queueStateForStop() ?? undefined;
-    const fence = expectedMission ?? mission;
-    await this.missionStore.stopMissionIfCurrent(
-      missionId,
-      {
-        reason,
-        attemptedRecoveries: [...new Set([...source.attemptedRecoveries, ...decisions])],
-        preservedWork: [...source.preservedWork],
-        resumeCondition: source.resumeCondition,
-        // #418: a mission parked on capacity keeps the queue state the gateway
-        // last reported, so hours later the operator still sees the load and the
-        // hold-off instead of an open-ended "waits for capacity".
-        ...(queueState ? { queue: queueState } : {}),
-      },
-      {
-        revision: fence.revision,
-        status: fence.status,
-        resumptionGeneration: expectedResumptionGeneration ?? currentGeneration,
-        blockedEpisodeId: fence.blocked_episode_id ?? null,
-      },
-    );
-    await this.missionStore.flush();
-  }
-
-  /**
-   * The queue state to persist with a park (#418), read from the admission
-   * controller that actually honoured the wait. Test seam so a unit test can
-   * present a queue without a gateway. Returns null when nothing was reported or
-   * the observation has aged out — the report then says nothing about the queue.
-   */
-  queueStateForStop(): MissionStopQueue | null {
-    if (this.queueStateOverride !== undefined) return this.queueStateOverride;
-    const observed = sharedAdmissionController().queueState();
-    if (!observed) return null;
-    return {
-      observedAtMs: observed.observedAtMs,
-      ...(observed.queued !== undefined ? { queued: observed.queued } : {}),
-      ...(observed.queueLimit !== undefined ? { queueLimit: observed.queueLimit } : {}),
-      ...(observed.activeLimit !== undefined ? { activeLimit: observed.activeLimit } : {}),
-      ...(observed.retryAfterMs !== undefined ? { retryAfterMs: observed.retryAfterMs } : {}),
-      ...(observed.waitingSinceMs !== undefined ? { waitingSinceMs: observed.waitingSinceMs } : {}),
-      ...(observed.reason ? { reason: observed.reason } : {}),
-      ...(observed.scope ? { scope: observed.scope } : {}),
-      ...(observed.provider ? { provider: observed.provider } : {}),
-      ...(observed.model ? { model: observed.model } : {}),
-    };
-  }
-
-  /** Test seam: present a fixed queue state as the state a park would persist. */
-  private queueStateOverride?: MissionStopQueue | null;
-  setQueueStateForTesting(state: MissionStopQueue | null): void {
-    this.queueStateOverride = state;
+    await this.capabilityRegistry?.flush();
   }
 
   private retainOpenReference(): void {

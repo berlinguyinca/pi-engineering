@@ -292,6 +292,11 @@ export class ModelCapabilityRegistry {
     this.persist();
   }
 
+  /** Wait until every inventory write started so far has reached the disk, or failed. */
+  async flush(): Promise<void> {
+    await this.writeChain;
+  }
+
   private persist(): void {
     if (!this.file) return;
     const file = this.file;

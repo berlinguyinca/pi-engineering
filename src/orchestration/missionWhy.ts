@@ -1,5 +1,5 @@
 /**
- * `/mission why <id>`: one answer to "why is this mission not finishing?".
+ * `/mission why <id>`: one answer to "why did this mission not finish?".
  *
  * Pure projection over durable store entities (tasks, executions, failure
  * classifications, recovery decisions, leases, stops). Also owns the typed
@@ -350,24 +350,7 @@ export function explainMission(store: MissionStore, missionId: string, options: 
   const remedies: string[] = [];
   const terminal = ["COMPLETE", "FAILED", "CANCELED"].includes(mission.status);
   if (!terminal) {
-    const named = [stop?.resumeCondition, pending?.operatorGuidance].filter((t): t is string => Boolean(t));
-    const waiting = cooldown && cooldown.remainingMs > 0 ? cooldown : null;
-    if (custody) {
-      remedies.push(
-        `waiting on custody held by ${custody.holder}; the mission continues when that session releases it (close that session if it is idle)`,
-      );
-    } else if (waiting) {
-      remedies.push(
-        `waiting for ${waiting.scope} until ${waiting.nextActionAt} (${duration(waiting.remainingMs)} remaining); after that: /mission resume ${missionId}`,
-      );
-    } else {
-      remedies.push(`/mission resume ${missionId}`);
-    }
-    // Releasing a pin helps only when the mission carries one and the stop or decision names it.
-    if (!custody && !waiting && mission.operator_model_pin && named.some((t) => /pin/i.test(t))) {
-      remedies.push(`/mission resume ${missionId} --model auto`);
-    }
-    remedies.push(`/mission cancel ${missionId}`);
+    remedies.push("missions can only be read now; start the work again with /engineer <goal>");
     if (stop?.resumeCondition) remedies.push(`resume condition: ${stop.resumeCondition}`);
     if (pending?.operatorGuidance) remedies.push(`operator question: ${pending.operatorGuidance}`);
     const asked = store

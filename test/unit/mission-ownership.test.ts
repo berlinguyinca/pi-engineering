@@ -590,32 +590,6 @@ describe("MissionOwnership", () => {
     assert.equal(SessionEventStore.isOpen(binding.eventsDir!, sessionId), false, "no writer reference leaks");
   });
 
-  it("keeps close retryable when flushing fails", async () => {
-    const root = await mkdtemp(join(tmpdir(), "pie-runtime-close-retry-"));
-    const workDir = join(root, ".pi-eng");
-    const runtime = await EngineeringRuntime.open({
-      cwd: root,
-      workDir,
-      worker: new FakeWorkerExecutor({}),
-    });
-    const store = runtime.missionStore!;
-    const originalFlush = store.flush.bind(store);
-    let attempts = 0;
-    store.flush = async () => {
-      attempts++;
-      if (attempts === 1) throw new Error("injected close flush failure");
-      await originalFlush();
-    };
-
-    const writer = sessionWriter(runtime);
-    await assert.rejects(() => runtime.close(), /injected close flush failure/);
-    assert.strictEqual(runtime.missionStore, store, "failed close must leave the runtime usable");
-    assert.equal(writer(), true, "a failed close keeps the session writer");
-
-    await runtime.close();
-    assert.equal(writer(), false);
-  });
-
   it("does not let lease release failure mask a completed mission outcome", async () => {
     class FailingReleaseOwnership extends MissionOwnership {
       override async release(): Promise<void> {

@@ -12,14 +12,12 @@ import { fileURLToPath } from "node:url";
  * tests could not catch that: every piece passed on its own. The only defense is
  * a static check over the source tree that a producer is actually wired.
  *
- * Three invariants, all cheap and all deterministic:
+ * Two invariants, both cheap and all deterministic:
  *
  *   1. Every public mutator on `MissionObservability` is called from at least one
  *      non-test source file outside the class itself.
  *   2. Every exported producer in `src/orchestration/*Notice.ts` is imported and
  *      called from a non-test source file outside its own module.
- *   3. Every `onXxx` callback the runtime options declare is wired by the
- *      extension that owns the session.
  *
  * Each allow-list is asserted with `deepEqual` in BOTH directions: a new unwired
  * producer fails, and a stale allow-list entry (something that got wired up)
@@ -115,6 +113,7 @@ const READ_ONLY = new Set([
  * kind/role defaults, so there is no declared weight to hand it.
  */
 const KNOWN_UNWIRED: Array<{ name: string; reason: string }> = [
+  { name: "maybeEmitQuietUpdate", reason: "missions are retired: no live mission can go quiet" },
   { name: "setTaskUnits", reason: "§5.2a — no test-unit parser exists yet" },
   { name: "setTaskWeight", reason: "no plan-declared weights; progress uses kind/role defaults" },
   { name: "testCompleted", reason: "§5.2a — needs VerifyOutcome test counts, which Verifier does not report" },
@@ -157,27 +156,5 @@ test("every *Notice.ts producer is called from live code", () => {
         `${name} (in ${file.path.split("/").pop()}) is exported but never called — a dead producer`,
       );
     }
-  }
-});
-
-// ── 3. Runtime callbacks must be wired by the extension ─────────────────────
-
-test("every runtime observability callback is wired by the extension", () => {
-  const runtime = readFileSync(`${SRC}runtime/EngineeringRuntime.ts`, "utf8");
-  const optionsStart = runtime.indexOf("export interface EngineeringRuntimeOptions");
-  assert.ok(optionsStart >= 0, "EngineeringRuntimeOptions not found");
-  const optionsBlock = runtime.slice(optionsStart, runtime.indexOf("\n}", optionsStart));
-  const callbacks = [
-    ...new Set(
-      [...optionsBlock.matchAll(/^ {2}(on[A-Z][A-Za-z0-9]*)\??/gm)]
-        .map((m) => m[1])
-        .filter((name): name is string => typeof name === "string"),
-    ),
-  ];
-  assert.ok(callbacks.length >= 4, `the scan found ${callbacks.length} callbacks — the extractor is broken`);
-
-  const extension = readFileSync(`${EXTENSIONS}index.ts`, "utf8");
-  for (const name of callbacks) {
-    assert.ok(extension.includes(name), `${name} is declared on the runtime but never passed by the extension`);
   }
 });

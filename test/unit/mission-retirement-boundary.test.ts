@@ -11,8 +11,6 @@ import test from "node:test";
  */
 const REMAINING_DEPENDANTS = [
   "extensions/index.ts",
-  "scripts/dogfood-mission-recovery.ts",
-  "scripts/dogfood-orchestration.ts",
   "scripts/pi-engineering.ts",
   "scripts/retirement-baseline-legacy.ts",
   "src/git/worktreeOrphans.ts",
@@ -30,7 +28,6 @@ const REMAINING_DEPENDANTS = [
   "src/runtime/operatorModelPin.ts",
   "src/status/presence.ts",
   "src/status/presenceSeed.ts",
-  "src/tools/coreTools.ts",
   "src/tools/missionReport.ts",
   "src/work/legacyMissionAdapter.ts",
 ];

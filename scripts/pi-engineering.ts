@@ -6,7 +6,7 @@ import { mkdir, writeFile } from "node:fs/promises";
  *   node scripts/pi-engineering.ts roadmap check [--json] [--no-refresh] [--structural]
  *   node scripts/pi-engineering.ts roadmap status [--json]
  *   node scripts/pi-engineering.ts missions list  (every unfinished mission on this machine)
- *   node scripts/pi-engineering.ts missions list|why|cancel --store <dir> ...  (legacy orchestration.jsonl only; see docs/orchestration.md)
+ *   node scripts/pi-engineering.ts missions list|why --store <dir> ...  (legacy orchestration.jsonl only; see docs/orchestration.md)
  *   node scripts/pi-engineering.ts doctor [--repair] [--json] [--cwd <dir>]
  *   node scripts/pi-engineering.ts git-pins list | reset [<path>]   (what safeGit remembers about repositories)
  *
@@ -89,7 +89,7 @@ async function main(): Promise<number> {
   }
   if (cmd !== "roadmap") {
     console.error(
-      "usage: pi-engineering <plan --store <dir>|github sync [--store <dir>]|doctor [--repair] [--json]|roadmap check|roadmap status|missions list|missions why|missions cancel|blackhole ...|benchmark|cav status|...> [flags]",
+      "usage: pi-engineering <plan --store <dir>|github sync [--store <dir>]|doctor [--repair] [--json]|roadmap check|roadmap status|missions list|missions why|blackhole ...|benchmark|cav status|...> [flags]",
     );
     return 2;
   }
