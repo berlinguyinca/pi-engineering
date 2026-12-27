@@ -20,6 +20,7 @@ import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync 
 import { dirname, join, resolve } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import type { WorkspaceManifest } from "../../src/core/workTypes.ts";
 import { GitRepo } from "../../src/git/GitRepo.ts";
 import { createGithubClient } from "../../src/github/client.ts";
 import { emitLinkRecorded } from "../../src/github/lineage.ts";
@@ -27,7 +28,6 @@ import { linkPullRequest } from "../../src/github/prLinks.ts";
 import { ingestAutoSpecDag } from "../../src/integrations/autospec/dagIngest.ts";
 import { decideMerge } from "../../src/merge/mergeGate.ts";
 import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import type { WorkspaceManifest } from "../../src/orchestration/types.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 import { loadLineageEmitter } from "../../src/runtime/herdr/lineageConfig.ts";
 import { Plane, eventually, sha40 } from "./support/plane.ts";

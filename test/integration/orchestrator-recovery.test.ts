@@ -19,10 +19,10 @@ import { MissionStore } from "../../src/orchestration/missionStore.ts";
 import { Orchestrator, replacementTaskId } from "../../src/orchestration/orchestrator.ts";
 import { MissionOwnership, type OwnershipIdentity } from "../../src/orchestration/ownership.ts";
 import { replacementRecoveryFingerprint } from "../../src/orchestration/recovery.ts";
-import { RepositoryRegistry } from "../../src/orchestration/repositoryRegistry.ts";
 import type { MissionLease } from "../../src/orchestration/types.ts";
-import { WorkspaceManifestResolver, createWorkspaceManifest } from "../../src/orchestration/workspaceManifest.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
+import { RepositoryRegistry } from "../../src/workspace/repositoryRegistry.ts";
+import { WorkspaceManifestResolver, createWorkspaceManifest } from "../../src/workspace/workspaceManifest.ts";
 import { makeFixtureRepo } from "../fixtures/make-fixture.ts";
 
 const OBJECTIVE = "Add the console panel (all five steps)";

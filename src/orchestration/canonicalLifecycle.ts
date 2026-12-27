@@ -8,30 +8,13 @@
  * `autospec-protocol-mission.v1` (`state` enum) so a snapshot consumer never
  * has to translate.
  */
+import type { CanonicalLifecycleState } from "../core/lifecycleState.ts";
 import type { MissionStatus } from "./types.ts";
 
 /** Version of this projection. Bump when a status changes its canonical image. */
 export const LIFECYCLE_SCHEMA_VERSION = 1;
 
-export type CanonicalLifecycleState =
-  | "CREATED"
-  | "PLANNED"
-  | "READY"
-  | "RUNNING"
-  | "VALIDATING"
-  | "REVIEWING"
-  | "REPAIRING"
-  | "MERGE_QUEUED"
-  | "MERGING"
-  | "MERGED"
-  | "FINALIZING"
-  | "ARCHIVED"
-  | "BLOCKED"
-  | "PAUSED"
-  | "FAILED"
-  | "CANCELLED"
-  | "RECOVERING"
-  | "RETAINED_FOR_DIAGNOSTICS";
+export type { CanonicalLifecycleState } from "../core/lifecycleState.ts";
 
 // Keyed by MissionStatus so a new status is a compile error until it is mapped.
 const PROJECTION: Record<MissionStatus, CanonicalLifecycleState> = {

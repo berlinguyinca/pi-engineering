@@ -5,7 +5,7 @@ import {
   MISSION_PAUSE_REASON,
   interruptibleRun,
   isPauseAbort,
-} from "../../src/orchestration/interrupt.ts";
+} from "../../src/runtime/interrupt.ts";
 
 test("isPauseAbort returns true only for a pause abort", () => {
   const pause = new AbortController();

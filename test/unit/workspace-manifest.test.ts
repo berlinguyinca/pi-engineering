@@ -5,12 +5,12 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { promisify } from "node:util";
-import { RepositoryRegistry } from "../../src/orchestration/repositoryRegistry.ts";
+import { RepositoryRegistry } from "../../src/workspace/repositoryRegistry.ts";
 import {
   WorkspaceManifestResolver,
   WorkspaceScopeError,
   createWorkspaceManifest,
-} from "../../src/orchestration/workspaceManifest.ts";
+} from "../../src/workspace/workspaceManifest.ts";
 import { makeFixtureRepo } from "../fixtures/make-fixture.ts";
 
 describe("WorkspaceManifestResolver path policy", () => {

@@ -19,11 +19,25 @@ import { createHash } from "node:crypto";
 import type { ArtifactStore } from "../artifacts/ArtifactStore.ts";
 import { DEFAULT_CONTEXT_THRESHOLDS } from "../context/thresholds.ts";
 import { id } from "../core/ids.ts";
+import type { PlanTaskInput } from "../core/workTypes.ts";
+import { IntentRouter, workflowMutatesRepo } from "../execution/intentRouter.ts";
+import { deriveRequiredGates, mutationFactFromChangedFiles } from "../execution/policies.ts";
 import { GitRepo } from "../git/GitRepo.ts";
 import type { MissionLimitsConfig } from "../lifecycle/policy.ts";
 import type { EventStoreBackend } from "../platform/eventstore/backend.ts";
 import type { GatewayResilienceConfig } from "../resilience/config.ts";
 import type { RecoveryProbe } from "../resilience/probe.ts";
+import {
+  type InterruptMode,
+  MAINTENANCE_STOP_REASON,
+  MISSION_CANCEL_REASON,
+  MISSION_MAINTENANCE_REASON,
+  MISSION_PAUSE_REASON,
+  OPERATOR_PAUSE_STOP_REASON,
+  interruptibleRun,
+  isMaintenanceAbort,
+  isPauseAbort,
+} from "../runtime/interrupt.ts";
 import { describeOperatorPause } from "../runtime/operatorModelPin.ts";
 import type { WorkerActivity } from "../workers/WorkerExecutor.ts";
 import {
@@ -34,6 +48,12 @@ import {
   WAITING_FOR_INFERENCE_SUMMARY,
 } from "../workers/activity.ts";
 import { budgetExhaustedBuildHint } from "../workers/buildActivity.ts";
+import type { RepositoryRegistry } from "../workspace/repositoryRegistry.ts";
+import {
+  WorkspaceManifestResolver,
+  WorkspaceScopeError,
+  createWorkspaceManifest,
+} from "../workspace/workspaceManifest.ts";
 import { recordWorkerActivity } from "./activityNotice.ts";
 import {
   type BrokerBackends,
@@ -53,18 +73,6 @@ import {
   taskCoverageFingerprint,
 } from "./evidence.ts";
 import { HandoffDriver } from "./handoffDriver.ts";
-import { IntentRouter, workflowMutatesRepo } from "./intentRouter.ts";
-import {
-  type InterruptMode,
-  MAINTENANCE_STOP_REASON,
-  MISSION_CANCEL_REASON,
-  MISSION_MAINTENANCE_REASON,
-  MISSION_PAUSE_REASON,
-  OPERATOR_PAUSE_STOP_REASON,
-  interruptibleRun,
-  isMaintenanceAbort,
-  isPauseAbort,
-} from "./interrupt.ts";
 import { transitionMissionToCanceled } from "./missionCancel.ts";
 import { MISSION_REFUSAL_POLL_MS, MissionRefusedError } from "./missionRefusal.ts";
 import { HandoffRecordError, type MissionStore } from "./missionStore.ts";
@@ -80,7 +88,6 @@ import {
   phaseHandoffFallback,
   shouldEmitPhaseHandoff,
 } from "./phaseBoundaryHandoff.ts";
-import { deriveRequiredGates, mutationFactFromChangedFiles } from "./policies.ts";
 import {
   FailureClassifier,
   GATE_TRANSPORT_SIGNATURE,
@@ -95,7 +102,6 @@ import {
 import { recordSchedulerStatus } from "./recoveryNotice.ts";
 import type { SweepRecord } from "./referenceSweep.ts";
 import { enterRepairing } from "./repairEntry.ts";
-import type { RepositoryRegistry } from "./repositoryRegistry.ts";
 import { buildReviewContext } from "./reviewContext.ts";
 import { recordGateVerdict, recordRepairRound, recordReviewSettlement } from "./reviewRepairNotice.ts";
 import { brokerKind } from "./scheduler.ts";
@@ -124,7 +130,6 @@ import {
   splitWorksetDeliverables,
   validateWorkset,
 } from "./workset.ts";
-import { WorkspaceManifestResolver, WorkspaceScopeError, createWorkspaceManifest } from "./workspaceManifest.ts";
 
 const CONTEXT_OVERFLOW_SUMMARY = /context[_ ]overflow/i;
 
@@ -138,21 +143,7 @@ class ContextOverflowBeforeCommit extends Error {
 /** Effective autonomous-spec-approval policy version bound into every approval. */
 const SPEC_APPROVAL_POLICY_VERSION = "spec-approval-policy-v1";
 
-/** A task planned by the planner; the orchestrator fills lifecycle fields. */
-export type PlanTaskInput = Omit<
-  OrchestrationTask,
-  | "task_id"
-  | "mission_id"
-  | "status"
-  | "created_at"
-  | "started_at"
-  | "completed_at"
-  | "attempt"
-  | "steer_requests"
-  | "artifacts"
-  | "assigned_execution_id"
-  | "task_id"
-> & { task_id?: string };
+export type { PlanTaskInput } from "../core/workTypes.ts";
 
 export interface OrchestratorOptions {
   store: MissionStore;

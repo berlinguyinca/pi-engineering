@@ -7,8 +7,8 @@
  */
 
 import { join } from "node:path";
-import { type LineageEmitter, lineageNodeId } from "../runtime/herdr/lineage.ts";
-import { loadLineageEmitter } from "../runtime/herdr/lineageConfig.ts";
+import { type LineageEmitter, lineageNodeId } from "./lineage.ts";
+import { loadLineageEmitter } from "./lineageConfig.ts";
 
 export interface PlanCliLineageDeps {
   /** Test seam: the emitter to use instead of the one the global YAML configures (null = none). */

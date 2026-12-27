@@ -8,6 +8,7 @@ import { SettingsManager, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { ArtifactStore } from "../artifacts/ArtifactStore.ts";
 import { BlackholeManager, type BlackholeManagerOptions } from "../blackhole/BlackholeManager.ts";
 import type { RoleRouterAdapter } from "../capability/adapter.ts";
+import type { RouteModel } from "../capability/modelRoute.ts";
 import { differentFamilyReviewerAvailable } from "../capability/registryCandidates.ts";
 import { ContextBroker } from "../context/ContextBroker.ts";
 import { envTtlMs } from "../core/envKnob.ts";
@@ -26,6 +27,8 @@ import type {
   WorkerRole,
 } from "../core/types.ts";
 import { ROLE_BUDGETS } from "../core/types.ts";
+import type { PlanTaskInput } from "../core/workTypes.ts";
+import { workflowMutatesRepo } from "../execution/intentRouter.ts";
 import { readAutospecFlags } from "../execution/missionMode.ts";
 import { sharedAdmissionController } from "../gateway/config.ts";
 import { GitRepo } from "../git/GitRepo.ts";
@@ -39,9 +42,6 @@ import { acceptsCustomTools, selectOmpWorker } from "../omp/selectWorker.ts";
 import type { MissionMergeQueueOptions } from "../orchestration/broker.ts";
 import { selectExternalMissionsToStart } from "../orchestration/externalStartSelection.ts";
 import { supervisorAdmitsMission } from "../orchestration/externalSupervision.ts";
-import { workflowMutatesRepo } from "../orchestration/intentRouter.ts";
-import { MAINTENANCE_STOP_REASON, OPERATOR_PAUSE_STOP_REASON, interruptibleRun } from "../orchestration/interrupt.ts";
-import { emitMissionPlanned } from "../orchestration/missionLineage.ts";
 import {
   PlannerTransientError,
   missionPlannerMode,
@@ -63,12 +63,10 @@ import { ClockOnlyGate, MissionActivityTicker } from "../orchestration/observabi
 import { MissionObservability, boundedToolOutputPreview } from "../orchestration/observability/MissionObservability.ts";
 import { type MissionAttention, attentionFromSummary } from "../orchestration/observability/attention.ts";
 import { Orchestrator } from "../orchestration/orchestrator.ts";
-import type { OrchestratorOptions, PlanTaskInput } from "../orchestration/orchestrator.ts";
+import type { OrchestratorOptions } from "../orchestration/orchestrator.ts";
 import { MissionOwnership } from "../orchestration/ownership.ts";
 import { missionCustodyKey } from "../orchestration/ownership.ts";
-import { type PlanLineageEmitter, gatePlanBeforeWorkers } from "../orchestration/planReview.ts";
-import { loadPlanReviewSettings } from "../orchestration/planReviewConfig.ts";
-import { type RouteModel, realBackends } from "../orchestration/realBackends.ts";
+import { realBackends } from "../orchestration/realBackends.ts";
 import {
   DEFAULT_MISSION_RECOVERY_CEILING,
   DEFAULT_STRATEGY_MAX_ATTEMPTS,
@@ -77,7 +75,6 @@ import {
   type RecoveryPlannerOptions,
   describeRecoveryOutcome,
 } from "../orchestration/recovery.ts";
-import { RepositoryRegistry } from "../orchestration/repositoryRegistry.ts";
 import { canTransitionMission } from "../orchestration/state.ts";
 import { resolveSteeringTarget } from "../orchestration/steeringResolve.ts";
 import { MissionSupervisor, type SupervisorStatus } from "../orchestration/supervisor.ts";
@@ -88,7 +85,8 @@ import {
   type MissionStopQueue,
   PLANNER_CLARIFICATION_CATEGORY,
 } from "../orchestration/types.ts";
-import { WorkspaceManifestResolver } from "../orchestration/workspaceManifest.ts";
+import { type PlanLineageEmitter, gatePlanBeforeWorkers } from "../plan/planReview.ts";
+import { loadPlanReviewSettings } from "../plan/planReviewConfig.ts";
 import { tasksConflict, topoSort } from "../plan/taskDag.ts";
 import { redactSecrets } from "../platform/redact.ts";
 import type { StorageHints } from "../resilience/classify.ts";
@@ -113,6 +111,8 @@ import { ledgerTaskRefs } from "../work/taskRefs.ts";
 import { PiWorkerExecutor } from "../workers/PiWorkerExecutor.ts";
 import type { WorkerExecutor, WorkerRequest } from "../workers/WorkerExecutor.ts";
 import { WAITING_FOR_INFERENCE_SUMMARY } from "../workers/activity.ts";
+import { RepositoryRegistry } from "../workspace/repositoryRegistry.ts";
+import { WorkspaceManifestResolver } from "../workspace/workspaceManifest.ts";
 import { buildContinuityConfig } from "./continuityWiring.ts";
 import { type SteeringReceiver, createSteeringReceiver } from "./herdr/SteeringReceiver.ts";
 import { type ExternalBridge, startExternalBridge } from "./herdr/externalAgent.ts";
@@ -126,6 +126,8 @@ import {
   workForkSources,
 } from "./herdr/forkWiring.ts";
 import type { LineageEmitter } from "./herdr/lineage.ts";
+import { emitMissionPlanned } from "./herdr/missionLineage.ts";
+import { MAINTENANCE_STOP_REASON, OPERATOR_PAUSE_STOP_REASON, interruptibleRun } from "./interrupt.ts";
 import { type RuntimeBinding, resolveRuntimeBinding, sessionBindingInfo } from "./isolation/RuntimeBinding.ts";
 import { RuntimeSession } from "./isolation/RuntimeSession.ts";
 import { resolveWorktreeIdentity } from "./isolation/WorktreeIdentity.ts";
@@ -630,7 +632,7 @@ export interface EngineeringRuntimeOptions {
    */
   orchestrationPlanner?: (
     mission: import("../orchestration/types.ts").Mission,
-    risk: import("../orchestration/types.ts").RiskProfile,
+    risk: import("../core/workTypes.ts").RiskProfile,
   ) => Promise<PlanTaskInput[]>;
   /**
    * Pre-implementation plan gate (T03). Off unless given. When set, the default
@@ -639,7 +641,7 @@ export interface EngineeringRuntimeOptions {
    * A blocked plan yields no tasks (fail closed) and an open finding that says why.
    */
   planReview?: Pick<
-    import("../orchestration/planReview.ts").PlanGateInput,
+    import("../plan/planReview.ts").PlanGateInput,
     "adapter" | "policy" | "emitter" | "replan" | "maxRevisions"
   > & { configNotes?: string[] };
   /**
@@ -665,7 +667,7 @@ export interface EngineeringRuntimeOptions {
  */
 /** Manifest scope for planner pre-validation: writable domains and read-only prefixes under the repo. */
 function plannerScope(
-  manifest: import("../orchestration/types.ts").WorkspaceManifest | undefined,
+  manifest: import("../core/workTypes.ts").WorkspaceManifest | undefined,
   repoRoot: string,
 ): { writableDomains?: string[]; readOnlyPrefixes?: string[] } {
   if (!manifest) return {};

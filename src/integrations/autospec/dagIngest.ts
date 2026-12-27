@@ -15,7 +15,7 @@
  * is not in {@link KNOWN_REQUIRED_EXTENSIONS}.
  */
 
-import type { PlanTaskInput } from "../../orchestration/orchestrator.ts";
+import type { PlanTaskInput } from "../../core/workTypes.ts";
 import { type ProtocolRejection, parseMission, parseTask } from "./protocol.ts";
 
 /** The one extension Pi understands: repo-qualified issue linkage. */

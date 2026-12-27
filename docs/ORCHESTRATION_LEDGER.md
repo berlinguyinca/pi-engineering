@@ -16,8 +16,8 @@ Maps `docs/specs/pi-engineering-orchestration/**` requirements to reuse / modify
 | 1 | Mission model | **new** | `src/orchestration/types.ts`, `MissionStore` |
 | 1 | Mission/Task/Execution event-sourced store | **new** | `src/orchestration/missionStore.ts` |
 | 1 | State transition validation | **new** | `src/orchestration/state.ts` |
-| 2 | Intent/policy router (semantic + deterministic) | **new** | `src/orchestration/intentRouter.ts` |
-| 2 | Declarative policies | **new** | `src/orchestration/policies.ts` |
+| 2 | Intent/policy router (semantic + deterministic) | **new** | `src/execution/intentRouter.ts` |
+| 2 | Declarative policies | **new** | `src/execution/policies.ts` |
 | 3 | Unified execution broker | **new** | `src/orchestration/broker.ts` |
 | 3 | Cancellation + steering | **new** | broker handles |
 | 4 | DAG scheduler + write domains + concurrency + retry | **new** | `src/orchestration/scheduler.ts` |

@@ -9,7 +9,7 @@
  * to whatever focus the caller (e.g. `/compact <focus>`) supplied.
  */
 
-import { isBareContinuation } from "../orchestration/autoInvoke.ts";
+import { isBareContinuation } from "../execution/autoInvoke.ts";
 
 /** Target ceiling for the summary, stated to the summarizer. */
 export const SUMMARY_WORD_CAP = 900;

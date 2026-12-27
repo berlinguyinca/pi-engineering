@@ -9,8 +9,8 @@
  */
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { analyzeRequest } from "../../src/orchestration/pathIntent.ts";
-import { WorkspaceManifestResolver } from "../../src/orchestration/workspaceManifest.ts";
+import { analyzeRequest } from "../../src/workspace/pathIntent.ts";
+import { WorkspaceManifestResolver } from "../../src/workspace/workspaceManifest.ts";
 import { makeFixtureRepo } from "../fixtures/make-fixture.ts";
 
 const PHRASINGS: string[] = [

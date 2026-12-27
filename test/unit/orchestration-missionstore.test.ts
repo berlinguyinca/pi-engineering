@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import type { WorkspaceManifest } from "../../src/core/workTypes.ts";
 import { taskCoverageFingerprint } from "../../src/orchestration/evidence.ts";
 import { MissionStore } from "../../src/orchestration/missionStore.ts";
 import type {
@@ -12,7 +13,6 @@ import type {
   RecoveryDecision,
   RepositoryLease,
   TaskCheckpoint,
-  WorkspaceManifest,
 } from "../../src/orchestration/types.ts";
 import type { EventStoreBackend, StoredEvent } from "../../src/platform/eventstore/backend.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";

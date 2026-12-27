@@ -30,8 +30,8 @@ import { GitRepo } from "../../src/git/GitRepo.ts";
 import type { BrokerBackends } from "../../src/orchestration/broker.ts";
 import { MissionStore } from "../../src/orchestration/missionStore.ts";
 import { Orchestrator } from "../../src/orchestration/orchestrator.ts";
-import { RepositoryRegistry } from "../../src/orchestration/repositoryRegistry.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
+import { RepositoryRegistry } from "../../src/workspace/repositoryRegistry.ts";
 import { makeFixtureRepo } from "../fixtures/make-fixture.ts";
 
 const EMPTY_DIFF_HASH = `sha256:${createHash("sha256").update("").digest("hex")}`;

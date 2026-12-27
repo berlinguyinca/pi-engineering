@@ -1,14 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import type { WorkspaceManifest } from "../../src/core/workTypes.ts";
 import { CheckpointManager } from "../../src/orchestration/checkpoints.ts";
 import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import type { WorkspaceManifest } from "../../src/orchestration/types.ts";
-import {
-  WorksetValidationError,
-  decompositionInput,
-  splitWorksetDeliverables,
-  validateWorkset,
-} from "../../src/orchestration/workset.ts";
+import { decompositionInput, splitWorksetDeliverables, validateWorkset } from "../../src/orchestration/workset.ts";
+import { WorksetValidationError } from "../../src/plan/writeDomain.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 
 const manifest: WorkspaceManifest = {

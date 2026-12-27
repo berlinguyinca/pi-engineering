@@ -9,8 +9,8 @@
  */
 
 import { createHash } from "node:crypto";
+import type { PlanTaskInput } from "../core/workTypes.ts";
 import type { PlanRiskClass } from "../lifecycle/classification.ts";
-import type { PlanTaskInput } from "./orchestrator.ts";
 
 export type PlanReviewMode = "skip" | "offer" | "require";
 export const PLAN_REVIEW_MODES: readonly PlanReviewMode[] = ["skip", "offer", "require"];

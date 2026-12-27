@@ -18,8 +18,8 @@ import { buildCandidateEvidenceIdentity, taskCoverageFingerprint } from "../../s
 import { MissionStore } from "../../src/orchestration/missionStore.ts";
 import { Orchestrator } from "../../src/orchestration/orchestrator.ts";
 import { ALREADY_SATISFIED_MARKER, describeRecoveryOutcome } from "../../src/orchestration/recovery.ts";
-import { RepositoryRegistry } from "../../src/orchestration/repositoryRegistry.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
+import { RepositoryRegistry } from "../../src/workspace/repositoryRegistry.ts";
 import { makeFixtureRepo } from "../fixtures/make-fixture.ts";
 
 const EMPTY_DIFF_HASH = `sha256:${createHash("sha256").update("").digest("hex")}`;

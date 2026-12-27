@@ -7,7 +7,7 @@
  * are enforced in code — no model prompt can skip a mandatory gate.
  */
 
-import type { RequiredGate, WorkflowClass } from "./types.ts";
+import type { RequiredGate, WorkflowClass } from "../core/workTypes.ts";
 
 /** A file class matched by path patterns. */
 export interface FileClass {

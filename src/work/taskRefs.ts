@@ -9,14 +9,14 @@
  * mentioned it:
  *  - PR       `pr:<host>/<owner>/<repo>#<n>`  (github/refs.ts canonicalId, as github/sync.ts)
  *  - commit   `commit:<full sha>`             (missionStore review evidence)
- *  - plan     `plan:<mission>/<revision>`     (orchestration/planReview.ts planNode)
+ *  - plan     `plan:<mission>/<revision>`     (plan/planReview.ts planNode)
  *  - evidence `artifact:evidence/<id>`        (commons kind; the Ledger evidence row id)
  */
 
 import type { Candidate, Evidence, LedgerPlan, Task, WorkItem, WorkItemPrLink } from "../core/types.ts";
 import { canonicalId, parseCanonicalId } from "../github/refs.ts";
 import type { GithubLinkRecord } from "../github/types.ts";
-import type { PlanArtifactRef } from "../orchestration/planRecords.ts";
+import type { PlanArtifactRef } from "../plan/planRecords.ts";
 import type { WorkTask } from "./types.ts";
 
 export interface TaskPlanRef {

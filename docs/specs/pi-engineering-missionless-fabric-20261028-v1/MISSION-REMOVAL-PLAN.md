@@ -29,8 +29,8 @@ Each step is its own reviewed PR and leaves `main` working.
 
 | # | Step | Done when |
 |---|------|-----------|
-| 1 | Move code that is not mission-specific out of the engine: the execution-mode flags, forks and steering, worker time limits, the worker recovery types, and the AutoSpec envelope reader. Add the boundary test. Correct `docs/usage.md`. | These modules live with their users |
-| 2 | Move the remaining shared pieces: write-domain rules, model-route types, plan digests and plan review, risk and pin types, workspace resolution. | Only mission features still import the engine |
+| 1 (done, #854) | Move code that is not mission-specific out of the engine: the execution-mode flags, forks and steering, worker time limits, the worker recovery types, and the AutoSpec envelope reader. Add the boundary test. Correct `docs/usage.md`. | These modules live with their users |
+| 2 (done) | Move the remaining shared pieces: write-domain rules, model-route types, plan digests and plan review, risk and pin types, workspace resolution. | Only mission features still import the engine |
 | 3 | `pi-engineering plan` and its AutoSpec variant record work items, tasks and the plan on the Ledger. | Neither opens a `MissionStore` |
 | 4 | `pi-engineering mission submit, observe, cancel` run on the Ledger. The JSON contract AutoSpec uses stays the same, including the owner and fencing-token checks. Scheduling and recovery go through `LedgerRunExecutor`. | An AutoSpec request completes without a mission, including after a restart |
 | 5 | Block writes at the event-store append. Old missions stay readable through `projectLegacyMissions`. | Any write to a mission store is refused, and `/work` still shows old missions |
@@ -48,11 +48,15 @@ The engine has protections that the Ledger path has to match before step 6. Each
 - a provider outage pauses work and does not use up attempts
 - write-conflicting tasks do not run at the same time
 
-## Decisions still open
+## Decisions
 
-1. **Unfinished missions.** After step 5 they can be read but not resumed. Proposed: list them before step 5, and let
-   the operator finish or cancel each one.
-2. **Planner/worker mode** (`src/plannerWorker/`, `PW-` runs). It is a separate engine whose only entry point is
-   `/mission`. Proposed: keep it and start it from `/execute`.
-3. **Nightly dogfood.** `release_gate.require.real_mission_dogfood` needs a real mission run each night. Proposed:
-   run the same goals through `/engineer` and rename the setting, still accepting the old name.
+Accepted by the operator on 2026-12-27:
+
+1. **Unfinished missions.** After step 5 they can be read but not resumed. They are listed before step 5, and the
+   operator finishes or cancels each one.
+2. **Planner/worker mode** (`src/plannerWorker/`, `PW-` runs) is a separate engine whose only entry point is
+   `/mission`. It stays, and starts from `/execute` instead.
+3. **Nightly dogfood.** `release_gate.require.real_mission_dogfood` needs a real mission run each night. The same goals
+   run through `/engineer` instead. The setting is renamed and the old name is still accepted.
+
+Removal PRs may merge once CI passes. The PRs for steps 5, 6 and 7 need the operator's approval first.

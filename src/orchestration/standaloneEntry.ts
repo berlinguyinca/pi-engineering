@@ -21,13 +21,6 @@ import { createHash } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { assertRootMissionAllowed } from "../execution/missionMode.ts";
-import { createHerdrPlannotatorTransport } from "../platform/HerdrPlannotatorTransport.ts";
-import { PlannotatorAdapter } from "../platform/Plannotator.ts";
-import { JsonlEventStore } from "../platform/eventstore/jsonl.ts";
-import type { LineageEmitter } from "../runtime/herdr/lineage.ts";
-import { type PlanCliLineageDeps, emitMissionPlanned, loadPlanCliLineage } from "./missionLineage.ts";
-import { MissionStore } from "./missionStore.ts";
-import type { PlanTaskInput } from "./orchestrator.ts";
 import {
   PLAN_REVIEW_MODES,
   type PlanLedger,
@@ -35,9 +28,16 @@ import {
   type PlanReviewPolicyConfig,
   PlanReviewPolicyError,
   canonicalPlanText,
-} from "./planRecords.ts";
-import { type PlanGateInput, type PlanGateResult, gatePlanBeforeWorkers } from "./planReview.ts";
-import { loadPlanReviewSettings } from "./planReviewConfig.ts";
+} from "../plan/planRecords.ts";
+import { type PlanGateInput, type PlanGateResult, gatePlanBeforeWorkers } from "../plan/planReview.ts";
+import { loadPlanReviewSettings } from "../plan/planReviewConfig.ts";
+import { createHerdrPlannotatorTransport } from "../platform/HerdrPlannotatorTransport.ts";
+import { PlannotatorAdapter } from "../platform/Plannotator.ts";
+import { JsonlEventStore } from "../platform/eventstore/jsonl.ts";
+import type { LineageEmitter } from "../runtime/herdr/lineage.ts";
+import { type PlanCliLineageDeps, emitMissionPlanned, loadPlanCliLineage } from "../runtime/herdr/missionLineage.ts";
+import { MissionStore } from "./missionStore.ts";
+import type { PlanTaskInput } from "./orchestrator.ts";
 
 export interface StandalonePlanIo {
   write?: (text: string) => void;

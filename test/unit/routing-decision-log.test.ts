@@ -6,11 +6,12 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import type { ModelRoute } from "../../src/capability/modelRoute.ts";
 import type { WorkerResult } from "../../src/core/types.ts";
 import { type ModelRef, modelKey } from "../../src/lifecycle/types.ts";
 import { summarizeMissionModels } from "../../src/orchestration/missionModels.ts";
 import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import { type ModelRoute, realBackends } from "../../src/orchestration/realBackends.ts";
+import { realBackends } from "../../src/orchestration/realBackends.ts";
 import { ROUTING_TEXT_LIMIT, type RoutingDecision } from "../../src/orchestration/routingDecision.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 import { UnavailableModels, createRouteModel } from "../../src/runtime/modelRouting.ts";

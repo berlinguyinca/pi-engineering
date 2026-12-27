@@ -10,8 +10,8 @@ import { GitRepo } from "../../src/git/GitRepo.ts";
 import { type BrokerBackends, VERIFY_CACHE_NOTICE } from "../../src/orchestration/broker.ts";
 import { MissionStore } from "../../src/orchestration/missionStore.ts";
 import { Orchestrator } from "../../src/orchestration/orchestrator.ts";
-import { RepositoryRegistry } from "../../src/orchestration/repositoryRegistry.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
+import { RepositoryRegistry } from "../../src/workspace/repositoryRegistry.ts";
 import { makeFixtureRepo } from "../fixtures/make-fixture.ts";
 
 interface Timing {

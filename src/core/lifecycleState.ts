@@ -1,0 +1,20 @@
+/** Lifecycle states AutoSpec and InferWeave read; mirrors the `state` enum of `autospec-protocol-mission.v1`. */
+export type CanonicalLifecycleState =
+  | "CREATED"
+  | "PLANNED"
+  | "READY"
+  | "RUNNING"
+  | "VALIDATING"
+  | "REVIEWING"
+  | "REPAIRING"
+  | "MERGE_QUEUED"
+  | "MERGING"
+  | "MERGED"
+  | "FINALIZING"
+  | "ARCHIVED"
+  | "BLOCKED"
+  | "PAUSED"
+  | "FAILED"
+  | "CANCELLED"
+  | "RECOVERING"
+  | "RETAINED_FOR_DIAGNOSTICS";

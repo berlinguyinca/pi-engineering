@@ -12,7 +12,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import extension from "../../extensions/index.ts";
-import { MISSION_UNAVAILABLE_RETRY_TURNS } from "../../src/orchestration/autoInvoke.ts";
+import { MISSION_UNAVAILABLE_RETRY_TURNS } from "../../src/execution/autoInvoke.ts";
 
 type Handler = (event: unknown, ctx?: unknown) => unknown;
 

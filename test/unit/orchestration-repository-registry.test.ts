@@ -4,10 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { ContextBroker } from "../../src/context/ContextBroker.ts";
+import type { RepositoryBinding, WorkspaceManifest } from "../../src/core/workTypes.ts";
 import type { GitRepo } from "../../src/git/GitRepo.ts";
-import { type OpenedRepository, RepositoryRegistry } from "../../src/orchestration/repositoryRegistry.ts";
-import type { RepositoryBinding, WorkspaceManifest } from "../../src/orchestration/types.ts";
-import { WorkspaceScopeError } from "../../src/orchestration/workspaceManifest.ts";
+import { type OpenedRepository, RepositoryRegistry } from "../../src/workspace/repositoryRegistry.ts";
+import { WorkspaceScopeError } from "../../src/workspace/workspaceManifest.ts";
 
 /**
  * Regression: a workspace with many missions binding the SAME repositories

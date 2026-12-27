@@ -16,11 +16,11 @@
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { emitMissionPlanned, loadPlanCliLineage } from "../../orchestration/missionLineage.ts";
 import { MissionStore } from "../../orchestration/missionStore.ts";
-import { loadPlanReviewSettings } from "../../orchestration/planReviewConfig.ts";
 import type { StandalonePlanDeps, StandalonePlanIo } from "../../orchestration/standaloneEntry.ts";
+import { loadPlanReviewSettings } from "../../plan/planReviewConfig.ts";
 import { JsonlEventStore } from "../../platform/eventstore/jsonl.ts";
+import { emitMissionPlanned, loadPlanCliLineage } from "../../runtime/herdr/missionLineage.ts";
 import { ingestAutoSpecDag } from "./dagIngest.ts";
 import { emitDagLineage } from "./dagLineage.ts";
 import { bindAutoSpecPlan } from "./planBinding.ts";
