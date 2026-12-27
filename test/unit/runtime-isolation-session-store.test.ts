@@ -4,7 +4,6 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
 import type { StoredEvent } from "../../src/platform/eventstore/backend.ts";
 import { SessionEventStore } from "../../src/runtime/isolation/SessionEventStore.ts";
 import { migrateLegacyStore } from "../../src/runtime/isolation/legacyMigration.ts";
@@ -157,27 +156,6 @@ describe("SessionEventStore (per-session streams, merged read)", () => {
     const reader = SessionEventStore.open({ ...ns, sessionId: "reader3", worktreeId: "wt" });
     assert.equal(reader.all().filter((e) => e.event_id === "dup").length, 1);
     reader.close();
-  });
-
-  it("MissionStore.syncExternal applies missions another session created after this one opened", async () => {
-    const ns = await namespace();
-    const mine = MissionStore.open(SessionEventStore.open({ ...ns, sessionId: "mine", worktreeId: "wt" }));
-    const theirsBackend = SessionEventStore.open({ ...ns, sessionId: "theirs", worktreeId: "wt" });
-    const theirs = MissionStore.open(theirsBackend);
-    const mission = theirs.createMission({
-      title: "t",
-      goal: "g",
-      user_request: "u",
-      repository: ".",
-      base_ref: "",
-      risk_profile: "low",
-      workflow_class: "conversation",
-    });
-    await theirs.flush();
-    assert.equal(mine.getMission(mission.mission_id), undefined);
-    assert.equal(mine.syncExternal() > 0, true);
-    assert.equal(mine.getMission(mission.mission_id)?.title, "t");
-    theirsBackend.close();
   });
 
   it("refuses to write once its writer authority is superseded", async () => {

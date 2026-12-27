@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { PlanTaskInput } from "../../src/core/workTypes.ts";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
+import { LedgerPlanStore } from "../../src/plan/ledgerPlanStore.ts";
 import {
   MemoryPlanLedger,
   canonicalPlanText,
@@ -13,7 +13,6 @@ import {
 } from "../../src/plan/planRecords.ts";
 import { gatePlanBeforeWorkers } from "../../src/plan/planReview.ts";
 import { FilePendingPlanStore, PlannotatorAdapter, type PlannotatorTransport } from "../../src/platform/Plannotator.ts";
-import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 import type { EnvelopeDraft } from "../../src/runtime/herdr/envelope.ts";
 
 const task = (objective: string, domains: string[] = ["src/auth/**"]): PlanTaskInput => ({
@@ -289,12 +288,10 @@ describe("gatePlanBeforeWorkers", () => {
 
   it("restart: the plan, a pending decision and the final decision all survive", async () => {
     const dir = mkdtempSync(join(tmpdir(), "pi-plan-restart-"));
-    const file = join(dir, "orchestration.jsonl");
     const pendingFile = join(dir, "pending-plans.jsonl");
 
     // Process 1: submit; the reviewer never answers (process "dies" mid-wait).
-    let backend = await JsonlEventStore.open(file);
-    let store = MissionStore.open(backend);
+    let store = await LedgerPlanStore.open(dir);
     const hang = new PlannotatorAdapter({
       store: new FilePendingPlanStore(pendingFile),
       transport: { submitPlan: () => new Promise(() => {}) },
@@ -313,12 +310,10 @@ describe("gatePlanBeforeWorkers", () => {
     });
     await new Promise((r) => setTimeout(r, 50));
     await store.flush();
-    backend.close();
     assert.equal(planCalls, 1);
 
     // Process 2: a fresh adapter on the same files sees the pending request and resumes it.
-    backend = await JsonlEventStore.open(file);
-    store = MissionStore.open(backend);
+    store = await LedgerPlanStore.open(dir);
     const pending = new FilePendingPlanStore(pendingFile).all().filter((p) => p.state === "pending");
     assert.equal(pending.length, 1);
     const digest = store.listPlanRevisions("M13")[0]!.planDigest;
@@ -354,11 +349,9 @@ describe("gatePlanBeforeWorkers", () => {
     assert.equal(r.planDigest, digest);
     assert.deepEqual(submits, [], "resumed by fetching, not resubmitting");
     await store.flush();
-    backend.close();
 
     // Process 3: the final decision is replayed without asking anyone.
-    backend = await JsonlEventStore.open(file);
-    store = MissionStore.open(backend);
+    store = await LedgerPlanStore.open(dir);
     const again = await gatePlanBeforeWorkers({
       missionId: "M13",
       goal: "g",
@@ -367,7 +360,6 @@ describe("gatePlanBeforeWorkers", () => {
     });
     assert.equal(again.status, "proceed");
     assert.equal(again.status === "proceed" && again.outcome, "approved");
-    backend.close();
   });
 
   it("emits plan node, produced, supersession and reviewed(plan_digest) edges only when an emitter is configured", async () => {
@@ -470,31 +462,6 @@ describe("gatePlanBeforeWorkers", () => {
     });
     assert.equal(r.status, "proceed");
     assert.ok(!("planArtifactRef" in ledger.listPlanRevisions("M32")[0]!));
-  });
-
-  it("old revision records without the ref replay unchanged through MissionStore", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "pi-planref-"));
-    const backend = await JsonlEventStore.open(join(dir, "o.jsonl"));
-    const store = MissionStore.open(backend);
-    const old = {
-      missionId: "M33",
-      revision: 1,
-      planDigest: "d".repeat(64),
-      parentRevision: null,
-      parentDigest: null,
-      riskClass: "low",
-      complexityScore: 1,
-      cause: "initial",
-      planText: "t",
-      tasks: [],
-      createdAt: "2026-01-01T00:00:00.000Z",
-    } as unknown as Parameters<typeof store.appendPlanRevision>[0];
-    store.appendPlanRevision(old);
-    await store.flush();
-    backend.close();
-    const again = await JsonlEventStore.open(join(dir, "o.jsonl"));
-    assert.deepEqual(MissionStore.open(again).listPlanRevisions("M33"), [old]);
-    again.close();
   });
 
   it("a changed submission under the same mission mints a new revision and needs a fresh decision", async () => {

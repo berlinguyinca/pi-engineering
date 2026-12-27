@@ -30,10 +30,9 @@
  * and is listed in `unparseableSwitches`. A value we cannot read is never read as
  * "on", so a mistyped disable cannot leave an intervention armed unnoticed.
  *
- * Long-duration outage pacing (retry window, backoff cap, auto-resume) stays in
- * PI_GATEWAY_RETRY_WINDOW / PI_GATEWAY_MAX_BACKOFF / PI_GATEWAY_MAX_ELAPSED_MS /
- * PI_GATEWAY_AUTO_RESUME — resolved by resolveGatewayResilienceConfig. This
- * module deliberately does not re-parse those variables.
+ * How long an interactive turn waits out an outage stays in
+ * PI_GATEWAY_MAX_ELAPSED_MS (src/gateway/config.ts), which this module does not
+ * re-parse.
  */
 
 import { parseRetryDurationMs } from "./retryPolicy.ts";

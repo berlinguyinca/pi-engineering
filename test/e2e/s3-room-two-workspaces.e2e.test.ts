@@ -1,14 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
-import type { WorkspaceManifest } from "../../src/core/workTypes.ts";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
 import { WorkGraph } from "../../src/platform/WorkGraph.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 import { HerdrAgentRuntime } from "../../src/runtime/herdr/HerdrAgentRuntime.ts";
+import { LineageAttempt } from "../support/lineageAttempt.ts";
 import { type PiHost, startPiHost } from "./support/piHost.ts";
 import { Plane, eventually, loadAcceptance } from "./support/plane.ts";
 /**
@@ -18,39 +15,13 @@ import { Plane, eventually, loadAcceptance } from "./support/plane.ts";
  *
  * Real pieces: a real Herdr control-plane process (YAML-configured), two Pi "hosts" (own global engineering.yaml
  * `herdr:` block, own key file, own state dir, own git repo, emitter built by the REAL loadLineageEmitter), Pi's real
- * WorkGraph (spawn with parent data), real MissionStore (executions and handoff records), the real HCN consultation
+ * WorkGraph (spawn with parent data), the real lineage emitter (attempts and handoffs), the real HCN consultation
  * routes, and Herdr's real client-side tabs/panes model (packages/collab-tabs.js) fed with the server's answers.
  * Two hosts = two ingest keys + two EnvelopeStore sources on ONE control plane (server-to-server federation is a
  * separate, later, gated feature).
  *
  * Gaps are named `GAP:` and assert the CURRENT behaviour. Nothing here calls an emitter primitive to fill a gap.
  */
-import { scratch } from "./support/scratch.ts";
-
-function gitRepo(): string {
-  const d = scratch("t16-s3-repo-");
-  const g = (...a: string[]) => execFileSync("git", ["-C", d, ...a], { stdio: "pipe" });
-  g("init", "-q", "-b", "main");
-  g("config", "user.email", "t16@example.invalid");
-  g("config", "user.name", "t16");
-  writeFileSync(join(d, "README.md"), "x\n");
-  g("add", ".");
-  g("commit", "-q", "-m", "init");
-  return d;
-}
-
-function manifest(missionId: string, repo: string, base: string): WorkspaceManifest {
-  return {
-    manifestId: `WM-${missionId}`,
-    missionId,
-    generation: 1,
-    authorizedRoots: [{ canonicalPath: repo, source: "existing_manifest", access: "write" }],
-    repositories: [{ repoId: "repo-1", canonicalRoot: repo, baseRef: "main", baseSha: base, writableDomains: ["**"] }],
-    dependencyEdges: [],
-    hash: `hash-${missionId}`,
-    createdAt: new Date().toISOString(),
-  };
-}
 
 type Edge = { edge_type: string; from_id: string; to_id: string; removed?: boolean; attrs?: Record<string, unknown> };
 type Marker = { kind: string; step: number; at: string; edge_type: string; from_id: string; to_id: string };
@@ -66,8 +37,6 @@ describe("scenario 3: one room, two workspaces, two hosts", () => {
   let child1 = "";
   let child2 = "";
   let agentB = "";
-  const REPO_A = gitRepo();
-  const REPO_B = gitRepo();
   let tabsModel: (
     graphs: unknown[],
     links?: unknown,
@@ -153,61 +122,16 @@ describe("scenario 3: one room, two workspaces, two hosts", () => {
     lead = graphA.createWorker({ projectId: "P3", role: "lead" }).id;
     child1 = graphA.createWorker({ projectId: "P3", role: "helper", parentWorkerId: lead }).id;
     child2 = graphA.createWorker({ projectId: "P3", role: "helper", parentWorkerId: lead }).id;
-    // ... and a phase handoff through the real MissionStore handoff path
-    const storeA = MissionStore.open(JsonlEventStore.inMemory());
-    storeA.setLineage(hostA.emitter);
-    storeA.addHandoffRecord({
-      id: "hf-s3",
-      kind: "phase_transition",
-      state: "prepared",
-      missionId: "MSN-s3a",
-      predecessor: { sessionId: "s3-old", generation: 1 },
-      createdAt: new Date().toISOString(),
-    });
-    storeA.transitionHandoffRecord("hf-s3", "validated");
-    storeA.transitionHandoffRecord("hf-s3", "acknowledged", { sessionId: "s3-new", generation: 2 });
+    // ... and a session handoff, reported state by state
+    const handoff = { id: "hf-s3", kind: "context", missionId: "MSN-s3a", fromSession: "s3-old", fromGeneration: 1 };
+    hostA.emitter.handoff({ ...handoff, state: "prepared" });
+    hostA.emitter.handoff({ ...handoff, state: "validated" });
+    hostA.emitter.handoff({ ...handoff, state: "acknowledged", toSession: "s3-new", toGeneration: 2 });
 
-    // Host B (workspace ws-b): its own agent from a real MissionStore execution on its own git repo
+    // Host B (workspace ws-b): its own agent
     hostB = await startPiHost(plane, { key: "hostB", instanceId: "pi-b", roomId, workspaceId: "ws-b" });
-    const storeB = MissionStore.open(JsonlEventStore.inMemory());
-    storeB.setLineage(hostB.emitter);
-    const baseB = execFileSync("git", ["-C", REPO_B, "rev-parse", "HEAD"]).toString().trim();
-    const m = storeB.createMission({
-      mission_id: "MSN-s3b",
-      title: "b",
-      goal: "g",
-      user_request: "u",
-      repository: REPO_B,
-      base_ref: "main",
-      risk_profile: "medium",
-      workflow_class: "engineering_review",
-    });
-    storeB.bindWorkspaceManifest(manifest(m.mission_id, REPO_B, baseB));
-    const task = storeB.createTask({
-      task_id: "task-b",
-      mission_id: m.mission_id,
-      kind: "agent",
-      role: "implementer",
-      objective: "implement",
-      repo_id: "repo-1",
-      acceptance_ids: ["AC-1"],
-      deliverables: ["implementation"],
-      execution_budget_ms: 60_000,
-      checkpoint_policy: { activity_milestone: 1, before_deadline_ms: 1_000 },
-      candidate_generation: 0,
-      mission_generation: 0,
-      fencing_token: 0,
-    });
-    const ex = storeB.createExecution({
-      task_id: task.task_id,
-      mission_id: m.mission_id,
-      backend: "agent",
-      checkpoint_id: "TCP-b",
-      repo_id: "repo-1",
-      base_sha: baseB,
-    });
-    storeB.setExecutionStatus(ex.execution_id, "RUNNING", {});
-    agentB = task.task_id;
+    agentB = "task-b";
+    new LineageAttempt(hostB.emitter, { agent: agentB, attempt: "EXE-b", missionId: "MSN-s3b" });
 
     await Promise.all([hostA.drain(), hostB.drain()]);
     await eventually(async () => {

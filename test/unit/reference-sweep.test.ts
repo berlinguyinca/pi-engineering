@@ -11,9 +11,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { Evidence } from "../../src/core/types.ts";
-import { CompletionGate } from "../../src/orchestration/completionGate.ts";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 import {
   type SweepRecord,
   droppedIdentifier,
@@ -145,67 +142,5 @@ describe("reference sweep blockers", () => {
       [{ path: "web/nav.ts", line: 9, kind: "string literal" }],
     );
     assert.deepEqual(userFacingHits(["web/nav.ts:9:// room join is the old name"], "room join"), []);
-  });
-});
-
-function mission() {
-  const store = MissionStore.open(JsonlEventStore.inMemory());
-  const m = store.createMission({
-    title: "drop room join",
-    goal: DECISION,
-    user_request: DECISION,
-    repository: ".",
-    base_ref: "",
-    risk_profile: "medium" as never,
-    workflow_class: "engineering_review" as never,
-  });
-  store.updateMission(m.mission_id, { required_gates: [] as never[] });
-  return { store, m };
-}
-
-describe("the completion gate asks for the sweep", () => {
-  it("blocks while user-facing text still names the dropped identifier", () => {
-    const { store, m } = mission();
-    const files = { [ARTIFACT]: ['src/cli/roomCli.ts:56:  const label = "room join";'] };
-    const swept = new CompletionGate(store, undefined, undefined, () => [
-      record(DECISION, [sweep(ARTIFACT, { hits: 1 })], files),
-    ]);
-    const verdict = swept.evaluate(store.getMission(m.mission_id)!);
-    assert.equal(verdict.can_complete, false);
-    assert.ok(
-      verdict.reasons.some((r) => /room join/.test(r) && /roomCli\.ts:56 \(string literal\)/.test(r)),
-      verdict.reasons.join("\n"),
-    );
-  });
-
-  it("adds nothing when no sweep provider is wired (every standalone run)", () => {
-    const { store, m } = mission();
-    const plain = new CompletionGate(store);
-    const verdict = plain.evaluate(store.getMission(m.mission_id)!);
-    assert.ok(!verdict.reasons.some((r) => /room join/.test(r)), verdict.reasons.join("\n"));
-  });
-
-  it("completes when the sweep is clean", () => {
-    const { store, m } = mission();
-    const files = { [ARTIFACT]: ["src/cli/roomCli.ts:12:register(roomJoin);"] };
-    const swept = new CompletionGate(store, undefined, undefined, () => [
-      record(DECISION, [sweep(ARTIFACT, { hits: 1 })], files),
-    ]);
-    const verdict = swept.evaluate(store.getMission(m.mission_id)!);
-    assert.ok(!verdict.reasons.some((r) => /room join/.test(r)), verdict.reasons.join("\n"));
-    assert.equal(verdict.can_complete, true);
-  });
-
-  it("treats a sweep provider that throws as a blocker, not a crash", () => {
-    const { store, m } = mission();
-    const broken = new CompletionGate(store, undefined, undefined, () => {
-      throw new Error("ledger unreadable");
-    });
-    const verdict = broken.evaluate(store.getMission(m.mission_id)!);
-    assert.equal(verdict.can_complete, false);
-    assert.ok(
-      verdict.reasons.includes("reference sweep evidence failed: ledger unreadable"),
-      verdict.reasons.join("\n"),
-    );
   });
 });

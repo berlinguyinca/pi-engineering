@@ -12,11 +12,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import type { WorkspaceManifest } from "../../src/core/workTypes.ts";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 import { Platform } from "../../src/platform/index.ts";
 import type { EnvelopeV2 } from "../../src/runtime/herdr/envelope.ts";
+import type { LineageEmitter } from "../../src/runtime/herdr/lineage.ts";
 import { loadLineageEmitter } from "../../src/runtime/herdr/lineageConfig.ts";
 
 interface FakePlane {
@@ -63,67 +61,14 @@ function hostHome(url: string): string {
   return home;
 }
 
-function manifest(missionId: string): WorkspaceManifest {
-  return {
-    manifestId: "WM-1",
-    missionId,
-    generation: 1,
-    authorizedRoots: [{ canonicalPath: "/repo", source: "existing_manifest", access: "write" }],
-    repositories: [
-      { repoId: "repo-a", canonicalRoot: "/repo", baseRef: "main", baseSha: "base-a", writableDomains: ["src/**"] },
-    ],
-    dependencyEdges: [],
-    hash: "hash-1",
-    createdAt: "2026-09-26T10:00:00.000Z",
-  };
-}
-
-async function runSmallMission(lineage: Awaited<ReturnType<typeof loadLineageEmitter>>) {
-  const store = MissionStore.open(JsonlEventStore.inMemory());
-  if (lineage) store.setLineage(lineage);
-  const mission = store.createMission({
-    mission_id: "MSN-wired",
-    title: "t",
-    goal: "g",
-    user_request: "u",
-    repository: "/repo",
-    base_ref: "base-a",
-    risk_profile: "medium",
-    workflow_class: "engineering_review",
-  });
-  store.bindWorkspaceManifest(manifest(mission.mission_id));
-  const task = store.createTask({
-    task_id: "task-w",
-    mission_id: mission.mission_id,
-    kind: "agent",
-    role: "implementer",
-    objective: "o",
-    repo_id: "repo-a",
-    acceptance_ids: ["AC-1"],
-    deliverables: ["d"],
-    execution_budget_ms: 60_000,
-    checkpoint_policy: { activity_milestone: 1, before_deadline_ms: 1_000 },
-    candidate_generation: 0,
-    mission_generation: 0,
-    fencing_token: 0,
-  });
-  const ex = store.createExecution({
-    task_id: task.task_id,
-    mission_id: mission.mission_id,
-    backend: "agent",
-    repo_id: "repo-a",
-    base_sha: "base-a",
-  });
-  store.setExecutionStatus(ex.execution_id, "RUNNING", {});
-  store.setExecutionStatus(ex.execution_id, "SUCCEEDED", {});
-  await store.flush();
-  if (lineage) {
-    const platform = new Platform({ lineage });
-    const parent = platform.graph.createWorker({ projectId: "P", role: "lead" });
-    platform.graph.createWorker({ projectId: "P", role: "helper", parentWorkerId: parent.id });
-  }
+async function reportWork(lineage: LineageEmitter | null): Promise<void> {
+  const platform = new Platform({ lineage });
+  const parent = platform.graph.createWorker({ projectId: "P", role: "lead" });
+  const child = platform.graph.createWorker({ projectId: "P", role: "helper", parentWorkerId: parent.id });
+  platform.graph.setWorkerStatus(child.id, "RUNNING");
+  platform.graph.complete(child.id);
+  await platform.graph.flush();
   await lineage?.idle();
-  return ex.execution_id;
 }
 
 test("config enables lineage: real envelopes reach the control plane in order", async () => {
@@ -133,7 +78,7 @@ test("config enables lineage: real envelopes reach the control plane in order", 
   try {
     const lineage = await loadLineageEmitter({ hostConfig: { home }, envelopeDir });
     assert.ok(lineage, "both keys true => emitter built");
-    const executionId = await runSmallMission(lineage);
+    await reportWork(lineage);
     const events = plane.ingested.filter((e) => e.entity_type === "lineage");
     assert.ok(events.length > 0);
     assert.ok(events.every((e) => e.schema_version === 2 && e.source === lineage.source));
@@ -144,14 +89,15 @@ test("config enables lineage: real envelopes reach the control plane in order", 
       "arrive in source_sequence order",
     );
     assert.equal(new Set(seqs).size, seqs.length);
+    const isAttempt = (p: Record<string, unknown>) => String(p.node_id).startsWith("attempt:");
     const has = (type: string, pick: (p: Record<string, unknown>) => boolean) =>
       events.some((e) => e.event_type === type && pick(e.payload));
     assert.ok(
-      has("node.upsert", (p) => p.node_id === `attempt:${executionId}`),
+      has("node.upsert", (p) => isAttempt(p)),
       "attempt node",
     );
-    assert.ok(has("node.state", (p) => p.node_id === `attempt:${executionId}` && p.state === "running"));
-    assert.ok(has("node.state", (p) => p.node_id === `attempt:${executionId}` && p.state === "done"));
+    assert.ok(has("node.state", (p) => isAttempt(p) && p.state === "running"));
+    assert.ok(has("node.state", (p) => isAttempt(p) && p.state === "done"));
     assert.ok(
       has("edge.add", (p) => p.edge_type === "spawn"),
       "spawn edge from the work graph",
@@ -173,7 +119,7 @@ test("lineage stays OFF unless both config keys are true: nothing is built or se
     try {
       const lineage = await loadLineageEmitter({ hostConfig: { home }, envelopeDir });
       assert.equal(lineage, null, JSON.stringify(values));
-      await runSmallMission(lineage);
+      await reportWork(lineage);
       assert.deepEqual(plane.ingested, [], "no ingest POST at all");
     } finally {
       await plane.close();

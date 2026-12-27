@@ -40,8 +40,6 @@ import { InferenceTelemetry, type InferenceTelemetryEvent } from "../../src/infe
 import { DEFAULT_POLICY } from "../../src/lifecycle/policy.ts";
 import { type ModelRef, modelKey } from "../../src/lifecycle/types.ts";
 import type { ModelRecord } from "../../src/lifecycle/types.ts";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 
 const INSTALL_HOLDER = Symbol.for("pi-engineering.resilientInference.install.holder");
 const RUNTIME_WRAPPED = Symbol.for("pi-engineering.resilientInference");
@@ -457,76 +455,5 @@ describe("MissionCapacityScheduler (production WAITING_FOR_INFERENCE_CAPACITY)",
     scheduler.park({ role: "worker", reason: "queue_timeout", untilMs });
     scheduler.resumed({ role: "worker", waitedMs: 1000 });
     assert.equal(transitions.length, 2);
-  });
-});
-
-// ─── 5. Durable WAITING_FOR_CAPACITY mission state ──────────────────────────
-
-function createMission(store: MissionStore, missionId: string, repository = "/tmp/repo") {
-  return store.createMission({
-    mission_id: missionId,
-    title: "capacity park proof",
-    goal: "wait for inference capacity without failing",
-    user_request: "wait for inference capacity without failing",
-    repository,
-    base_ref: "base-sha",
-    risk_profile: "low",
-    workflow_class: "engineering_review",
-  });
-}
-
-function transitionToExecuting(store: MissionStore, missionId: string): void {
-  for (const status of ["CLASSIFYING", "PLANNING", "READY", "EXECUTING"] as const) {
-    store.transitionMission(missionId, status, "system");
-  }
-}
-
-describe("durable WAITING_FOR_INFERENCE_CAPACITY park (spec §20/§21)", () => {
-  it("park persists as the real mission state and survives a restart", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "pi-eng-capacity-park-"));
-    const eventFile = join(directory, "orchestration.jsonl");
-    let storeRef: MissionStore;
-    const scheduler = new MissionCapacityScheduler({
-      transitionMission: (missionId, state) => {
-        try {
-          storeRef.transitionMission(missionId, state, "system");
-        } catch {
-          /* guarded — the orchestrator owns the state */
-        }
-      },
-    });
-    try {
-      const backend = await JsonlEventStore.open(eventFile);
-      storeRef = MissionStore.open(backend);
-      const mission = createMission(storeRef, "MSN-capacity-park");
-      transitionToExecuting(storeRef, mission.mission_id);
-      scheduler.park({
-        missionId: mission.mission_id,
-        role: "implementer",
-        reason: "no_workers",
-        untilMs: Date.now() + 3_600_000,
-      });
-      assert.equal(storeRef.getMission(mission.mission_id)?.status, "WAITING_FOR_CAPACITY");
-      await storeRef.flush();
-      backend.close();
-
-      // Restart: reopen the same durable store.
-      const reopened = await JsonlEventStore.open(eventFile);
-      const restored = MissionStore.open(reopened);
-      storeRef = restored; // the scheduler's hook targets the live store
-      try {
-        assert.equal(
-          restored.getMission("MSN-capacity-park")?.status,
-          "WAITING_FOR_CAPACITY",
-          "parked state survives a process restart",
-        );
-        scheduler.resumed({ missionId: "MSN-capacity-park", role: "implementer", waitedMs: 60_000 });
-        assert.equal(restored.getMission("MSN-capacity-park")?.status, "EXECUTING");
-      } finally {
-        await reopened.close();
-      }
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
   });
 });

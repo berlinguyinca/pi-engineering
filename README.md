@@ -315,13 +315,6 @@ Waiting out backpressure is deliberately **separate** from the degeneration
 recovery ladder: a queue timeout is not a degeneration, and must not burn
 attempts lowering reasoning effort or swapping models.
 
-Mission scheduling uses advertised capacity only for an unambiguous selected
-provider/model route. Refreshing another provider cannot change that route's
-limit. If routing has not selected a concrete model yet, or a provider name
-identifies multiple endpoints, scheduling uses configured limits instead of an
-unrelated catalogue maximum. Explicit scheduler limits remain authoritative;
-model-capacity signals do not block local process or validation tasks.
-
 ### Long transient outages: wait for hours, fail only on permanent errors
 
 A model reloading or moving to another GPU, `capacity_unavailable` /
@@ -329,7 +322,7 @@ A model reloading or moving to another GPU, `capacity_unavailable` /
 (`node_updating`: HTTP 503, `Retry-After: 30`, shown as "updating node, please
 retry in 30 s"), a gateway restart, a link cut, an expired
 routing snapshot or a queue timeout can last **hours**. None of them ends an
-interactive turn or a mission early. The **elapsed horizon** ends a wait;
+interactive turn early. The **elapsed horizon** ends a wait;
 attempt counts never do. Permanent errors — auth, other 4xx, quota/billing,
 `model_not_found` after its one catalog-resync retry, `request_too_large` —
 still fail fast. Context overflow is handled by compaction.
@@ -340,8 +333,7 @@ multiply:
 | Who | Short retries (seconds) | Long wait (owner) | After the horizon |
 | --- | --- | --- | --- |
 | Interactive turn | — | the gateway pump: capped-exponential waits (≤60s between attempts, an advertised `Retry-After` / `retry_after_ms` honoured exactly), up to `PI_GATEWAY_MAX_ELAPSED_MS` | the error is shown; **Esc** ends the wait at any time |
-| Worker session | transient layer (`PI_GUARD_TRANSIENT_*`, 4 attempts); a **mission** worker honours gateway waits for as long as the gateway asks (a standalone run stops after `PI_GATEWAY_MAX_RETRIES`) | hands off with a `transient:*` marker to the mission scheduler | — |
-| Mission | — | scheduler window `PI_GATEWAY_RETRY_WINDOW`: relaunches paced by the recovery probe (`PI_GATEWAY_HEALTH_URL`), or without one by a capped-exponential backoff up to `PI_GATEWAY_MAX_BACKOFF` | the mission **pauses** (never fails); with a real probe it keeps probing and resumes itself on the first healthy answer — with no horizon unless `PI_GATEWAY_AUTO_RESUME_HORIZON` sets one |
+| Worker session | transient layer (`PI_GUARD_TRANSIENT_*`, 4 attempts); a planner/worker run honours gateway waits for as long as the gateway asks (a standalone worker stops after `PI_GATEWAY_MAX_RETRIES`) | fails with a `transient:*` marker for the run to handle | — |
 
 While a turn waits, the status bar shows what it is waiting for, the next
 retry countdown and, once the outage passes a minute, how long it has lasted
@@ -362,7 +354,7 @@ hold-count fallback above, and the planner worker's switch after its third
 shorter). The console's updating mark lasts 10 minutes by default (up to
 1 hour), so a node still refusing after that is most likely stuck. The turn
 then ends with the refusal, and settle recovery does not continue it. A
-mission worker has no such cap: it waits for as long as the console answers
+planner/worker run has no such cap: it waits for as long as the console answers
 `node_updating`, which is bounded only by the mark's TTL (an updater re-marking
 the node extends it).
 
@@ -375,15 +367,8 @@ the node extends it).
 | `PI_GATEWAY_RESERVED_SLOTS` | `1` | Of that total, slots kept free for your interactive turn (so 3 worker sessions by default, held from the start) |
 | `PI_GATEWAY_MAX_WAIT_MS` | `300000` | Retained for compatibility; a server-advertised wait is never shortened |
 | `PI_GATEWAY_JITTER_MS` | `250` | Release stagger window |
-| `PI_GATEWAY_MAX_RETRIES` | `8` | Gateway waits a standalone (non-mission) worker attempt honours; mission workers wait as long as the gateway asks |
+| `PI_GATEWAY_MAX_RETRIES` | `8` | Gateway waits a standalone worker attempt honours; planner/worker runs wait as long as the gateway asks |
 | `PI_GATEWAY_MAX_ELAPSED_MS` | `12h` | How long an interactive turn waits out transient infrastructure (ms or a duration such as `12h`) |
-| `PI_GATEWAY_RETRY_WINDOW` | `12h` | How long a mission keeps relaunching a task through a transient outage before pausing |
-| `PI_GATEWAY_MAX_BACKOFF` | `3m` | Cap between relaunches when no recovery probe is configured |
-| `PI_GATEWAY_HEALTH_URL` | *none* | Gateway base URL for the recovery probe (`/ready`, `/health`, `/v1/models`) |
-| `PI_GATEWAY_PROBE_INTERVAL` | `10000` | Recovery probe cadence (ms) |
-| `PI_GATEWAY_AUTO_RESUME` | `true` | Whether a paused mission resumes itself when the probe reports healthy |
-| `PI_GATEWAY_AUTO_RESUME_HORIZON` | *unbounded* | How long a paused mission keeps probing for recovery (set to give up and stay paused) |
-| `PI_GATEWAY_MAX_OUTAGE` | *none* | Opt-in: total outage after which a task FAILS (unset: an outage is waited out) |
 | `PI_GATEWAY_TELEMETRY` | `true` | Emit `[gateway-admission]` events on stderr |
 
 Pi's own retry (`.pi/settings.json` `retry`) is separate; the waits above do
@@ -403,13 +388,11 @@ Caps are opt-in, in `engineering.yaml`:
 ```yaml
 limits:
   worker_inactivity_ms: 3600000        # hung-worker window (default 1h)
-  # max_task_wall_clock_ms: 28800000   # opt-in per-task ceiling (unset = none)
 ```
 
 `PI_ENGINEERING_WORKER_INACTIVITY_MS` overrides the hung-worker window and
-`PI_ENGINEERING_WORKER_TIMEOUT_MS` sets an opt-in per-execution ceiling. The
-full inventory of time limits and their classification is in
-[`docs/mission-time-limits.md`](docs/mission-time-limits.md).
+`PI_ENGINEERING_WORKER_TIMEOUT_MS` sets an opt-in per-worker ceiling. See
+[`docs/worker-time-limits.md`](docs/worker-time-limits.md).
 
 ## Live working activity
 

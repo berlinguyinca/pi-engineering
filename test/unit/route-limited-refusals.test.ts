@@ -29,7 +29,6 @@ import {
   resolveRequestBodyBudgetConfig,
   streamWithinRequestBudget,
 } from "../../src/request/bodyBudget.ts";
-import { classifyInfraError } from "../../src/resilience/classify.ts";
 
 const ROUTE_413 =
   '413 {"error":{"type":"inferweave_backpressure","code":"request_too_large","scope":"route","retryable":false,' +
@@ -59,7 +58,6 @@ test("route 413: explained as a route limit with its size, final everywhere", ()
   assert.equal(isRetryableAssistantError({ stopReason: "error", errorMessage: described } as never), false);
   assert.equal(classifyError(new Error(ROUTE_413)).retryable, false);
   assert.notEqual(parseGatewayWait({ text: ROUTE_413 })?.retryable, true);
-  assert.equal(classifyInfraError(new Error(ROUTE_413)).retryable, false);
 });
 
 test("route 413 before any output: no gateway-wide cap is learned and nothing is resent", async () => {

@@ -9,12 +9,13 @@ import { type GithubSyncCliDeps, runGithubSyncCli } from "../../src/github/syncC
 import { linkIdFor } from "../../src/github/types.ts";
 import { Ledger } from "../../src/ledger/Ledger.ts";
 import { acquireFileLock } from "../../src/ledger/fileLock.ts";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
+import { OldMissions } from "../../src/missions/OldMissions.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 import { EngineeringRuntime } from "../../src/runtime/EngineeringRuntime.ts";
 import { FakeWorkerExecutor } from "../../src/workers/FakeWorkerExecutor.ts";
 import { makeFixtureRepo } from "../fixtures/make-fixture.ts";
 import { FakeGithubClient } from "../support/fakeGithubClient.ts";
+import { OldMissionLog, oldMission } from "../support/oldMissions.ts";
 
 const SHA1 = "1".repeat(40);
 const SHA2 = "2".repeat(40);
@@ -129,16 +130,9 @@ test("a link that cannot be written is reported, not assumed", async () => {
 
 test("the PR links of old missions can still be read", async () => {
   const backend = JsonlEventStore.inMemory();
-  const mission = MissionStore.open(backend).createMission({
-    title: "old",
-    goal: "g",
-    user_request: "g",
-    repository: ".",
-    base_ref: "main",
-    risk_profile: "low",
-    workflow_class: "engineering",
-  });
-  const id = mission.mission_id;
+  const log = new OldMissionLog();
+  const { mission_id: id } = oldMission(log, ".", "old");
+  await backend.appendAll(log.events);
   const subject = { kind: "task" as const, id: "t1" };
   const target = `pr:${PR}`;
   const linkId = linkIdFor(id, subject, target);
@@ -154,6 +148,6 @@ test("the PR links of old missions can still be read", async () => {
   await event("github.link_recorded", { link });
   await event("github.link_corrected", { linkId, patch: { observed: { headSha: SHA2 } } });
   await event("github.gate_decided", { gate: { target } });
-  const [old] = MissionStore.open(backend).listGithubLinks(id);
+  const [old] = OldMissions.fromEvents(backend.all()).listGithubLinks();
   assert.equal(old?.observed.headSha, SHA2);
 });

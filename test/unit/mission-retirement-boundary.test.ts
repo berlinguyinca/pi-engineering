@@ -1,59 +1,23 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
 import test from "node:test";
 
-/**
- * Files outside `src/orchestration/` that still depend on the mission engine.
- *
- * Missions are being removed (MISSION-REMOVAL-PLAN.md). This list may only get
- * shorter: do not add to it. Delete an entry once its file no longer imports the engine.
- */
-const REMAINING_DEPENDANTS = [
-  "scripts/retirement-baseline-legacy.ts",
-  "src/index.ts",
-  "src/runtime/EngineeringRuntime.ts",
-  "src/runtime/continuityWiring.ts",
-  "src/runtime/host/durableMissionLookup.ts",
-  "src/runtime/maintenanceModel.ts",
-  "src/runtime/operatorModelPin.ts",
-];
-
 const ROOT = resolve(import.meta.dirname, "../..");
-const ENGINE = join(ROOT, "src", "orchestration") + sep;
+/** Built from parts, so that this file does not match itself. */
+const ENGINE = ["orchest", "ration"].join("");
 
-function sources(dir: string): string[] {
+function imports(dir: string): string[] {
   return readdirSync(join(ROOT, dir), { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile() && /\.(ts|mjs|js)$/.test(entry.name))
     .map((entry) => join(entry.parentPath, entry.name))
-    .filter((file) => !file.includes(`${sep}node_modules${sep}`));
+    .filter((file) => !file.includes(`${sep}node_modules${sep}`))
+    .filter((file) => new RegExp(`["'][./]+[^"']*/${ENGINE}/[^"']+\\.ts["']`).test(readFileSync(file, "utf8")))
+    .map((file) => relative(ROOT, file));
 }
 
-/** Relative module specifiers in static imports, re-exports, `import()` calls and import types. */
-function relativeSpecifiers(text: string): string[] {
-  return [...text.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.[^"']+)["']/g)].map((match) => match[1] as string);
-}
-
-test("no new code depends on the mission engine", () => {
-  const dependants = ["src", "extensions", "scripts"]
-    .flatMap(sources)
-    .filter((file) => !file.startsWith(ENGINE))
-    .filter((file) =>
-      relativeSpecifiers(readFileSync(file, "utf8")).some((spec) => resolve(dirname(file), spec).startsWith(ENGINE)),
-    )
-    .map((file) => relative(ROOT, file).split(sep).join("/"))
-    .sort();
-  assert.deepEqual(dependants, [...REMAINING_DEPENDANTS].sort());
-});
-
-test("the scan sees every form of import", () => {
-  const text = [
-    'import { a } from "./a.ts";',
-    'export * from "./b.ts";',
-    'import "./c.ts";',
-    'const d = await import("./d.ts");',
-    'type E = import("./e.ts").E;',
-    'import fs from "node:fs";',
-  ].join("\n");
-  assert.deepEqual(relativeSpecifiers(text), ["./a.ts", "./b.ts", "./c.ts", "./d.ts", "./e.ts"]);
+/** Missions are gone (MISSION-REMOVAL-PLAN.md); `src/missions/` only reads the ones earlier versions ran. */
+test("the mission engine is gone and nothing imports it", () => {
+  assert.equal(existsSync(join(ROOT, "src", ENGINE)), false);
+  assert.deepEqual(["src", "extensions", "scripts", "test"].flatMap(imports), []);
 });

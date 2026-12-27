@@ -10,9 +10,7 @@
  * any of them.
  */
 /**
- * Who is asking. `fencingToken` is the mission lease's token
- * (`MissionLease.fencingToken`, src/orchestration/ownership.ts): it only grows,
- * so a call from a superseded owner carries a lower one and is refused.
+ * Who is asking. `fencingToken` is the owner's lease token: it only grows, so a call from a superseded owner carries a lower one and is refused.
  */
 export interface AutoSpecOwner {
   readonly ownerId: string;

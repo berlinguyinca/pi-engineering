@@ -75,8 +75,10 @@ pi-engineering missions why <id>    # how it ended, and what blocked it
 ```
 
 An old mission that says `EXECUTING` was never finished;
-nothing is running it. The remaining steps are in the
-[removal plan](specs/pi-engineering-missionless-fabric-20261028-v1/MISSION-REMOVAL-PLAN.md).
+nothing is running it. Add `--json` for scripts. `missions list` exits 1 if a store could
+not be read, and `--store <repo>/.pi-eng` reads an old `orchestration.jsonl` directly. If a
+runtime has already imported that file, the command says so: later missions are not in it.
+Nothing here changes a mission.
 
 ### Approving a plan before workers start
 
@@ -108,125 +110,21 @@ stricter.
 ### worker_result guard, nudge and wrap-up
 
 - **No-change guard.** A mutating worker (implementer, debugger, test-generator,
-  clean-room-challenger) in a mission worktree cannot report `completed` over an
+  clean-room-challenger) in an isolated worktree cannot report `completed` over an
   untouched worktree: `worker_result` returns an error ("no changes vs base:
   commit your work or report blocked/partial with a reason") and the session
   keeps going. Only tracked changes and commits past the worktree's actual fork
-  base (the mission base, or a repair/recovery candidate tip) count; untracked
+  base (the run's base, or a repair candidate tip) count; untracked
   files alone do not. `blocked`, `partial` and `failed` reports are accepted as
-  given. A `partial` report (`details.done` lists finished deliverables) is a
-  resumable checkpoint: the broker keeps its commits, checkpoints the done
-  deliverables, settles the execution like a wall-clock timeout and recovery
-  re-plans only the remaining deliverables, with no retry attempt spent.
+  given.
   Read-only roles are unaffected.
 - **In-session nudge.** If a session ends without calling `worker_result`, the
   worker (or reviewer, with `review_result`) gets exactly one more turn in the
   same session ("Call worker_result now ..."). It counts as the same attempt; if it is ignored the run settles as the
   usual no-result failure.
-- **Wrap-up.** When a task has an opt-in wall-clock budget
-  (`limits.max_task_wall_clock_ms` or a task's `execution_budget_ms`), the worker
-  gets one wrap-up turn at 75% of it so a timeout leaves a resumable partial
-  result, and every 20th `bash` / `claim_deliverable` result carries a
-  "Time budget: ... elapsed, ... remaining." line (override the interval with
-  `PI_ENGINEERING_BUDGET_NOTICE_EVERY`). Standalone runs without an owner signal
+- **Wrap-up.** Standalone runs without an owner signal
   that set `timeoutMs` explicitly get a silence wrap-up turn after 75% of it.
-  With no budget and no explicit `timeoutMs` (the default) nothing is injected.
-
-### When a worker reaches a configured wall-clock limit
-
-A mutating worker runs in a fresh isolated worktree. A task has no wall-clock
-limit by default (see [Mission time limits](mission-time-limits.md)). When an
-operator configured one (`limits.max_task_wall_clock_ms`, or a task's explicit
-`execution_budget_ms`, including the 30-minute budget persisted on tasks created
-before limits became opt-in), the worker may reach it without committing. If
-its activity shows build commands (cargo, npm, gradle, ...), the mission's
-failure reason and a `major` `execution_budget` finding say how much of the run
-went to building. Two examples:
-
-- "probable cold build in an isolated worktree: the worker spent 20m 0s of the
-  30m 0s run in 12 build command(s) (cargo x12), 1 still running at the
-  deadline, and made no commit"
-- "... builds took the smaller part of the budget, so most of it went to other
-  work (model turns, other commands)"
-
-The runtime records only which build tool a command used and how long it ran,
-never the command itself. The "cold build" wording appears only when builds
-took most of the run.
-
-A fresh worktree has no `target/`. Do not point every worker at one shared
-`CARGO_TARGET_DIR`, for example by exporting it in the shell that starts pi.
-Cargo identifies a workspace crate by its path relative to the workspace root
-and decides freshness by mtime. Two worktrees sharing a target directory
-therefore share artifacts for the repository's own crates. A worktree whose
-sources are older than another worktree's last build reuses that build, so one
-worker's tests run against another worker's code. Node needs no setup: the
-repository's `node_modules` is symlinked into each worktree.
-
-### Workspace scope
-
-A mission may write only to the repositories it was clearly asked to change.
-State the scope with directive lines. They take priority over everything else
-in the request:
-
-```text
-writable: /home/me/src/service, /home/me/src/client
-read-only: /home/me/src/shared-lib
-Port the retry logic from shared-lib into both apps.
-```
-
-Recognized keys (case-insensitive; also as list items, inside a fenced block,
-or as `do not modify:` followed by a list): `writable:`, `write:`, `target:`,
-`targets:` grant write; `read-only:`, `readonly:`, `read only:`,
-`reference:`, `references:`, `do not modify:` grant read only. If any
-`writable:`/`target:` line is present, no other path is writable. A path that
-is named both writable and read-only is refused. So is a writable root that
-contains a read-only path, because a writable root cannot have a read-only
-hole inside it.
-
-Without directives the request text is read conservatively:
-
-- A path is writable only if a change verb (fix, add, implement, update,
-  install, refactor, port, …) is aimed at it and no restriction applies to it.
-  If exactly one path is named and nothing restricts it, it is the target
-  even without a verb.
-- **Strong** restriction words make every path in their sentence (and in a
-  list whose intro or header uses them) read-only: do not, don't, never,
-  must not, avoid, skip, ignore, exclude, except, leave … alone, untouched,
-  unchanged, must stay/remain, keep … as is, hands off, off-limits,
-  read-only, refrain, forbidden, not allowed, reference, for context.
-  There are three narrow exceptions:
-  - In `Fix /a, but don't touch /b`, /a stays writable. The restriction sits
-    in its own clause (split on `,` `;` `but` `and` `except`) and that clause
-    names its own path.
-  - With exactly one path named, a restriction about something else leaves
-    it writable. Examples: "do not change the public API", "don't touch the
-    CI config". A pronoun or repository noun ("do not modify it", "the
-    repository") does not get this exception.
-  - Result clauses are outcomes, not exclusions: "so it no longer crashes",
-    "so that it does not leak", "to not use".
-- **Weak** words restrict a path only when they sit right before it (or a
-  negation right after it): no, not, nothing, none, without, `n't`, and the
-  reference words review, analyze, inspect, look at, compare, copy, mirror,
-  follow, port. `from /path` marks a source, so in
-  `Port the change from /r into /t`, /r is read-only and /t is writable.
-- A path that is read-only anywhere in the request is read-only everywhere,
-  and so is everything inside it. `Only change /a` makes every other named
-  path read-only.
-- The launch repository stays the default target when every named path is an
-  input or scratch location outside any repository (`~/Downloads`, `/tmp/…`,
-  a log file), or lies inside the launch repository. Naming another
-  repository, excluding the launch directory, an unexpandable path
-  (`$HOME/x`, `C:\x`, `~user/x`, an existing `../x` outside the launch
-  directory), or a restriction on "anything here" or "this repo" rules the
-  default out.
-- When a verb is aimed straight at a missing path, the request is refused.
-  This covers a typo, an uncloned repository, a near-miss of an existing
-  directory, or `~/x`. A protected path such as `/etc`, `~/.ssh` or `~/.pi`
-  is refused the same way.
-
-When the request does not grant write clearly, the mission is refused with a
-message that names the directive syntax. Adding one `writable:` line is the
-fix.
+  Without one (the default) nothing is injected.
 
 ### Switching the model planner/worker runs use
 
@@ -287,23 +185,6 @@ session back and forth. Set
 `PI_GATEWAY_ADVISED_MODEL_SWITCH=false` to only print the advice. A switch made
 this way is not an operator pin either; `/model` changes back.
 
-### Provider failures before any tool call
-
-An implementer execution that fails on the provider (connection error, timeout,
-5xx, a gateway capacity hold or alternate-route retry) before any tool call ran
-has no side effects, so it does not consume a task attempt. The mission parks in
-`WAITING_FOR_LLM`; its `nextAction` reads for example "waiting for provider: 3/20
-zero-tool-call retries (connection error); next probe at ...", and the task
-re-runs when the recovery probe allows. Unless you pinned a model, the next run
-may use another eligible model. A pinned model is waited on rather than
-switched (see "Switching the model planner/worker runs use" above).
-
-`PI_GATEWAY_MAX_ZERO_TOOL_RETRIES` (`max_zero_tool_retries`, default 20) is how
-many such relaunches a task gets at normal pacing. Past it the mission keeps
-waiting in `WAITING_FOR_LLM` and relaunches only on an authoritative healthy
-probe; it is never `BLOCKED` for this. Executions that ran tools count as
-attempts as before.
-
 ### Gateway recovery capacity checks
 
 For InferWeave, the recovery probe authenticates to the model catalogue and
@@ -324,24 +205,6 @@ proof of either free capacity or a model outage. An idle Go model may have no
 tracked admission row. Such answers do not establish automatic recovery and can
 leave a mission waiting until telemetry appears. Plain OpenAI-compatible
 providers retain their model-availability check without requiring InferWeave.
-
-For a legacy gateway without suitable admission telemetry, an operator can set
-`PI_GATEWAY_HEALTH_URL` to an explicitly chosen gateway base URL to use the
-existing HTTP readiness probe instead. This override proves only that the
-selected health endpoint responds; it does **not** measure queue headroom.
-
-### Reviewer tools and the candidate guard
-
-The reviewer gets `read`, `bash`, `repo_search` and `symbol` next to the evidence
-tools, and its prompt carries the diff, the validation result and the criteria IDs
-as untrusted data. Because `bash` is not sandboxed, every review attempt is guarded:
-the candidate worktree must still be at the recorded candidate commit with a clean
-tree, no new ignored files, unchanged `git for-each-ref`, and unchanged shared
-`hooks/` and `config`. On a violation the worktree is reset to the candidate
-(`git reset --hard`, `git clean -fd`, new ignored paths removed), the attempt fails as
-invalid output, and the review re-runs; changed refs or hooks are reported but not
-restored. Residual risk, accepted for now: writes outside the worktree and network
-access are not detected, since there is no read-only bash wrapper.
 
 ### Reviewer retries on a dead provider
 
@@ -589,10 +452,6 @@ and are listed with the gateway's own error text. Only an authentication or
 account-wide refusal stops a provider's refresh. In that case its configuration
 is left as it was.
 
-### Mission planning for non-trivial goals
-
-A mission whose goal implies more than one deliverable, names several paths, or runs past 30 words makes ONE planner call (role `planner`, strongest routed model, the planner/worker `PLANNER_PROMPT`) and gets a bounded task DAG: per-task `write_domains`, `relevant_files` and `verification` (handed to each worker as its context). Tasks run in parallel only when their write domains are disjoint; overlapping ones are serialized. Trivial goals keep the single task. A malformed or empty plan falls back to the single task and records a minor `mission_planner` finding. `PI_MISSION_PLANNER=on|off|auto` (default `auto`) forces or disables it. Task domains are pre-validated: absolute, `..`, `.git`, forbidden, read-only and out-of-manifest domains are dropped, and a task left with none falls back to the single task (the finding names the rejected domains). The call is bounded by `PI_MISSION_PLANNER_TIMEOUT_MS` (default 600000); a transient failure is retried once, then falls back with a finding saying transient.
-
 ## Subagent delegation (`subagent` tool)
 
 The runtime ships a `subagent` tool for delegating work to child `pi` processes with isolated context windows. It is vendored from the official `@earendil-works/pi-coding-agent` example (`examples/extensions/subagent/`, MIT) with governance patches — see `extensions/subagent/VENDORED.md` for the pinned version and patch list.
@@ -697,10 +556,9 @@ jq -r '.new[]' ~/.pi/pi-engineering/done-check.jsonl | sort | uniq -c | sort -rn
 
 ## Concurrency caps, cooldown scope and stall detection
 
-- Scheduler caps use catalogue `active_limit` (or `x_active_limit`, else `slots`) only when the backend supplies an authoritative provider/endpoint and model route. Requested model hints and pins are not proof of the eventual route. Unknown routes, including the default production path where routing happens after dispatch, use configured limits; provider-only observations become unknown if that name has described multiple endpoints. Zero capacity blocks automatically limited model tasks, but does not block local process/validation/integration tasks. Explicit `PI_ENGINEERING_MAX_PER_ROLE` and `PI_ENGINEERING_MAX_AGENTS` settings remain authoritative. The separate process-wide admission controller retains its configured concurrency and reserved slot policy, with `PI_GATEWAY_MAX_CONCURRENCY` taking precedence over catalogue-derived capacity.
+- The process-wide admission controller keeps its configured concurrency and reserved slot. `PI_GATEWAY_MAX_CONCURRENCY` takes precedence over capacity derived from the catalogue.
 - A 429 cools down only the model (or route) it named. It parks the whole process only when the gateway says `scope: "global"` or `"caller"`, or when the refusal names no model.
 - A model turn that streams no first token for `PI_GATEWAY_FIRST_TOKEN_STALL_MS` (default 15 minutes), or then goes `PI_GATEWAY_STREAM_STALL_MS` (default 5 minutes; `0` disables) between tokens, ends as a transient stream failure, so resume and retry accounting apply. A slow turn that keeps streaming never stalls. The 60 minute worker-inactivity watchdog remains for long-running tool commands.
-- The scheduler pass loop is event-driven: it wakes when a task settles and otherwise ticks once a second.
 
 ## Worker transcripts and runtime log caps
 
@@ -738,7 +596,7 @@ The worktree janitor must leave `transcripts/` alone; nothing deletes rotated tr
 (resource, holder); repeats are counted and a `lease.contended_summary` line
 carries the counters every `PI_RUNTIME_CONTENTION_SUMMARY_MS` (default 5 min).
 
-## Context budget for mission workers
+## Context budget for workers
 
 A worker's context budget is the smaller of its role's budget (`ROLE_BUDGETS`,
 `hardMaxTokens`) and 70% of the context window of the model it was routed to, so
@@ -750,7 +608,7 @@ is shown. The budget is passed to the session as `maxContextTokens` and recorded
 as `details.context_budget` (`tokens`, `roleTokens`, `contextWindow`,
 `limitedBy`) on the worker result.
 
-Mission worker sessions compact at 60% of that budget, keeping the recent window
+Worker sessions compact at 60% of that budget, keeping the recent window
 the per-model compaction tuning computes (bounded to half the trigger on small
 windows); the summary request is sent thinking-off like every worker request.
 Operator (interactive) sessions are unchanged.
@@ -763,13 +621,10 @@ A provider error that says the prompt does not fit the context (HTTP 400
 available context size", `context_length_exceeded`) is **not retryable**. The
 worker compacts its prompt once and retries the turn once in a fresh session; if
 that overflows too, the run fails with the structured error `context_overflow`.
-Recovery classifies it as `TASK_BUDGET_EXHAUSTED` and plans
-`CHECKPOINT_SPLIT_AND_REPLACE` (split the task into smaller ones) instead of
-replaying it.
 
-## Thinking off for mission roles
+## Thinking off for worker roles
 
-Mission implementers, reviewers and repair workers send thinking off on every
+Implementers, reviewers and repair workers send thinking off on every
 request, whatever the output allowance: `chat_template_kwargs.enable_thinking: false` (plus `reasoning_effort: "none"`
 only for models with `compat.supportsReasoningEffort`; the InferWeave node
 rejects unknown top-level fields). Hidden reasoning costs 8-13k
@@ -1015,25 +870,21 @@ autospec:
 - **Quality law**: the profile's Constitution `quality_gates` are listed in the finalization
   output as "not verified".
 
-## Mission worker tools
+## Worker tools
 
-Mission implementer and repair workers get `read`, `edit`, `write`, `bash`,
+Implementer and repair workers get `read`, `edit`, `write`, `bash`,
 `repo_search` and `tests_for`. `read` prefixes every line with its line number.
 `edit` first tries Pi's exact match; if that misses, it retries with
 whitespace-normalised matching (trailing whitespace, indentation width, CRLF)
 and applies the edit when exactly one place matches, re-indenting the
 replacement to the file. When nothing or several places match, the error quotes
 the closest candidate lines with line numbers. Implementers have no ledger,
-artifact or `checkpoint_progress` tools: they commit when a step is done, and
-the broker harvests uncommitted work and derives the checkpoint from the branch.
+artifact or `checkpoint_progress` tools: they commit when a step is done.
 Scouts and reviewers keep their read-only semantic tools.
 
-## Repair rounds and the degeneration guard
+## Worker degeneration guard
 
-- One repair contract per round: all open blocking findings go to a single repair implementer task whose objective lists every finding (id, severity, file:line, summary, suggestion). Each finding is still resolved or left open individually after the round. The round limit is unchanged (`maxRepairRounds`, default 2).
-- `blocker`, `critical`, `blocking` and `high` findings block completion, except that a `high` `missing_tests` or `spec_gaps` finding is recorded on the mission as non-blocking (`major`, still visible). A `request_changes` verdict with only non-blocking findings still starts a repair round. Each finding is resolved by the next review: one it still reports stays open and is re-sent, without a duplicate row.
-- A failed integration is re-merged onto the current base up to twice before the mission stops; no LLM repair task is created for a merge conflict or infrastructure failure. Gates that ran and failed on the candidate (validation, review, or integration checks classified VALIDATION_FAILED) become a code-repair task.
-- Worker degeneration guard defaults are 2000 narration tokens before the first action and 4000 tokens without progress (`PI_GUARD_MAX_NARRATION_TOKENS`, `PI_GUARD_MAX_REASONING_TOKENS`). The first trip steers inside the same session with a short corrective turn; only a second trip restarts a fresh session. Reviewer sessions no longer receive the Tool Transition Rule.
+The defaults are 2000 narration tokens before the first action and 4000 tokens without progress (`PI_GUARD_MAX_NARRATION_TOKENS`, `PI_GUARD_MAX_REASONING_TOKENS`). The first trip steers inside the same session with a short corrective turn; only a second trip restarts a fresh session. Reviewer sessions no longer receive the Tool Transition Rule.
 
 ## Tool-call guard
 
@@ -1459,8 +1310,6 @@ never turns a cache into a stampede.
 | --- | --- | --- | --- |
 | `PI_ENG_HEALTH_TTL_MS` | 30000 | 1000 | cached gateway model readiness (`src/models/health.ts`) |
 | `PI_ENG_WORKSPACE_TTL_MS` | 30000 | 1000 | panel workspace/branch cache (`src/panel/feeders/WorkspaceFeeder.ts`) |
-| `PI_ENG_STORAGE_PROBE_MS` | 30000 | 1000 | recovery probe cadence while paused on disk pressure (`src/resilience/storagePressure.ts`) |
-| `PI_ENG_SNAPSHOT_PUBLISH_MS` | 750 | 50 | minimum interval between internal live-view snapshot publications (`src/runtime/EngineeringRuntime.ts`) |
 
 The helper is `envTtlMs` (`src/core/envKnob.ts`); a knob's floor is chosen per
 cadence, because a snapshot interval and a health probe are not nervous at the
@@ -1468,7 +1317,7 @@ same rate. Fractional input floors down.
 
 ## Verification commands
 
-`/verify` and the mission validators run the repository's own checks. npm
+`/verify` and planner/worker validation run the repository's own checks. npm
 `typecheck`/`check`, `test` and `build` scripts win when declared (npm's
 `no test specified` placeholder does not count); otherwise the root's
 `Cargo.toml`, `go.mod`, pytest configuration or `Makefile` decide, also in a
@@ -1484,78 +1333,11 @@ run` when `cargo nextest --version` succeeds (otherwise `cargo test --lib --bins
 doctests. The test stages run under the progress watchdog; nextest's
 `PASS`/`FAIL`/`SKIP` lines count as test progress.
 
-### Failures that were already red on the base
-
-Integration and validation judge a candidate by the failures it introduces. When
-a candidate's checks fail, the same profile is run once on the commit the
-candidate was built on (a temporary worktree, never the shared checkout) and
-the result is cached per (base SHA, profile hash) under the repository's
-`pi-engineering-baselines` git directory, so it runs once per base, not once per
-round. A failure is identified per test name (`test:<stage> » <name>`) when the
-stage output yields node:test TAP/spec names, otherwise per stage
-(`stage:<name>`, the command exited non-zero). A candidate whose failing ids
-all also fail on the base passes with a warning and structured
-`inheritedFailures`; any other failing id is new and fails the run. Flaky base
-failures are never forgiven: the base is run `PI_ENGINEERING_BASELINE_RUNS`
-times (default 2) through every stage, and a failure must occur in all of them.
-A failing stage must also end as it did on the base (same exit code, not hung),
-and a run that failed with no identifiable failure blocks. A bare test name is
-not qualified by its file, so the same name failing in two files collides. The
-base run is bounded by `PI_ENGINEERING_BASELINE_TIMEOUT_MS` (default 20
-minutes); a timed-out or environment-failed run is not cached. A candidate that
-stopped at an inherited failing stage is re-run through its later stages before
-it is judged. If the baseline cannot be computed (base commit
-unavailable, different profile, uncommitted changes) the run is judged without
-one and says so in its warnings. An integration run whose checks ran and failed
-is classified `VALIDATION_FAILED` (a code repair); `MERGE_CONFLICT` is reserved
-for an actual merge conflict.
-
-### Promotion through the merge queue
-
-A mission's candidate reaches the shared checkout only through the SHA-fenced
-merge queue (`src/merge/MergeQueue.ts`), which the broker builds once per
-repository and target branch. Promotion needs passing validation (a clean
-failure-baseline verdict) and an approving review for the exact candidate SHA.
-The entry is bound to that reviewed SHA and to the base it was validated on: a
-candidate branch or target that moved is never merged, required checks that
-fail or are pending block (none are configured unless a host supplies them, so
-GitHub is never required), and the queue reports `MERGE_QUEUED`, `MERGING`,
-`MERGED`. A same-model review (`same_model_reduced`) blocks promotion when a
-reviewer of another model family was available or
-`PI_ENGINEERING_REQUIRE_INDEPENDENT_REVIEW=1` is set; otherwise the mission
-promotes and records one `review_independence` warning. A queue rejection (stale
-base, conflict, failing checks) moves the mission to `REPAIRING` and retries; the
-third rejection in one resumption leaves it `BLOCKED` with a durable stop. A
-repair round re-enters the queue; it does not rebase the candidate onto a moved
-target, so a stale base ends `BLOCKED` for the operator to rebase and resume. A
-restart while `MERGING` finishes the committed promotion instead of merging again.
-
 ### Verification result reuse
 
-The full suite runs once per candidate commit. Integration stores its passing
-result under `<git-common-dir>/pi-engineering-verify/`, keyed by the candidate
-SHA, the verification profile hash and (when a failure baseline applies) the
-base SHA; validation of the unchanged candidate reuses it instead of running the
-suite again. The validation evidence then carries `testSummary.reused: true` and
-`originalRunId`, a `verify.cache` activity notice is emitted, and the evidence
-stays bound to the exact candidate. An entry is never reused when the candidate
-SHA, base SHA, diff hash (an unset base is the explicit `no-base`), stage list
-or profile differ, when the environment fingerprint differs (node/npm/cargo/python
-versions resolved on PATH, `CI`, `NODE_ENV`, lockfile hashes, and the mtime of
-`node_modules`/`target`), or when the checkout has any tracked modification or
-untracked non-ignored file; failed results are never cached. Residual limit:
-ignored files outside those dependency directories are not seen. Entries older
-than 7 days or beyond 200 are pruned on write, with stale `.tmp`/`.lock` files.
-Concurrent processes asking for the same key compute it once (cross-process
-lock). When validation is a reuse, the review runs alongside it instead of
-waiting, starting only once validation has confirmed the reuse; if the entry
-vanished and validation really runs, the review waits for it.
-
-A finer, per-stage layer exists as a library (`src/verify/testResultCache.ts`,
-#149) and is not consulted by the verifier yet: a stage's passing result is
-reusable only when the source tree (content, including uncommitted changes), the
-lockfiles, the toolchain versions, the stage command, an explicit environment
-allowlist and the base SHA all match. A failed result is never stored.
+`src/verify/testResultCache.ts` can reuse a stage's passing result, but the verifier does not use it yet. A result
+is reusable only when the source tree (uncommitted changes included), the lockfiles, the toolchain versions, the stage
+command, an explicit environment allowlist and the base SHA all match. A failed result is never stored.
 
 ## Verifiable roadmap completion
 
@@ -1890,14 +1672,6 @@ worktrees:
   a SQLite (WAL) session registry with generation-fenced leases, and one
   orchestration namespace per git worktree (`worktrees/<worktree-id>/`,
   identified by git common dir + worktree root, never by directory name).
-- **Repository lease scope.** Implementer and repair workers run in their own
-  worktrees under lane (write-domain) coordination only, so several missions can
-  work on one repository at once. The exclusive per-repository lease is taken
-  only to integrate into the candidate and to promote into the shared checkout,
-  and is released right after. A lease held by another mission makes the task
-  wait (the mission snapshot's next action names the holder mission) instead of
-  blocking it; cross-session custody waits back off from 250 ms up to the 5 s
-  poll interval within the same 10 minute ceiling.
 - **Per-session writers.** Each session appends only to its own stream
   (`events/<session-id>.jsonl`); readers see one merged history. There is no
   shared writer lock to contend on, so a second session never disables
@@ -1907,8 +1681,8 @@ worktrees:
   files it touches) and rebinds transactionally when you move to another one.
 - **Self-healing.** Crashed sessions (SIGKILL, OOM, reboot) are detected from
   PID + process start time + boot id at the next start; their ownership is
-  reclaimed, a torn final record is quarantined and truncated (valid history is
-  kept), and their missions are adopted by a live session. Stale or garbage lock
+  reclaimed, and a torn final record is quarantined and truncated (valid history is
+  kept). Stale or garbage lock
   metadata is quarantined, never fatal.
 - **Legacy stores** (`.pi-eng/orchestration.jsonl`) are imported automatically
   and left untouched.
@@ -2001,22 +1775,13 @@ A worker receives the builtin and semantic tools explicitly named in its request
 allowlist, plus its executor-owned terminal result tool. Supplying tools to the
 executor makes them available for selection; it does not grant them to every
 role. Custom callers must explicitly name safe retrieval tools they need, such as
-`ledger_read`, `artifact_read`, `repo_search`, `symbol`, and `tests_for`. Nested
-`mission` execution, `ledger_claim` and `ledger_evidence` are not implicitly granted
+`ledger_read`, `artifact_read`, `repo_search`, `symbol`, and `tests_for`. The
+`ledger_claim` and `ledger_evidence` tools are not implicitly granted
 to reviewers or scouts.
 
 An explicit model-routing refusal stops planner-worker dispatch for every role;
 it cannot silently select the worker's default model. Standalone hosts with no
 routing information can still use their configured worker default.
-
-A named mission wait protects its own condition. It cannot hide a separately
-running worker that has exceeded its meaningful-progress stall threshold.
-Worker-specific queue/model waits must be recorded on that worker, rather than
-represented only as a mission-level wait. The supervisor still debounces stall
-recovery and preserves existing opt-in deadline policy: this change adds no
-mission wall-clock limit. The observability spec's universal wait-deadline wording
-remains a policy discrepancy; default recovery waits currently end when their
-condition changes or the operator cancels.
 
 ## Real-model smoke tests
 
@@ -2148,11 +1913,6 @@ steering), so in practice the digest check guards nothing that is applied yet; i
 sending it on the other actions cannot be trusted by accident. Herdr's `fence` is an opaque hash Pi cannot recompute:
 it is compared only where a runtime supplies a fence for the target (none does today) and is always recorded in the
 at-most-once ledger.
-
-External web consumers receive additive `waitingSince`, `lastOutputAt`,
-`currentActivityStartedAt` and worker timing fields in the mission snapshot. They should derive
-elapsed times from these timestamps locally. This package does not control the separate web
-plugin's redraw loop; the runtime does not rewrite snapshots every second just to animate a timer.
 
 ## Vision delegation for text-only models
 

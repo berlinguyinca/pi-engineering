@@ -18,7 +18,6 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { ROLE_BUDGETS } from "../../src/core/types.ts";
 import { resolveGatewayConfig } from "../../src/gateway/config.ts";
-import { FailureClassifier, RecoveryPlanner } from "../../src/orchestration/recovery.ts";
 import { setTelemetrySink } from "../../src/telemetry/sink.ts";
 import { PiWorkerExecutor } from "../../src/workers/PiWorkerExecutor.ts";
 
@@ -254,16 +253,6 @@ test("overflow: a context-length 400 compacts once, retries once, then fails wit
       assert.equal(run.error, "context_overflow");
       assert.match(run.result.summary, /^context_overflow:/);
       assert.equal(run.result.details?.context_overflow, true);
-
-      // Recovery treats it as a task that cannot fit: split, never replay.
-      const classification = new FailureClassifier().classify({
-        missionId: "MSN-ctx",
-        taskId: "TSK-ctx",
-        executionId: "EXE-ctx",
-        summary: run.result.summary,
-      });
-      assert.equal(classification.category, "TASK_BUDGET_EXHAUSTED");
-      assert.equal(RecoveryPlanner.defaultAction(classification.category), "CHECKPOINT_SPLIT_AND_REPLACE");
     },
   );
   const turns = seen.filter((s) => !s.summarization).length;

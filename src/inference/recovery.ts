@@ -197,7 +197,7 @@ function waitOrExhaust(
     };
   }
   // The per-model attempt budget is spent. The mission scheduler's existing
-  // time-based outage machinery (PI_GATEWAY_RETRY_WINDOW + recovery probe)
+  // time-based outage machinery
   // takes over the wait — the request is NEVER failed on a transient.
   return {
     kind: "wait_capacity",
@@ -381,7 +381,7 @@ export class ExecutedActionTracker {
 // ─── The ladder executor ─────────────────────────────────────────────────────
 
 const DEFAULT_PROBE_INTERVAL_MS = 10_000;
-const DEFAULT_CAPACITY_WAIT_MAX_MS = 12 * 3_600_000; // mirrors PI_GATEWAY_RETRY_WINDOW default
+const DEFAULT_CAPACITY_WAIT_MAX_MS = 12 * 3_600_000;
 
 /** Mutable per-run state; retries touch ONLY the failed invocation. */
 interface LadderState {

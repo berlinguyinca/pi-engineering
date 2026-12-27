@@ -1,17 +1,15 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { WorkspaceManifest } from "../../src/core/workTypes.ts";
-import { CheckpointManager } from "../../src/orchestration/checkpoints.ts";
-import { buildCandidateEvidenceIdentity, hashCandidateEvidenceIdentity } from "../../src/orchestration/evidence.ts";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
+import { LedgerPlanStore } from "../../src/plan/ledgerPlanStore.ts";
 import { WorkGraph } from "../../src/platform/WorkGraph.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 import { EnvelopeStore } from "../../src/runtime/herdr/envelopeStore.ts";
 import { loadLineageEmitter } from "../../src/runtime/herdr/lineageConfig.ts";
+import { LineageAttempt } from "../support/lineageAttempt.ts";
 import { type FakePlannotator, makeFakePlannotator } from "./support/fakePlannotator.ts";
 import { Plane, eventually } from "./support/plane.ts";
 /**
@@ -19,8 +17,8 @@ import { Plane, eventually } from "./support/plane.ts";
  * "risk-based plan, skipped or approved Plannotator, worker spawn, review, evidence and Herdr graph."
  *
  * Real pieces: the `scripts/pi-engineering.ts plan` CLI as a child process (clean environment, network/subprocess guard
- * preloaded), Pi's real HerdrPlannotatorTransport driving a FAKE bridge script, the real MissionStore/CheckpointManager/
- * WorkGraph lineage hooks, the real YAML-configured emitter (loadLineageEmitter) and a REAL Herdr control-plane process.
+ * preloaded), Pi's real HerdrPlannotatorTransport driving a FAKE bridge script, the real lineage emitter and
+ * WorkGraph hooks, the real YAML-configured emitter (loadLineageEmitter) and a REAL Herdr control-plane process.
  * Nothing here calls AutoSpec, GitHub or a model.
  */
 import { scratch } from "./support/scratch.ts";
@@ -252,13 +250,11 @@ describe("scenario 1 / plan gate (real CLI, no Herdr, no AutoSpec, no network)",
     );
     assert.equal(ok.code, 0, ok.stderr);
     assert.equal(ok.json.mode, "skip");
-    const backend = await JsonlEventStore.open(join(w.store, "orchestration.jsonl"));
-    const store = MissionStore.open(backend);
+    const store = await LedgerPlanStore.open(w.store);
     const policies = store.listPlanPolicies(ok.json.missionId);
     assert.equal(policies.at(-1)?.source, "override");
     assert.equal(policies.at(-1)?.overrideReason, "offline hotfix");
     assert.equal(store.listPlanDecisions(ok.json.missionId).at(-1)?.planDigest, ok.json.planDigest);
-    backend.close();
   });
 });
 
@@ -275,21 +271,6 @@ function writeAgentDir(agentDir: string, o: { url: string; key: string; roomId: 
   );
 }
 
-function manifest(missionId: string): WorkspaceManifest {
-  return {
-    manifestId: "WM-s1",
-    missionId,
-    generation: 1,
-    authorizedRoots: [{ canonicalPath: "/repo", source: "existing_manifest", access: "write" }],
-    repositories: [
-      { repoId: "repo-1", canonicalRoot: "/repo", baseRef: "main", baseSha: "base-a", writableDomains: ["**"] },
-    ],
-    dependencyEdges: [],
-    hash: "manifest-s1",
-    createdAt: new Date().toISOString(),
-  };
-}
-
 const SHA = "c".repeat(40);
 
 describe("scenario 1 / worker spawn, review evidence and the Herdr graph (real plane)", () => {
@@ -297,10 +278,8 @@ describe("scenario 1 / worker spawn, review evidence and the Herdr graph (real p
   let roomId: string;
   let mission = "";
   let ws: ReturnType<typeof workdir>;
-  let store: MissionStore;
-  let backend: JsonlEventStore;
   let envDir: string;
-  const taskIds = { lead: "TSK-s1-lead", impl: "TSK-s1-impl", review: "TSK-s1-review" };
+  const taskIds = { lead: "TSK-s1-lead", impl: "TSK-s1-impl" };
 
   before(async () => {
     plane = await Plane.start({
@@ -317,53 +296,20 @@ describe("scenario 1 / worker spawn, review evidence and the Herdr graph (real p
     mission = r.json.missionId;
     planRun = r;
     envDir = join(ws.cwd, "envelopes");
-    backend = await JsonlEventStore.open(join(ws.store, "orchestration.jsonl"));
-    store = MissionStore.open(backend);
     const emitter = await loadLineageEmitter({ agentDir: ws.agentDir, envelopeDir: envDir });
     assert.ok(emitter, "the YAML herdr: block must yield a lineage emitter");
-    store.setLineage(emitter);
     emitterRef = emitter;
-    store.bindWorkspaceManifest(manifest(mission));
   });
   after(async () => {
-    backend?.close();
     await plane?.stop();
   });
   let planRun: PlanRun;
   let emitterRef: NonNullable<Awaited<ReturnType<typeof loadLineageEmitter>>>;
 
-  const task = (id: string, kind: "agent" | "review", role: string, extra: object = {}) =>
-    store.createTask({
-      task_id: id,
-      mission_id: mission,
-      kind,
-      role,
-      objective: `${role} work`,
-      repo_id: "repo-1",
-      acceptance_ids: kind === "review" ? ["AC-1"] : [],
-      deliverables: ["implementation"],
-      execution_budget_ms: 60_000,
-      checkpoint_policy: { activity_milestone: 1, before_deadline_ms: 1_000 },
-      candidate_generation: 0,
-      mission_generation: 0,
-      fencing_token: 0,
-      ...extra,
-    } as never);
-
   const read = (id: string, user: string) => plane.c("GET", `/graph/nodes/${encodeURIComponent(id)}`, { user });
 
-  it("spawns an implementer through the real createExecution path; the room member sees it, an outsider and a wrong id see the same 404", async () => {
-    task(taskIds.lead, "agent", "lead");
-    const ex = store.createExecution({
-      task_id: taskIds.lead,
-      mission_id: mission,
-      backend: "agent",
-      checkpoint_id: "TCP-s1",
-      repo_id: "repo-1",
-      base_sha: "base-a",
-    });
-    store.setExecutionStatus(ex.execution_id, "RUNNING", { session_id: "S1" });
-    await store.flush();
+  it("a reported worker reaches the room: the member sees it, an outsider and a wrong id see the same 404", async () => {
+    new LineageAttempt(emitterRef, { agent: taskIds.lead, attempt: "EXE-s1-lead", missionId: mission, role: "lead" });
     await emitterRef.idle();
     const seen = await eventually(async () => {
       const r = await read(`agent:${taskIds.lead}`, "alice");
@@ -376,43 +322,26 @@ describe("scenario 1 / worker spawn, review evidence and the Herdr graph (real p
     const missing = await read("agent:does-not-exist", "bob");
     assert.equal(outsider.status, 404);
     assert.deepEqual(outsider.body, missing.body);
-    const attempt = await read(`attempt:${ex.execution_id}`, "alice");
+    const attempt = await read("attempt:EXE-s1-lead", "alice");
     assert.equal(attempt.status, 200);
   });
 
   it("a checkpoint is evidence: an artifact PRODUCED by the attempt, bound to the exact commit; a new session rolls over without changing agent/attempt ids", async () => {
-    task(taskIds.impl, "agent", "implementer");
-    const ex = store.createExecution({
-      task_id: taskIds.impl,
-      mission_id: mission,
-      backend: "agent",
-      checkpoint_id: "TCP-impl",
-      repo_id: "repo-1",
-      base_sha: "base-a",
-    });
-    store.setExecutionStatus(ex.execution_id, "RUNNING", { session_id: "S-a" });
-    await new CheckpointManager({
-      store,
-      snapshot: async () => ({
-        candidateSha: SHA,
-        branch: "b",
-        worktree: "/wt",
-        committedChanges: ["src/a.ts"],
-        preservedUncommittedChanges: [],
-      }),
-    }).persist({ taskId: taskIds.impl, executionId: ex.execution_id, sessionId: "S-b" });
-    await store.flush();
+    const impl = new LineageAttempt(emitterRef, { agent: taskIds.impl, attempt: "EXE-s1-impl", missionId: mission });
+    impl.onSession("S-a");
+    impl.checkpoint("TCP-impl", SHA);
+    impl.onSession("S-b");
     await emitterRef.idle();
     await eventually(async () => (await read("artifact:TCP-impl", "alice")).status === 200, "checkpoint artifact");
     const hood = await plane.c(
       "GET",
-      `/graph/nodes/${encodeURIComponent(`attempt:${ex.execution_id}`)}/neighborhood?depth=1`,
+      `/graph/nodes/${encodeURIComponent("attempt:EXE-s1-impl")}/neighborhood?depth=1`,
       { user: "alice" },
     );
     const edges = (hood.body.edges ?? []).map((e: any) => [e.edge_type, e.from_id, e.to_id, e.attrs?.commit]);
     assert.deepEqual(
       edges.filter((e: any[]) => e[0] === "produced"),
-      [["produced", `attempt:${ex.execution_id}`, "artifact:TCP-impl", SHA]],
+      [["produced", "attempt:EXE-s1-impl", "artifact:TCP-impl", SHA]],
     );
     // rollover: S-a rolled_over, S-b running, agent id unchanged
     await eventually(
@@ -423,7 +352,7 @@ describe("scenario 1 / worker spawn, review evidence and the Herdr graph (real p
     assert.equal((await read(`agent:${taskIds.impl}`, "alice")).status, 200);
   });
 
-  it("spawn edges come only from REAL parent data: a WorkGraph parent->child worker has one, MissionStore executions (no recorded parent) have none", async () => {
+  it("spawn edges come only from REAL parent data: a WorkGraph parent->child worker has one, a worker without a recorded parent has none", async () => {
     const graph = WorkGraph.create(JsonlEventStore.inMemory());
     graph.setLineage(emitterRef);
     const lead = graph.createWorker({ projectId: "P-s1", role: "lead" });
@@ -439,7 +368,7 @@ describe("scenario 1 / worker spawn, review evidence and the Herdr graph (real p
         (e: any) => e.edge_type === "spawn" && e.from_id === `agent:${lead.id}` && e.to_id === `agent:${child.id}`,
       ),
     );
-    // the mission-store agents were not given a parent, so Herdr must not show one
+    // these agents were not given a parent, so Herdr must not show one
     const mhood = await plane.c(
       "GET",
       `/graph/nodes/${encodeURIComponent(`agent:${taskIds.impl}`)}/neighborhood?depth=2`,
@@ -450,127 +379,6 @@ describe("scenario 1 / worker spawn, review evidence and the Herdr graph (real p
       [],
       "no spawn edge may be guessed",
     );
-  });
-
-  it("review evidence exists in the Pi mission store (independent reviewer, candidate-bound); the reviewer WORKER reaches the graph", async () => {
-    const identity = buildCandidateEvidenceIdentity({
-      workspaceManifestHash: "manifest-s1",
-      missionGeneration: 0,
-      repoId: "repo-1",
-      baseSha: "base-a",
-      candidateSha: SHA,
-      diffHash: "diff-a",
-      acceptanceIds: ["AC-1"],
-      artifactHashes: ["sha256:artifact-a"],
-    });
-    store.addAcceptanceCriterion(mission, "reviewed against the criterion", undefined, "AC-1");
-    task(taskIds.review, "review", "independent-reviewer");
-    store.transitionTask(taskIds.review, "READY");
-    const ex = store.createExecution({
-      task_id: taskIds.review,
-      backend: "review",
-      mission_id: mission,
-      repo_id: "repo-1",
-      base_sha: "base-a",
-    });
-    store.transitionTask(taskIds.review, "RUNNING", "system", { assigned_execution_id: ex.execution_id });
-    store.setExecutionStatus(ex.execution_id, "RUNNING");
-    store.setExecutionStatus(ex.execution_id, "SUCCEEDED");
-    store.transitionTask(taskIds.review, "SUCCEEDED");
-    store.recordCandidate(mission, identity, "integration", { taskId: taskIds.review, executionId: ex.execution_id });
-    store.recordReviewEvidence({
-      evidenceId: "RE-s1",
-      missionId: mission,
-      taskId: taskIds.review,
-      executionId: ex.execution_id,
-      identity,
-      identityHash: hashCandidateEvidenceIdentity(identity),
-      reviewerSessionId: "review-session-1",
-      model: "model-a",
-      provider: "provider-a",
-      verdict: "approve",
-      independenceMode: "independent",
-      findings: [],
-      outputValid: true,
-      accessible: true,
-      acceptanceResults: [{ acceptanceId: "AC-1", status: "passed", detail: "reviewed against criterion" }],
-      recordedAt: new Date().toISOString(),
-    } as never);
-    // a review whose output was not valid gave no verdict: it must never be projected
-    task("TSK-s1-review-bad", "review", "independent-reviewer");
-    store.transitionTask("TSK-s1-review-bad", "READY");
-    const exInvalid = store.createExecution({
-      task_id: "TSK-s1-review-bad",
-      backend: "review",
-      mission_id: mission,
-      repo_id: "repo-1",
-      base_sha: "base-a",
-    });
-    store.transitionTask("TSK-s1-review-bad", "RUNNING", "system", { assigned_execution_id: exInvalid.execution_id });
-    store.setExecutionStatus(exInvalid.execution_id, "RUNNING");
-    store.setExecutionStatus(exInvalid.execution_id, "SUCCEEDED");
-    store.transitionTask("TSK-s1-review-bad", "SUCCEEDED");
-    store.recordCandidate(mission, identity, "integration", {
-      taskId: "TSK-s1-review-bad",
-      executionId: exInvalid.execution_id,
-    });
-    store.recordReviewEvidence({
-      evidenceId: "RE-s1-invalid",
-      missionId: mission,
-      taskId: "TSK-s1-review-bad",
-      executionId: exInvalid.execution_id,
-      identity,
-      identityHash: hashCandidateEvidenceIdentity(identity),
-      reviewerSessionId: "review-session-2",
-      model: "model-a",
-      provider: "provider-a",
-      verdict: "approve",
-      independenceMode: "independent",
-      findings: [],
-      outputValid: false,
-      accessible: true,
-      acceptanceResults: [],
-      recordedAt: new Date().toISOString(),
-    } as never);
-    await store.flush();
-    await emitterRef.idle();
-    const rec = store.listReviewEvidence(mission).filter((r) => r.evidenceId === "RE-s1");
-    assert.equal(rec.length, 1);
-    assert.equal(rec[0]?.verdict, "approve");
-    assert.equal(rec[0]?.identity.candidateSha, SHA);
-    await eventually(
-      async () => (await read(`agent:${taskIds.review}`, "alice")).status === 200,
-      "reviewer worker node",
-    );
-    assert.equal((await read(`agent:${taskIds.review}`, "alice")).body.node.state, "done");
-  });
-
-  it("the worker-review VERDICT reaches Herdr: a review node, a `reviewed` edge bound to the exact candidate commit, and a produced edge from the reviewing attempt", async () => {
-    const rn = await eventually(async () => {
-      const r = await read("review:RE-s1", "alice");
-      return r.status === 200 ? r : false;
-    }, "the review node");
-    assert.equal(rn.body.node.attrs.verdict, "approve");
-    assert.equal(rn.body.node.attrs.candidate_sha, SHA);
-    const hood = await eventually(async () => {
-      const h = await plane.c("GET", `/graph/nodes/${encodeURIComponent("review:RE-s1")}/neighborhood?depth=1`, {
-        user: "alice",
-      });
-      const ed = (h.body.edges ?? []).filter((e: any) => e.edge_type === "reviewed");
-      return ed.length ? h : false;
-    }, "the reviewed edge");
-    const reviewed = (hood.body.edges ?? []).filter((e: any) => e.edge_type === "reviewed");
-    assert.deepEqual(
-      reviewed.map((e: any) => [e.from_id, e.to_id]),
-      [["review:RE-s1", `commit:${SHA}`]],
-    );
-    assert.equal(reviewed[0].attrs.commit, SHA, "the edge is bound to the candidate commit");
-    const produced = (hood.body.edges ?? []).filter((e: any) => e.edge_type === "produced");
-    assert.equal(produced.length, 1, "the reviewing attempt produced the review");
-    // paired negative: a signed-in non-member sees nothing, and a request-changes style id that was never recorded is absent
-    assert.equal((await read("review:RE-s1", "bob")).status, 404);
-    assert.equal((await read("review:RE-never", "alice")).status, 404);
-    assert.equal((await read("review:RE-s1-invalid", "alice")).status, 404, "an invalid review is not a verdict");
   });
 
   it("the plan revision, digest and Plannotator decision reach Herdr FROM THE CLI: mission and plan nodes bound to the digest, a produced edge, and an approval as a reviewed edge on the same digest", async () => {
@@ -649,41 +457,12 @@ describe("scenario 1 / standalone survives the control plane being absent or dow
     });
     const r = await runPlan(["--store", w.store], LOW, w);
     assert.equal(r.code, 0, r.stderr);
-    const be = await JsonlEventStore.open(join(w.store, "orchestration.jsonl"));
-    const s = MissionStore.open(be);
     const env = join(w.cwd, "env");
     const em = await loadLineageEmitter({ agentDir: w.agentDir, envelopeDir: env });
     assert.ok(em);
-    s.setLineage(em);
-    s.bindWorkspaceManifest(manifest(r.json.missionId));
-    s.createTask({
-      task_id: "TSK-dead",
-      mission_id: r.json.missionId,
-      kind: "agent",
-      role: "implementer",
-      objective: "x",
-      repo_id: "repo-1",
-      acceptance_ids: [],
-      deliverables: ["implementation"],
-      execution_budget_ms: 60_000,
-      checkpoint_policy: { activity_milestone: 1, before_deadline_ms: 1_000 },
-      candidate_generation: 0,
-      mission_generation: 0,
-      fencing_token: 0,
-    } as never);
-    const ex = s.createExecution({
-      task_id: "TSK-dead",
-      mission_id: r.json.missionId,
-      backend: "agent",
-      repo_id: "repo-1",
-      base_sha: "base-a",
-    });
-    s.setExecutionStatus(ex.execution_id, "RUNNING", { session_id: "S-dead" });
-    await s.flush();
+    new LineageAttempt(em, { agent: "TSK-dead", attempt: "EXE-dead", missionId: r.json.missionId });
     await em.idle();
-    assert.equal(s.getExecution(ex.execution_id)?.status, "RUNNING", "mission state is authoritative and unaffected");
     const st = new EnvelopeStore({ dir: env });
     assert.ok((await st.outbox.pending()).length > 0, "undelivered lineage must be queued, not dropped");
-    be.close();
   });
 });

@@ -9,7 +9,6 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mock, test } from "node:test";
-import { resolveSteeringTarget } from "../../src/orchestration/steeringResolve.ts";
 import { SteeringReceiver, serverClockFrom } from "../../src/runtime/herdr/SteeringReceiver.ts";
 import {
   CLOCK_SKEW_ALLOWANCE_S,
@@ -152,22 +151,6 @@ test("a fence Pi can compare is compared", async () => {
   );
   assert.equal(moved?.outcome, "stale");
   assert.match(moved?.note ?? "", /fence/);
-});
-
-test("the runtime resolver supplies the mission's current plan digest", () => {
-  const store = {
-    getTask: (id: string) =>
-      id === "t1" ? { task_id: "t1", mission_id: "m1", status: "RUNNING" as const } : undefined,
-    getMission: (id: string) =>
-      id === "m1" ? { mission_id: "m1", status: "RUNNING", operator_paused_at: null } : undefined,
-    listPlanRevisions: (id: string) => (id === "m1" ? [{ planDigest: "old" }, { planDigest: "current" }] : []),
-  };
-  const t = resolveSteeringTarget(store as never, "task:t1");
-  assert.equal(t?.kind === "task" && t.digest, "current");
-  const m = resolveSteeringTarget(store as never, "mission:m1");
-  assert.equal(m?.kind === "mission" && m.digest, "current");
-  const noPlan = resolveSteeringTarget({ ...store, listPlanRevisions: () => [] } as never, "task:t1");
-  assert.equal(noPlan?.kind === "task" && noPlan.digest, null);
 });
 
 test("an interrupted request redelivered with a different fence is reported as such and never applied", async () => {

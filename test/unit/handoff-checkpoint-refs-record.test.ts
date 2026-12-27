@@ -12,16 +12,11 @@
  */
 
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
 import { attachCheckpointRefs, buildCheckpointRefs } from "../../src/runtime/host/handoffCheckpointRefs.ts";
 import type { HandoffRecord } from "../../src/runtime/host/handoffKinds.ts";
 import { validateHandoffRecord } from "../../src/runtime/host/handoffKinds.ts";
-import { SessionEventStore } from "../../src/runtime/isolation/SessionEventStore.ts";
 
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
@@ -96,28 +91,4 @@ test("validateHandoffRecord preserves a valid set and rejects a malformed one", 
 
   // A record with no reference set is still valid — old writers are not broken.
   assert.ok(validateHandoffRecord(baseRecord()).ok, "checkpointRefs stays optional");
-});
-
-/** The durable store round-trips the reference set, so a successor can verify it. */
-test("the store persists the reference set and replays it after reopen", async () => {
-  const root = await mkdtemp(join(tmpdir(), "pi-eng-458-"));
-  const eventsDir = join(root, "events");
-  const recoveryDir = join(root, "recovery");
-  const open = (sessionId: string) =>
-    MissionStore.open(SessionEventStore.open({ eventsDir, recoveryDir, sessionId, worktreeId: "wt" }));
-
-  const store = open("writer");
-  const stored = store.addHandoffRecordWithCheckpointRefs(baseRecord(), refsInput);
-  assert.equal(stored.checkpointRefs?.sourceSha, SHA_B);
-  await store.flush();
-
-  // A fresh session — the successor's view — reads back the same proof.
-  const reopened = open("successor");
-  const read = reopened.getHandoffRecord("ho-1");
-  assert.ok(read?.checkpointRefs, "the successor must be able to verify the checkpoint");
-  assert.equal(read.checkpointRefs.sourceSha, SHA_B);
-  assert.deepEqual(
-    read.checkpointRefs.artifacts.map((a) => a.sha256),
-    [H1, H2],
-  );
 });

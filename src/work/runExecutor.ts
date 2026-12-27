@@ -1,14 +1,9 @@
 /**
  * Generic run execution seam (Missionless Execution Fabric, Phase 3).
  *
- * Extracts the broker's worktree dispatch, role restrictions, and execution
- * handles behind an interface that accepts task/run identifiers and policy,
- * not `missionId`. The existing `ExecutionBroker` remains the Mission-side
- * implementation; a Ledger-side implementation can satisfy the same contract
- * without creating a Mission.
- *
- * This is a seam, not a rewrite: the broker keeps its Mission coupling for
- * now, but new code can depend on this interface and be tested independently.
+ * Worktree dispatch, role restrictions and execution handles behind an
+ * interface that accepts task/run identifiers and policy. `LedgerRunExecutor`
+ * implements it.
  */
 
 /** Backend kinds the broker dispatches to. */
@@ -93,8 +88,7 @@ export interface RunOutcome {
  * The generic run executor contract.
  *
  * Implementations dispatch work to a backend, manage worktree isolation,
- * track execution state, and produce outcomes. They do NOT know about
- * Missions, MissionStore, or Mission-specific lifecycle states.
+ * track execution state, and produce outcomes.
  */
 export interface RunExecutor {
   /**

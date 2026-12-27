@@ -7,10 +7,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { sameFamily as sameFamilyId } from "../../src/capability/modelRecord.ts";
 import { assertReviewerDistinct } from "../../src/cav/routing.ts";
-import type { WorkerResult } from "../../src/core/types.ts";
-import { type ModelRef, modelKey } from "../../src/lifecycle/types.ts";
-import { realBackends } from "../../src/orchestration/realBackends.ts";
-import type { WorkerExecutor, WorkerRequest, WorkerRun } from "../../src/workers/WorkerExecutor.ts";
 
 describe("sameFamily over real catalog ids", () => {
   const same: Array<[string, string]> = [
@@ -64,79 +60,5 @@ describe("assertReviewerDistinct compares families", () => {
   it("never accepts an id whose family is unknown", () => {
     assert.equal(assertReviewerDistinct("qwen3.8-27b", ""), false);
     assert.equal(assertReviewerDistinct("", "qwen3.8-27b"), false);
-  });
-});
-
-const completed = (summary: string): WorkerRun => ({
-  result: {
-    status: "completed",
-    summary,
-    claims: [],
-    evidence_refs: [],
-    new_hypotheses: [],
-    proposed_tasks: [],
-    details: {},
-  } satisfies WorkerResult,
-  usage: null,
-});
-
-const reviewed = (): WorkerRun => ({
-  ...completed("reviewed"),
-  structured: { verdict: "approve", findings: [], missingTests: [], specGaps: [], acceptanceResults: [] },
-});
-
-function backendsOver(pool: ModelRef[]) {
-  const seen: WorkerRequest[] = [];
-  const worker: WorkerExecutor = {
-    async run(req) {
-      seen.push({ ...req });
-      return req.role === "reviewer" ? reviewed() : completed("done");
-    },
-  };
-  const backends = realBackends({
-    worker,
-    verifier: {} as never,
-    artifacts: { readContentByUri: async () => undefined } as never,
-    git: null,
-    cwd: "/repo",
-    routeModel: async (_role, query) =>
-      pool.find((model) => !(query?.exclude ?? []).some((skip) => modelKey(skip) === modelKey(model))),
-  });
-  return { backends, seen };
-}
-
-const signal = () => new AbortController().signal;
-const ref = (id: string): ModelRef => ({ provider: "metabolomics", id });
-
-describe("reviewer selection by family", () => {
-  it("prefers a different family over a sibling of the implementer", async () => {
-    const { backends, seen } = backendsOver([ref("qwen3.8-27b"), ref("qwen3.8-flash-next"), ref("deepseek-v4-flash")]);
-    await backends.agent.runAgent({ role: "implementer", objective: "x", missionId: "MSN-1", signal: signal() });
-    const outcome = await backends.review.runReview({ objective: "review", missionId: "MSN-1", signal: signal() });
-    assert.equal(seen.at(-1)?.modelOverride?.id, "deepseek-v4-flash", "the sibling qwen model was passed over");
-    assert.equal(outcome.reviewEvidence?.model, "deepseek-v4-flash");
-    assert.equal(outcome.reviewEvidence?.independenceMode, "independent");
-  });
-
-  it("records same_model_reduced when only a sibling of the implementer's family is left", async () => {
-    const { backends } = backendsOver([ref("qwen3.8-27b"), ref("qwen3.8-flash-next")]);
-    await backends.agent.runAgent({ role: "implementer", objective: "x", missionId: "MSN-1", signal: signal() });
-    const outcome = await backends.review.runReview({ objective: "review", missionId: "MSN-1", signal: signal() });
-    assert.equal(outcome.reviewEvidence?.model, "qwen3.8-flash-next");
-    assert.equal(outcome.reviewEvidence?.independenceMode, "same_model_reduced");
-  });
-
-  it("never records a reviewer whose family is unknown as independent", async () => {
-    const { backends } = backendsOver([ref("qwen3.8-27b"), ref("-mystery")]);
-    await backends.agent.runAgent({ role: "implementer", objective: "x", missionId: "MSN-1", signal: signal() });
-    const outcome = await backends.review.runReview({ objective: "review", missionId: "MSN-1", signal: signal() });
-    assert.equal(outcome.reviewEvidence?.model, "-mystery");
-    assert.equal(outcome.reviewEvidence?.independenceMode, "same_model_reduced");
-  });
-
-  it("an unknown-family reviewer is not independent even when no producer is known", async () => {
-    const { backends } = backendsOver([ref("-mystery")]);
-    const outcome = await backends.review.runReview({ objective: "review", signal: signal() });
-    assert.equal(outcome.reviewEvidence?.independenceMode, "same_model_reduced");
   });
 });

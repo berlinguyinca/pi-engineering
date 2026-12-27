@@ -20,12 +20,10 @@ const run = promisify(execFile);
  * queue needs (spec gates 1-3). Only passes are stored; a failure is always
  * re-run, and a failed `put` also never replaces an earlier pass.
  *
- * This is the per-STAGE cache. `resultCache.ts` (#223) caches the whole-suite
- * verdict per candidate commit and stays as it is; the two are different keys
- * over different units.
+ * This is a per-STAGE cache: one entry per verification stage, not per suite.
  *
  * Residual limits, deliberately stated: ignored files are not part of the tree
- * hash (like `resultCache.ts`), and a stored `StageRun.artifactUri` points at the
+ * hash, and a stored `StageRun.artifactUri` points at the
  * artifact of the run that produced it, which the consumer must still resolve.
  */
 

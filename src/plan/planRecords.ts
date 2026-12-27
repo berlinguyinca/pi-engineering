@@ -86,7 +86,7 @@ export interface PlanDecisionRecord {
   decidedAt: string;
 }
 
-/** Append-only ledger of plan records. MissionStore implements it durably. */
+/** Append-only ledger of plan records. `LedgerPlanStore` implements it durably. */
 export interface PlanLedger {
   appendPlanRevision(record: PlanRevisionRecord): void;
   appendPlanPolicy(record: PlanPolicyRecord): void;

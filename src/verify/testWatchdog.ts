@@ -11,13 +11,12 @@ import { readFileSync } from "node:fs";
  * catch. Silence is measured from the last progress: warn (quiet) at 2 min,
  * investigate at 5, stalled at 10.
  *
- * The classification is pure and takes an explicit clock, in the style of
- * `src/resilience/watchdog.ts`. Acting on it (capturing evidence, signalling the
+ * The classification is pure and takes an explicit clock. Acting on it (capturing evidence, signalling the
  * Verifier-spawned process group) happens in `runWithInactivityGuard`, whose
  * 15 minute no-output guard stays as the backstop.
  *
  * There is deliberately no total-duration (wall-clock) limit: missions are not
- * bound by fixed wall-clock windows (docs/mission-time-limits.md), so a stage is
+ * bound by fixed wall-clock windows (docs/worker-time-limits.md), so a stage is
  * only ever cut off for going silent, never for running long while it keeps
  * making progress.
  */

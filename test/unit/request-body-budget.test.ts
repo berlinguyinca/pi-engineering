@@ -42,7 +42,6 @@ import {
   resolveRequestBodyBudgetConfig,
   streamWithinRequestBudget,
 } from "../../src/request/bodyBudget.ts";
-import { classifyInfraError } from "../../src/resilience/classify.ts";
 import { DEFAULT_INFERWEAVE_CAPABILITIES } from "../../src/vision/inferweave.ts";
 import { extractMetadata } from "../../src/vision/processor.ts";
 import { makePng, pngImage } from "../support/images.ts";
@@ -342,7 +341,6 @@ test("fit: when the newest content alone is too big it fails fast and says so", 
     // Nothing downstream may treat it as retryable.
     assert.equal(classifyError(error).retryable, false);
     assert.equal(parseGatewayWait({ text: error.message }), null);
-    assert.equal(classifyInfraError(error).retryable, false);
     return true;
   });
 });
@@ -358,19 +356,11 @@ test("a gateway 413 is permanent everywhere and explained", () => {
   ]) {
     assert.equal(classifyError(new Error(text)).retryable, false, text);
     assert.equal(decideGatewayRetry(text, 0, 3).action, "not-gateway", text);
-    const infra = classifyInfraError(new Error(text));
-    assert.equal(infra.retryable, false, text);
-    assert.equal(infra.category, "INVALID_REQUEST", text);
     const described = describeRequestTooLarge(text, 10 * 1024 * 1024);
     assert.ok(described?.includes(text), "keeps the original text");
     assert.match(described ?? "", /10\.0 MiB/);
     assert.equal(isRetryableAssistantError({ stopReason: "error", errorMessage: described } as never), false);
   }
-  // A context-length 413 is still a context problem, not a body-size one.
-  assert.equal(
-    classifyInfraError(new Error("413 request too large: context length exceeded")).category,
-    "CONTEXT_RECOVERABLE",
-  );
   assert.equal(describeRequestTooLarge("503 no worker for model", 1), undefined);
 });
 
@@ -590,7 +580,6 @@ test("the gateway's JSON 413 is recognised, permanent, and states its cap", () =
   for (const text of [GATEWAY_413, bare]) {
     assert.equal(classifyError(new Error(text)).retryable, false, text);
     assert.notEqual(parseGatewayWait({ text })?.retryable, true, text);
-    assert.equal(classifyInfraError(new Error(text)).category, "INVALID_REQUEST", text);
     const described = describeRequestTooLarge(text, 10 * 1024 * 1024) ?? "";
     assert.equal(isRetryableAssistantError({ stopReason: "error", errorMessage: described } as never), false);
   }

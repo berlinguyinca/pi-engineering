@@ -91,8 +91,8 @@ export interface QuotaFallbackValidationContext {
 }
 
 /**
- * Strict validation of the `quota_fallbacks` block. Ids resolve exactly the way the runtime resolves them
- * (continuityWiring): plain `id` or `provider/id`. Unlike parseQuotaFallbackConfig (which drops what it cannot read),
+ * Strict validation of the `quota_fallbacks` block. Ids are written as a
+ * plain `id` or `provider/id`. Unlike parseQuotaFallbackConfig (which drops what it cannot read),
  * ANY error here makes the whole block unusable: a half-trusted fallback list is a silent wrong-model switch.
  * A missing block is valid and means "no fallback configured".
  */

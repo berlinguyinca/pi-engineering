@@ -105,7 +105,7 @@ export interface WireResilientRuntimeOptions {
   telemetry?: InferenceTelemetry;
   env?: Record<string, string | undefined>;
   config?: Partial<InferenceResilienceConfig>;
-  /** Elapsed budget for one logical request (PI_GATEWAY_RETRY_WINDOW default). */
+  /** Elapsed budget for one logical request (default 12h). */
   maxElapsedMs?: number;
   /** Capacity probe cadence for the mission-level wait. */
   probeIntervalMs?: number;

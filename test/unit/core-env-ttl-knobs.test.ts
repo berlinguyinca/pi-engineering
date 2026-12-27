@@ -66,7 +66,6 @@ test("helper: the floor is per knob, so a snapshot cadence can go below one seco
 const KNOBS: ReadonlyArray<readonly [string, string, string, number]> = [
   ["PI_ENG_HEALTH_TTL_MS", "../../src/models/health.ts", "DEFAULT_HEALTH_TTL_MS", 30_000],
   ["PI_ENG_WORKSPACE_TTL_MS", "../../src/panel/feeders/WorkspaceFeeder.ts", "DEFAULT_WORKSPACE_TTL_MS", 30_000],
-  ["PI_ENG_STORAGE_PROBE_MS", "../../src/resilience/storagePressure.ts", "DEFAULT_PROBE_INTERVAL_MS", 30_000],
 ];
 
 for (const [name, modulePath, exportName, fallback] of KNOBS) {
