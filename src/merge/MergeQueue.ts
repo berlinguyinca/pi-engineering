@@ -45,7 +45,7 @@ export interface PromoteResult {
   checks?: ChecksResult;
 }
 
-/** Canonical lifecycle names (src/orchestration/canonicalLifecycle.ts) a queue entry reports. */
+/** Canonical lifecycle names a queue entry reports. */
 export type QueueState = Extract<CanonicalLifecycleState, "MERGE_QUEUED" | "MERGING" | "MERGED">;
 
 /** `none` means no protection is configured; `fail` and `pending` block the merge. */

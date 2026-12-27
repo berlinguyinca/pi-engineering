@@ -10,8 +10,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { gatewayFailureMarker, isRouteAvailabilitySignal, parseGatewayWait } from "../../src/gateway/signals.ts";
-import { FailureClassifier, RecoveryPlanner } from "../../src/orchestration/recovery.ts";
-import type { RecoveryDecision } from "../../src/orchestration/types.ts";
 
 const UPSTREAM_400 =
   '400: {"action":"fix_request","action_code":"IW-ACT-FIX-REQUEST","code":"upstream_error","message":"Correct the request syntax, parameters, endpoint, or model identity.","reason":"upstream_error","replay_safe":false,"request_state":"unknown","retryable":false,"scope":"request","type":"inferweave_backpressure"}';
@@ -56,29 +54,5 @@ describe("#428 route-availability capacity wait", () => {
     assert.equal(s.retryable, true, "ordinary retryable upstream errors");
     assert.equal(isRouteAvailabilitySignal(s), false, "the special case applies only to non-replayable refusals");
     assert.equal(gatewayFailureMarker(s), "transient:server_unavailable");
-  });
-
-  it("ends the mission-side loop: the executor summary capacity-waits, never STOPs", () => {
-    const summary = `backend reported failed: Model gateway refused the request after 0 honoured wait(s): ${UPSTREAM_400}`;
-    const classification = new FailureClassifier().classify({ missionId: "MSN-428", taskId: "TSK-428", summary });
-    assert.equal(classification.category, "PROVIDER_TRANSIENT");
-    const planner = new RecoveryPlanner({ missionCeiling: 50, strategyMaxAttempts: 2 });
-    const decision = (attempt: number): RecoveryDecision => ({
-      recoveryId: `RCV-${attempt}`,
-      missionId: "MSN-428",
-      classificationId: classification.classificationId,
-      action: "PROBE_AND_BACKOFF",
-      expectedMaterialChange: "observe a healthy provider probe",
-      attempt,
-      maxAttempts: 2,
-      deadline: "2026-10-26T00:00:00.000Z",
-      nextActionAt: "2026-10-25T00:00:00.000Z",
-      status: "failed",
-      decidedAt: "2026-10-25T00:00:00.000Z",
-      failureFingerprint: classification.fingerprint,
-    });
-    const history = [decision(1), decision(2), decision(3), decision(4)];
-    const parked = planner.decide({ classification, history, now: 10_000 });
-    assert.equal(parked.action, "PROBE_AND_BACKOFF", "a gateway availability refusal is waited out, never STOPped");
   });
 });

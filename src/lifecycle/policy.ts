@@ -169,15 +169,14 @@ export interface LifecycleConfig {
 }
 
 /**
- * Mission time limits. There is deliberately NO default duration cap: a
- * mission, its tasks, workers and recovery run as long as they show activity
- * ("if it takes 8h, then it takes 8h"), and the user cancelling is the only
- * thing that ends a healthy mission early. The caps below are opt-in.
+ * Worker time limits. There is deliberately NO default duration cap: work runs
+ * as long as it shows activity ("if it takes 8h, then it takes 8h"), and only
+ * the user ends healthy work early.
  */
 export interface MissionLimitsConfig {
-  /** OPT-IN ceiling on one task execution's wall-clock time (ms). Unset = unlimited. */
+  /** No effect: it applied to missions only. Accepted so that existing files load. */
   max_task_wall_clock_ms?: number;
-  /** OPT-IN ceiling on a whole mission's wall-clock time (ms). Unset = unlimited. */
+  /** No effect: it applied to missions only. Accepted so that existing files load. */
   max_mission_wall_clock_ms?: number;
   /**
    * Hung-worker detection: a worker with no activity at all (no tool, model
@@ -211,11 +210,8 @@ export interface ExecutionConfig {
    */
   legacy_auto_invoke: boolean;
   /**
-   * A mission stays on its pinned model (the one its session started on, or the
-   * operator's choice). When that model is unavailable the task fails with its
-   * real error instead of moving to a model nobody chose; the independent
-   * reviewer is the one role that must use a different model. Set false to
-   * restore automatic failover to the next eligible model. Default true.
+   * No effect: it kept a mission on its pinned model, and missions no longer
+   * run. Accepted so that existing files load.
    */
   hold_mission_model: boolean;
   /**
@@ -256,7 +252,7 @@ export interface EngineeringPolicy {
   version: number;
   /** Execution preference; see ExecutionConfig. */
   execution: ExecutionConfig;
-  /** Mission time limits (opt-in caps + the hung-worker window). */
+  /** Worker time limits (the hung-worker window). */
   limits: MissionLimitsConfig;
   /** Durable memory (Hindsight over the herdr-memory CLI). YAML only; on by default (`enabled: false` turns it off). */
   memory: { hindsight: HindsightSettings };

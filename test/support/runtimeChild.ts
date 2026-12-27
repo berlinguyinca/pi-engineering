@@ -17,11 +17,9 @@
  *   tear   like hold, but then start writing one more record and stop halfway
  *          through it (a writer killed mid-record)
  */
-import { randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import { MissionOwnership } from "../../src/orchestration/ownership.ts";
+import { OldMissions } from "../../src/missions/OldMissions.ts";
 import { EngineeringRuntime } from "../../src/runtime/EngineeringRuntime.ts";
 import { LeaseMissionCustody } from "../../src/runtime/isolation/MissionCustody.ts";
 import { RuntimeSession } from "../../src/runtime/isolation/RuntimeSession.ts";
@@ -29,6 +27,7 @@ import { SessionEventStore } from "../../src/runtime/isolation/SessionEventStore
 import { namespaceKey } from "../../src/runtime/isolation/orchestrationNamespace.ts";
 import { CommandVerifier } from "../../src/verify/Verifier.ts";
 import type { WorkerExecutor } from "../../src/workers/WorkerExecutor.ts";
+import { OldMissionLog, oldMission } from "./oldMissions.ts";
 
 const [action, cwd, startAt] = process.argv.slice(2);
 
@@ -69,28 +68,38 @@ async function main(): Promise<void> {
   const binding = rt.runtimeBinding;
   if (!rt.missionStore || !binding?.eventsDir) throw new Error("mission history not opened");
   const own = RuntimeSession.current();
-  const store = MissionStore.open(
+  const openHistory = () =>
     SessionEventStore.open({
-      eventsDir: binding.eventsDir,
+      eventsDir: binding.eventsDir!,
       sessionId: own.sessionId,
       worktreeId: binding.identity.worktreeId,
-    }),
+    });
+  const custody = new LeaseMissionCustody(
+    () => own.registry()?.leases ?? null,
+    namespaceKey(binding),
+    () => own.leaseOwner(),
   );
-  const ownership = new MissionOwnership(store, {
-    ownerId: `session-${own.sessionId}-${randomUUID()}`,
-    custody: new LeaseMissionCustody(
-      () => own.registry()?.leases ?? null,
-      namespaceKey(binding),
-      () => own.leaseOwner(),
-    ),
-    isOwnerGone: (ownerId) => {
-      const session = /^session-([0-9a-f-]{36})-/.exec(ownerId)?.[1];
-      return !!session && own.registry()?.isSessionLive(session) === false;
-    },
-  });
+  /**
+   * Take custody of a mission, then record its next lease generation. Only the custodian writes, so catch up on what
+   * the previous one recorded after the claim: `open` returns the store this process already read.
+   */
+  const acquire = async (missionId: string): Promise<number> => {
+    const claim = await custody.claim(`mission:${missionId}`);
+    if (!claim.ok) throw new Error(`mission ${missionId} is in the custody of another live session (${claim.holder})`);
+    const history = openHistory();
+    history.refresh();
+    const generation = 1 + (OldMissions.fromEvents(history.all()).getLatestMissionLease(missionId)?.generation ?? 0);
+    const log = new OldMissionLog();
+    log.event("lease.acquired", {
+      scope: "mission",
+      lease: { missionId, ownerId: `session-${own.sessionId}`, generation, acquiredAt: new Date().toISOString() },
+    });
+    await history.appendAll(log.events);
+    return generation;
+  };
   if (action === "adopt") {
     const target = process.env.PI_TEST_ADOPT_MISSION ?? "";
-    const lease = await ownership.acquire(target);
+    const generation = await acquire(target);
     const session = RuntimeSession.current();
     report({
       ok: true,
@@ -98,7 +107,7 @@ async function main(): Promise<void> {
       pid: process.pid,
       sessionId: session.sessionId,
       missionId: target,
-      adoptedGeneration: lease.generation,
+      adoptedGeneration: generation,
       heldLeases:
         session
           .registry()
@@ -108,22 +117,16 @@ async function main(): Promise<void> {
       health: session.health.state,
       healthReason: session.health.reason,
     });
+    await custody.releaseAll();
     await rt.close();
     return;
   }
-  const mission = store.createMission({
-    title: `child ${process.pid}`,
-    goal: "concurrency probe",
-    user_request: "concurrency probe",
-    repository: cwd,
-    base_ref: "",
-    risk_profile: "low",
-    workflow_class: "conversation",
-  });
-  if (action === "open") store.failMission(mission.mission_id, "probe complete");
-  // A holder takes real custody + an in-store lease, like a dispatching mission.
-  if (action === "hold" || action === "tear") await ownership.acquire(mission.mission_id);
-  await store.flush();
+  const log = new OldMissionLog();
+  const mission = oldMission(log, cwd, `child ${process.pid}`);
+  if (action === "open") log.status(mission.mission_id, "FAILED");
+  await openHistory().appendAll(log.events);
+  // A holder takes real custody and records a lease, like a dispatching mission.
+  if (action === "hold" || action === "tear") await acquire(mission.mission_id);
   if (action === "tear" && rt.runtimeBinding?.eventsDir) {
     const stream = join(rt.runtimeBinding.eventsDir, `${RuntimeSession.current().sessionId}.jsonl`);
     appendFileSync(stream, '{"event_id":"oevt-torn","timestamp":"2026-10-06T00:00:00.000Z","type":"mission.upd');
@@ -139,7 +142,9 @@ async function main(): Promise<void> {
     worktreeId: rt.runtimeBinding?.identity.worktreeId ?? null,
     bindingKind: rt.runtimeBinding?.kind ?? null,
     eventsDir: rt.runtimeBinding?.eventsDir ?? null,
-    visibleMissions: store.listMissions().map((m) => m.mission_id),
+    visibleMissions: OldMissions.fromEvents(openHistory().all())
+      .listMissions()
+      .map((m) => m.mission_id),
     heldLeases: registry?.leases.list({ sessionId: session.sessionId }).map((lease) => lease.resourceId) ?? [],
     reconciliation: session.lastReconciliation,
     health: session.health.state,

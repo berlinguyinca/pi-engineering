@@ -25,7 +25,6 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { afterEach, test } from "node:test";
 import { promisify } from "node:util";
-import { ArtifactStore } from "../../src/artifacts/ArtifactStore.ts";
 import { GitRepo, shortHash } from "../../src/git/GitRepo.ts";
 import { CliForkGit } from "../../src/git/forkGit.ts";
 import { readOwnerMarker } from "../../src/git/ownerMarker.ts";
@@ -35,8 +34,6 @@ import { JsonlEventStore, repairTornTail } from "../../src/platform/eventstore/j
 import { emitRuntimeEvent, setRuntimeEventLog } from "../../src/runtime/isolation/runtimeEvents.ts";
 import { restoreCheckpoint } from "../../src/runtime/migrations/framework.ts";
 import { rotateWithoutOverwrite } from "../../src/runtime/rotateFile.ts";
-import { CommandVerifier } from "../../src/verify/Verifier.ts";
-import { subtractBaselineFailures } from "../../src/verify/baselineSubtraction.ts";
 import { TranscriptWriter } from "../../src/workers/transcriptStore.ts";
 
 const exec = promisify(execFile);
@@ -424,44 +421,6 @@ test("an unrepairable torn tail makes every append throw until repair succeeds",
   assert.deepEqual(
     reloaded.all().map((e) => e.event_id),
     ["e1", "e3"],
-  );
-});
-
-test("a dirty leftover baseline worktree does not block later baselines", async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "w2b-bl-")));
-  const artifacts = mkdtempSync(join(tmpdir(), "w2b-bl-art-"));
-  await exec("git", ["init", "-q", "-b", "main", root]);
-  await g(root, "config", "user.email", "t@example.invalid");
-  await g(root, "config", "user.name", "t");
-  mkdirSync(join(root, "test"));
-  writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { test: "node --test" } }));
-  writeFileSync(
-    join(root, "test", "old.test.js"),
-    'import test from "node:test";\nimport assert from "node:assert/strict";\nimport { writeFileSync } from "node:fs";\nwriteFileSync("junit.xml", "<x/>");\ntest("old defect", () => assert.equal(1, 2));\n',
-  );
-  await g(root, "add", "-A");
-  await g(root, "commit", "-qm", "base");
-  const baseSha = await g(root, "rev-parse", "HEAD");
-  const git = await GitRepo.open(root);
-  assert.ok(git);
-  const verifier = new CommandVerifier();
-  const store = await ArtifactStore.create(artifacts);
-  const profile = await verifier.detect(root);
-  const run = async () => {
-    const outcome = await verifier.run(root, profile, store);
-    return subtractBaselineFailures({ git, verifier, artifacts: store, baseSha, cwd: root, profile, outcome });
-  };
-  const first = await run();
-  assert.ok(
-    first.inheritedFailures.some((id) => id.includes("old defect")),
-    JSON.stringify(first.warnings),
-  );
-  const cache = join(await git.commonDir(), "pi-engineering-baselines");
-  for (const n of readdirSync(cache)) if (n.endsWith(".json")) writeFileSync(join(cache, n), "{}"); // force recompute
-  const second = await run();
-  assert.ok(
-    second.inheritedFailures.some((id) => id.includes("old defect")),
-    `baseline retried despite the dirty leftover: ${JSON.stringify(second.warnings)}`,
   );
 });
 
@@ -1410,8 +1369,6 @@ test("no destructive git tokens remain in the data-bearing cleanup paths", () =>
     "src/merge/postMerge.ts",
     "src/plannerWorker/executor.ts",
     "src/runtime/EngineeringRuntime.ts",
-    "src/orchestration/broker.ts",
-    "src/verify/baselineSubtraction.ts",
   ];
   for (const f of files) {
     const src = readFileSync(join(import.meta.dirname, "..", "..", f), "utf8");

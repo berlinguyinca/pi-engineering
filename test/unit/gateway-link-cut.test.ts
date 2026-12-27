@@ -26,7 +26,6 @@ import {
 import { pumpWithGatewayRetry } from "../../src/gateway/streamRetry.ts";
 import { classifyError } from "../../src/guard/transient.ts";
 import { isAssistantOutputEvent } from "../../src/inference/admissionContract.ts";
-import { classifyInfraError } from "../../src/resilience/classify.ts";
 
 const OLD_WORDING =
   "The route serving this model ended before the response did; the response is incomplete. Retry the request: it is routed afresh.";
@@ -82,7 +81,6 @@ test("link cut: fails closed behind the permanent and malformed-contract guards"
     assert.equal(isGatewayLinkCut(text), false, text);
     assert.notEqual(parseGatewayWait({ text })?.retryable, true, text);
     assert.equal(classifyError(new Error(text)).retryable, false, text);
-    assert.notEqual(classifyInfraError(new Error(text)).reason, "gateway link cut", text);
   }
   // A status observed directly is guarded too.
   assert.notEqual(parseGatewayWait({ text: OLD_WORDING, status: 401 })?.retryable, true);
@@ -120,15 +118,6 @@ test("link cut: the transient guard retries it as a network failure", () => {
     const cls = classifyError(new Error(text));
     assert.equal(cls.retryable, true, text);
     assert.equal(cls.category, "network", text);
-  }
-});
-
-test("link cut: mission resilience classifies it explicitly, not via the unclassified fallback", () => {
-  for (const text of WORDINGS) {
-    const cls = classifyInfraError(new Error(text));
-    assert.equal(cls.category, "TRANSIENT_INFRASTRUCTURE", text);
-    assert.equal(cls.retryable, true);
-    assert.notEqual(cls.reason, "unclassified error");
   }
 });
 

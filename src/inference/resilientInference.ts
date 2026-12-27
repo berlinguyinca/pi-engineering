@@ -133,7 +133,7 @@ export interface ResilientInferenceOptions {
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   random?: () => number;
-  /** Mission-level capacity wait cap (defaults mirror PI_GATEWAY_RETRY_WINDOW: 12h). */
+  /** Mission-level capacity wait cap (default 12h). */
   capacityWaitMaxMs?: number;
   /** Capacity probe cadence (existing machinery default: 10s). */
   probeIntervalMs?: number;

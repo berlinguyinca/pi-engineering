@@ -106,7 +106,6 @@ test("a mission runs end to end with every optional adapter absent and touches n
 });
 
 test("lineage code present but no emitter configured: hooks run, stage is never called, nothing is written or sent", async () => {
-  const { MissionStore } = await import("../../src/orchestration/missionStore.ts");
   const { JsonlEventStore } = await import("../../src/platform/eventstore/jsonl.ts");
   const { WorkGraph } = await import("../../src/platform/WorkGraph.ts");
   const { LineageEmitter } = await import("../../src/runtime/herdr/lineage.ts");
@@ -135,36 +134,6 @@ test("lineage code present but no emitter configured: hooks run, stage is never 
     });
 
     const exercise = (attach: boolean) => {
-      const store = MissionStore.open(JsonlEventStore.inMemory());
-      if (attach) store.setLineage(unattached);
-      const mission = store.createMission({
-        mission_id: `MSN-${attach ? "on" : "off"}`,
-        title: "t",
-        goal: "g",
-        user_request: "u",
-        repository: "/repo",
-        base_ref: "base-a",
-        risk_profile: "medium",
-        workflow_class: "engineering_review",
-      });
-      const task = store.createTask({
-        task_id: "t1",
-        mission_id: mission.mission_id,
-        kind: "agent",
-        role: "implementer",
-        objective: "o",
-      });
-      const ex = store.createExecution({ task_id: task.task_id, mission_id: mission.mission_id, backend: "agent" });
-      store.setExecutionStatus(ex.execution_id, "RUNNING", {});
-      store.setExecutionStatus(ex.execution_id, "SUCCEEDED", {});
-      store.addHandoffRecord({
-        id: `hf-${attach}`,
-        kind: "context",
-        state: "prepared",
-        missionId: mission.mission_id,
-        predecessor: { sessionId: "s1", generation: 1 },
-        createdAt: new Date().toISOString(),
-      });
       const graph = WorkGraph.create(JsonlEventStore.inMemory());
       if (attach) graph.setLineage(unattached);
       const parent = graph.createWorker({ projectId: "P", role: "lead" });

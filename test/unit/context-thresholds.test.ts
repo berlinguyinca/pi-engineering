@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import {
-  CONTEXT_PRESSURE_RATIO,
   DEFAULT_CONTEXT_THRESHOLDS,
   contextLevel,
   evaluateCrossing,
@@ -13,16 +12,10 @@ import {
   resolveContextThresholds,
   validateThresholds,
 } from "../../src/context/thresholds.ts";
-import { PHASE_HANDOFF_THRESHOLD } from "../../src/orchestration/phaseBoundaryHandoff.ts";
 
 describe("context thresholds: one triple", () => {
   it("defaults are 0.70 / 0.80 / 0.90", () => {
     assert.deepEqual(DEFAULT_CONTEXT_THRESHOLDS, { soft: 0.7, preferred: 0.8, emergency: 0.9 });
-  });
-
-  it("the legacy constants derive from the triple", () => {
-    assert.equal(CONTEXT_PRESSURE_RATIO, DEFAULT_CONTEXT_THRESHOLDS.preferred);
-    assert.equal(PHASE_HANDOFF_THRESHOLD, DEFAULT_CONTEXT_THRESHOLDS.soft);
   });
 
   it("contextLevel is a pure step function with inclusive lower bounds", () => {

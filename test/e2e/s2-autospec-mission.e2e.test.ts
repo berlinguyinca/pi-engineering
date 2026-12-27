@@ -16,11 +16,10 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { WorkspaceManifest } from "../../src/core/workTypes.ts";
 import { GitRepo } from "../../src/git/GitRepo.ts";
 import { createGithubClient } from "../../src/github/client.ts";
 import { LedgerGithubStore } from "../../src/github/ledgerStore.ts";
@@ -29,9 +28,9 @@ import { linkPullRequest } from "../../src/github/prLinks.ts";
 import { ingestAutoSpecDag } from "../../src/integrations/autospec/dagIngest.ts";
 import { Ledger } from "../../src/ledger/Ledger.ts";
 import { decideMerge } from "../../src/merge/mergeGate.ts";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
+import { LedgerPlanStore } from "../../src/plan/ledgerPlanStore.ts";
 import { loadLineageEmitter } from "../../src/runtime/herdr/lineageConfig.ts";
+import { LineageAttempt } from "../support/lineageAttempt.ts";
 import { Plane, eventually, sha40 } from "./support/plane.ts";
 import { scratch } from "./support/scratch.ts";
 
@@ -141,8 +140,6 @@ describe("scenario 2 / AutoSpec mission: DAG -> worktrees -> PR -> independent r
   let autospecBin: string;
   let missionId: string;
   let plan: CliRun;
-  let backend: JsonlEventStore;
-  let store: MissionStore;
   let emitter: NonNullable<Awaited<ReturnType<typeof loadLineageEmitter>>>;
   let prNumber = 0;
   let head1 = "";
@@ -164,9 +161,7 @@ describe("scenario 2 / AutoSpec mission: DAG -> worktrees -> PR -> independent r
   const records = async () => new LedgerGithubStore(await Ledger.create(join(storeDir, "ledger.jsonl")));
   /** One `pi-engineering github sync` tick as a child process. */
   const syncCli = async (): Promise<any> => {
-    await store.flush();
     await emitter.idle();
-    backend.close();
     const r = await new Promise<CliRun>((res, rej) => {
       const child = spawn(
         process.execPath,
@@ -202,9 +197,6 @@ describe("scenario 2 / AutoSpec mission: DAG -> worktrees -> PR -> independent r
         res({ code: code ?? -1, json, stderr: err });
       });
     });
-    backend = await JsonlEventStore.open(join(storeDir, "orchestration.jsonl"));
-    store = MissionStore.open(backend);
-    store.setLineage(emitter);
     assert.equal(r.code, 0, r.stderr);
     return r.json;
   };
@@ -287,7 +279,6 @@ describe("scenario 2 / AutoSpec mission: DAG -> worktrees -> PR -> independent r
   });
 
   after(async () => {
-    backend?.close();
     await plane?.stop();
   });
 
@@ -329,12 +320,15 @@ describe("scenario 2 / AutoSpec mission: DAG -> worktrees -> PR -> independent r
     assert.equal(r.json.result, "rejected");
   });
 
-  it("the mission is persisted by the CLI; with no plan reviewer configured the plan is explicitly unreviewed (no revision)", async () => {
-    backend = await JsonlEventStore.open(join(storeDir, "orchestration.jsonl"));
-    store = MissionStore.open(backend);
-    assert.ok(store.getMission(missionId), "mission exists");
+  it("the plan request is persisted by the CLI; with no plan reviewer configured the plan is explicitly unreviewed (no revision)", async () => {
+    const ledger = await Ledger.create(join(storeDir, "ledger.jsonl"));
+    assert.ok(ledger.getWorkItem(missionId), "the plan request is a work item");
     assert.equal(plan.json.reviewed, false, plan.json.reason);
-    assert.deepEqual(store.listPlanRevisions(missionId), [], "unreviewed means no review revision was recorded");
+    assert.deepEqual(
+      LedgerPlanStore.over(ledger).listPlanRevisions(missionId),
+      [],
+      "unreviewed means no review revision was recorded",
+    );
   });
 
   it("the plan CLI itself writes the mission and the DAG to Herdr (planCli builds the YAML lineage emitter): a Pi source registered, the mission and its tasks are in the graph", async () => {
@@ -383,56 +377,18 @@ describe("scenario 2 / AutoSpec mission: DAG -> worktrees -> PR -> independent r
     assert.equal(git(worktrees["t-2"]!.path, "ls-files", "cache.txt"), "");
   });
 
-  it("the YAML-configured emitter + the real createExecution path put the spawned tasks into the Herdr graph", async () => {
+  it("the YAML-configured emitter puts the spawned tasks into the Herdr graph", async () => {
     const em = await loadLineageEmitter({ agentDir, envelopeDir: join(tmp, "envelopes") });
     assert.ok(em, "the herdr: block yields a lineage emitter");
     emitter = em;
-    store.setLineage(emitter);
-    store.bindWorkspaceManifest({
-      manifestId: "WM-s2",
-      missionId,
-      generation: 1,
-      authorizedRoots: [{ canonicalPath: clone, source: "existing_manifest", access: "write" }],
-      repositories: [
-        {
-          repoId: "repo-1",
-          canonicalRoot: clone,
-          baseRef: "main",
-          baseSha: git(clone, "rev-parse", "main"),
-          writableDomains: ["**"],
-        },
-      ],
-      dependencyEdges: [],
-      hash: "manifest-s2",
-      createdAt: new Date().toISOString(),
-    } as WorkspaceManifest);
     for (const t of plan.json.tasks as Array<{ taskId: string }>) {
-      store.createTask({
-        task_id: `TSK-${t.taskId}`,
-        mission_id: missionId,
-        kind: "agent",
-        role: "implementer",
-        objective: `AutoSpec ${t.taskId}`,
-        repo_id: "repo-1",
-        acceptance_ids: [],
-        deliverables: ["implementation"],
-        execution_budget_ms: 60_000,
-        checkpoint_policy: { activity_milestone: 1, before_deadline_ms: 1_000 },
-        candidate_generation: 0,
-        mission_generation: 0,
-        fencing_token: 0,
-      } as never);
-      const ex = store.createExecution({
-        task_id: `TSK-${t.taskId}`,
-        mission_id: missionId,
-        backend: "agent",
-        checkpoint_id: `TCP-${t.taskId}`,
-        repo_id: "repo-1",
-        base_sha: git(clone, "rev-parse", "main"),
+      const attempt = new LineageAttempt(emitter, {
+        agent: `TSK-${t.taskId}`,
+        attempt: `EXE-${t.taskId}`,
+        missionId,
       });
-      store.setExecutionStatus(ex.execution_id, "RUNNING", { session_id: `S-${t.taskId}` });
+      attempt.onSession(`S-${t.taskId}`);
     }
-    await store.flush();
     await emitter.idle();
     for (const id of ["t-1", "t-2", "t-3"]) {
       const r = await eventually(async () => {

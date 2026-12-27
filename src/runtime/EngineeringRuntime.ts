@@ -31,7 +31,6 @@ import { claimAuthorityGeneration } from "../ledger/authority.ts";
 import { DEFAULT_POLICY, loadExecutionConfig } from "../lifecycle/policy.ts";
 import { OldMissions } from "../missions/OldMissions.ts";
 import { acceptsCustomTools, selectOmpWorker } from "../omp/selectWorker.ts";
-import type { MissionAttention } from "../orchestration/observability/attention.ts";
 import { ledgerPlanTasks, planReviewBlocker } from "../plan/sessionPlanGate.ts";
 import { tasksConflict, topoSort } from "../plan/taskDag.ts";
 import { redactSecrets } from "../platform/redact.ts";
@@ -296,65 +295,6 @@ export interface RuntimePhaseEvent {
    * source the panel accumulates from.
    */
   usage?: { input: number; output: number; cost: number };
-}
-
-/** Bounded, display-safe mission state for persistent footer/panel surfaces. */
-export interface RuntimeMissionActivityEvent {
-  /** UI observation time; never evidence of worker activity. */
-  observedAt?: string;
-  waitingReason?: string;
-  waitingSince?: string;
-  lastOutputAt?: string;
-  workersDetail?: Array<{
-    workerId: string;
-    taskId?: string;
-    model?: string;
-    route?: string;
-    node?: string;
-    currentActivity?: string;
-    currentActivityStartedAt?: string;
-    startedAt?: string;
-    lastHeartbeatAt?: string;
-    lastMeaningfulProgressAt?: string;
-    lastOutputAt?: string;
-    lastOutputPreview?: string;
-    status?: string;
-    health?: string;
-  }>;
-  recentActivity?: Array<{ timestamp: string; summary: string; workerId?: string }>;
-  missionId: string;
-  title: string;
-  phase: string;
-  state: string;
-  health: string;
-  approximatePercent: number;
-  acceptanceCoverage: { completed: number; total: number; approximatePercent: number };
-  workflowProgress: { completed: number; total: number; approximatePercent: number };
-  summary: string;
-  activeWorkers: number;
-  waitingWorkers: number;
-  failedWorkers: number;
-  lastHeartbeatAt?: string;
-  lastMeaningfulProgressAt: string | null;
-  action: string;
-  reason: string;
-  recovery: { attempt: number; maxAttempts: number };
-  nextAction: string;
-  nextActionAt: string | null;
-  owner: string | null;
-  repository: string | null;
-  task: string | null;
-  preservedWork: string[];
-  /** Set while the operator has paused the mission (Esc); automatic repair is off. */
-  operatorPausedAt?: string | null;
-  /** The mission's operator model pin ("provider/id"), when it has one. */
-  operatorModelPin?: string | null;
-  /**
-   * Why this mission deserves attention, with the fact that says so. Derived
-   * from observability facts, never from model narration; absent when there is
-   * nothing to say, so a surface can fall back to plain state ordering.
-   */
-  attention?: MissionAttention | null;
 }
 
 export interface EngineeringRuntimeOptions {

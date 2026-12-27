@@ -360,7 +360,7 @@ export async function chatCompletion(
           { role: "user", content: req.user },
         ],
       }),
-      // No default wall-clock cap (docs/mission-time-limits.md): a completion
+      // No default wall-clock cap (docs/worker-time-limits.md): a completion
       // may wait on gateway admission or generate for as long as it needs.
       // Only an explicit `timeoutMs` or the caller's signal ends it early.
       signal: AbortSignal.any([

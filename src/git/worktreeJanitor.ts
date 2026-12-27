@@ -1,10 +1,9 @@
 /**
  * Worktree janitor: reclaim candidate worktrees the runtime abandoned.
  *
- * The broker removes the worktrees it tracks in memory when a mission reaches
- * cleanup (`ExecutionBroker.cleanupMission`). That bookkeeping dies with the
- * process, so a crashed session, a killed worker or a mission that never
- * reached its terminal state leaves `pi-eng-<hash>-<branch>` checkouts next to
+ * A run removes the worktrees it tracks in memory when it ends. That
+ * bookkeeping dies with the process, so a crashed session, a killed worker or a
+ * mission from an earlier version that never reached its terminal state leaves `pi-eng-<hash>-<branch>` checkouts next to
  * the repository forever. Each one carries a full checkout plus whatever the
  * worker built; across a few weeks of autonomous runs that filled a disk.
  *

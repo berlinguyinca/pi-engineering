@@ -7,7 +7,7 @@
  *
  * Real pieces: a real Herdr control-plane process (YAML-configured, hot-reloaded for the kill switch), a Pi "host"
  * (global engineering.yaml `herdr:`/`steering:`/`forks:` blocks, key file, state dir) with the REAL fork runtime and the
- * REAL SteeringReceiver wired the way EngineeringRuntime wires them, a real MissionStore publishing the attempt and
+ * REAL SteeringReceiver wired the way EngineeringRuntime wires them, a recorded mission and the attempt and
  * its checkpoint, a real git repository with a real bare `origin`. The only fake is test/e2e/fake_gh_s5/gh (GitHub's
  * REST API), which reports the head SHA the bare repository really holds.
  *
@@ -24,8 +24,7 @@ import { GitRepo } from "../../src/git/GitRepo.ts";
 import { emitLinkRecorded } from "../../src/github/lineage.ts";
 import { linkPullRequest } from "../../src/github/prLinks.ts";
 import { githubSync } from "../../src/github/sync.ts";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
+import type { OldMissions } from "../../src/missions/OldMissions.ts";
 import { type SteeringReceiver, createSteeringReceiver } from "../../src/runtime/herdr/SteeringReceiver.ts";
 import {
   type ForkRuntime,
@@ -37,6 +36,8 @@ import { forkIdFor } from "../../src/runtime/herdr/forks.ts";
 import type { SteeringPorts } from "../../src/runtime/herdr/steering.ts";
 import { FakeGithubClient } from "../support/fakeGithubClient.ts";
 import { githubWorld } from "../support/githubStore.ts";
+import { LineageAttempt } from "../support/lineageAttempt.ts";
+import { OldMissionLog, oldMission } from "../support/oldMissions.ts";
 import { type PiHost, startPiHost } from "./support/piHost.ts";
 import { Plane, eventually } from "./support/plane.ts";
 import { scratch } from "./support/scratch.ts";
@@ -69,7 +70,7 @@ describe("scenario 5: comment on a failed review, fork from history, compare, pr
   let receiver: SteeringReceiver;
   let rxOtherKey: SteeringReceiver;
   let rxOtherInstance: SteeringReceiver;
-  let store: MissionStore;
+  let store: OldMissions;
   const { store: records } = githubWorld();
   let downstream: () => Parameters<typeof downstreamPrNodes>[0];
   let executionId = "";
@@ -276,101 +277,19 @@ describe("scenario 5: comment on a failed review, fork from history, compare, pr
       ].join("\n"),
     );
 
-    // the mission and its attempt, published through the real store + emitter
-    store = MissionStore.open(JsonlEventStore.inMemory());
-    store.setLineage(host.emitter);
-    const mission = store.createMission({
-      mission_id: "MSN-s5",
-      title: "retry loop",
-      goal: "make the client retry",
-      user_request: "retry",
-      repository: repo,
-      base_ref: "main",
-      risk_profile: "medium",
-      workflow_class: "engineering_review",
-    });
-    store.bindWorkspaceManifest({
-      manifestId: "WM-s5",
-      missionId: mission.mission_id,
-      generation: 1,
-      authorizedRoots: [{ canonicalPath: repo, source: "existing_manifest", access: "write" }],
-      repositories: [
-        { repoId: "repo-1", canonicalRoot: repo, baseRef: "main", baseSha: sha.C0, writableDomains: ["**"] },
-      ],
-      dependencyEdges: [],
-      hash: "hash-s5",
-      createdAt: new Date().toISOString(),
-    });
-    const task = store.createTask({
-      task_id: "task-a",
-      mission_id: mission.mission_id,
-      kind: "agent",
-      role: "implementer",
-      objective: "retry",
-      repo_id: "repo-1",
-      acceptance_ids: ["AC-1"],
-      deliverables: ["retry"],
-      execution_budget_ms: 60_000,
-      checkpoint_policy: { activity_milestone: 1, before_deadline_ms: 1_000 },
-      candidate_generation: 0,
-      mission_generation: 0,
-      fencing_token: 0,
-    });
+    // the work and its attempt: a recorded mission, reported to the plane by the host's emitter
+    const log = new OldMissionLog();
+    oldMission(log, repo, "retry loop", { mission_id: "MSN-s5", base_ref: "main" });
+    const task = log.task("MSN-s5", "retry", { task_id: "task-a", repo_id: "repo-1" });
     // a task that depends on task-a: its PR's merge gate is downstream of the forked attempt
-    store.createTask({
-      task_id: "task-down",
-      mission_id: mission.mission_id,
-      kind: "agent",
-      role: "implementer",
-      objective: "build on the retry loop",
-      depends_on: ["task-a"],
-      repo_id: "repo-1",
-      acceptance_ids: ["AC-2"],
-      deliverables: ["use-retry"],
-      execution_budget_ms: 60_000,
-      checkpoint_policy: { activity_milestone: 1, before_deadline_ms: 1_000 },
-      candidate_generation: 0,
-      mission_generation: 0,
-      fencing_token: 0,
-    });
-    const execution = store.createExecution({
-      task_id: task.task_id,
-      mission_id: mission.mission_id,
-      backend: "agent",
-      checkpoint_id: "TCP-s5",
-      repo_id: "repo-1",
-      base_sha: sha.C0,
-    });
-    executionId = execution.execution_id;
+    log.task("MSN-s5", "build on the retry loop", { task_id: "task-down", repo_id: "repo-1", depends_on: ["task-a"] });
+    executionId = log.execution(task, { status: "RUNNING" }).execution_id;
+    store = log.read();
     attemptNode = `attempt:${executionId}`;
-    store.setExecutionStatus(executionId, "RUNNING", {});
-    await store.publishCheckpointIfAuthoritative({
-      checkpointId: "TCP-s5",
-      executionId,
-      missionId: mission.mission_id,
-      taskId: task.task_id,
-      repoId: "repo-1",
-      baseSha: sha.C0,
-      candidateSha: sha.C1,
-      branch: "main",
-      worktree: repo,
-      committedChanges: [],
-      preservedUncommittedChanges: [],
-      completedDeliverables: [],
-      remainingDeliverables: [],
-      acceptanceIds: ["AC-1"],
-      validationEvidenceRefs: [],
-      artifactRefs: [],
-      artifactHashes: [],
-      workerId: null,
-      sessionId: null,
-      model: null,
-      sequence: 1,
-      missionGeneration: 0,
-      candidateGeneration: 0,
-      fencingToken: 0,
-      createdAt: new Date().toISOString(),
-    });
+    new LineageAttempt(host.emitter, { agent: "task-a", attempt: executionId, missionId: "MSN-s5" }).checkpoint(
+      "TCP-s5",
+      sha.C1,
+    );
     await host.drain();
 
     // the failed review: an external reviewer's operator key writes a `reviewed` edge bound to C1. (AutoSpec's own

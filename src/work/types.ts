@@ -1,8 +1,8 @@
 /**
  * Generic work read model (Missionless Execution Fabric, phase 2).
  *
- * These are derived views, never a store: the Ledger is the write authority for
- * new work and MissionStore for existing Missions (docs/specs/
+ * These are derived views, never a store: the Ledger is the write authority
+ * (docs/specs/
  * pi-engineering-missionless-fabric-20261028-v1/EVENT-OWNER-MAP.md). A task's
  * state, its verification, and the health of its runs are separate dimensions,
  * so a finished run never implies a finished task.

@@ -25,13 +25,8 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import extension from "../../extensions/index.ts";
-import type { GitRepo } from "../../src/git/GitRepo.ts";
 import type { Ledger } from "../../src/ledger/Ledger.ts";
 import { selectOmpWorker } from "../../src/omp/selectWorker.ts";
-import type { BrokerBackends } from "../../src/orchestration/broker.ts";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import { Orchestrator, type OrchestratorOptions } from "../../src/orchestration/orchestrator.ts";
-import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 import { EngineeringRuntime } from "../../src/runtime/EngineeringRuntime.ts";
 import { CommandVerifier, type VerifyOutcome } from "../../src/verify/Verifier.ts";
 import { FakeWorkerExecutor } from "../../src/workers/FakeWorkerExecutor.ts";
@@ -79,28 +74,10 @@ export type LedgerAccess = Pick<
   "listCandidates" | "listEntities" | "listTasks" | "getWorkItem" | "count" | "createWorkItem" | "createCandidate"
 >;
 
-/** The mission-store reads the scenarios use. */
-export type MissionView = Pick<
-  MissionStore,
-  "getMission" | "listTasks" | "listFindings" | "listRecoveryDecisions" | "flush"
->;
-
-export type MissionOptions = Omit<OrchestratorOptions, "store">;
-
-/** One mission store plus the orchestrator driving it and the event log behind it. */
-export interface MissionSession {
-  orchestrator: Orchestrator;
-  store: MissionView;
-  /** Every mission event recorded so far, in order. */
-  events(): RawEvent[];
-  /** A fresh store and orchestrator reopened over the same recorded events (a process restart). */
-  restart(): { orchestrator: Orchestrator; store: MissionView };
-}
-
 /**
  * The implementation under test. The legacy path is the default; another path
  * supplies its own factories and observation hooks and nothing else changes: the
- * scenarios never reach into ledger files or stores themselves.
+ * scenarios never reach into ledger files themselves.
  */
 export interface ParityPath {
   readonly name: string;
@@ -115,8 +92,6 @@ export interface ParityPath {
   verify(
     rt: EngineeringRuntime,
   ): Promise<{ profile: { name: string; stages: Array<{ name: string; required: boolean }> }; outcome: VerifyOutcome }>;
-  /** A mission store (over a fresh in-memory event log) with an orchestrator built on it. */
-  openMission(opts: MissionOptions): MissionSession;
   /** Register the slash commands on a pi host and return them with a way to shut the host down. */
   loadCommandHost(): CommandHost;
   /** A reason this path cannot run `s` (the test is then skipped and the reason printed), or false. */
@@ -164,22 +139,6 @@ function legacyCommandHost(): CommandHost {
 
 const ledgerFile = (root: string): string => join(root, ".pi-eng", "ledger.jsonl");
 
-function legacyMissionSession(backend: JsonlEventStore, opts: MissionOptions): MissionSession {
-  const store = MissionStore.open(backend);
-  return {
-    orchestrator: new Orchestrator({ ...opts, store }),
-    store,
-    events: () => backend.all() as unknown as RawEvent[],
-    restart: () => {
-      const restored = MissionStore.open(backend);
-      return {
-        store: restored,
-        orchestrator: new Orchestrator({ store: restored, backends: {}, planner: async () => [] }),
-      };
-    },
-  };
-}
-
 export const legacyPath: ParityPath = {
   name: "legacy",
   openRuntime: (opts) => EngineeringRuntime.open({ ...opts, verifier: new CommandVerifier() }),
@@ -198,7 +157,6 @@ export const legacyPath: ParityPath = {
     const outcome = await rt.verifier.run(rt.cwd, profile, rt.artifacts);
     return { profile, outcome };
   },
-  openMission: (opts) => legacyMissionSession(JsonlEventStore.inMemory(), opts),
   loadCommandHost: legacyCommandHost,
 };
 
@@ -206,8 +164,8 @@ export const legacyPath: ParityPath = {
  * The OMP-backed path. Every worker role (scout, planner, implementer, reviewer) runs on a REAL omp
  * process (`PI_ENGINEERING_OMP_WORKER=1`) talking to a local scripted OpenAI-compatible model with an
  * isolated HOME; the scenario's `script` is the declarative stand-in for the FakeWorkerExecutor handlers.
- * The ledger, verifier and orchestrator are the shared implementation, so the same table and the same
- * goldens decide equivalence. Scenarios that never reach a worker (verify, cmd-*, mission) open the runtime
+ * The ledger and verifier are the shared implementation, so the same table and the same
+ * goldens decide equivalence. Scenarios that never reach a worker (verify, cmd-*) open the runtime
  * under the same flags to prove the flag does not disturb them.
  */
 export const ompPath: ParityPath = {
@@ -272,16 +230,6 @@ export const ompPath: ParityPath = {
   },
   skipReason: () => (realOmpEnv() ? false : "UNVERIFIED: OMP_BIN not set"),
   exemptions: Object.fromEntries([
-    ...[
-      "complete",
-      "findings-repair-blocked",
-      "validation-fail-then-pass",
-      "block-then-resume",
-      "restart-restores-state",
-    ].map((name) => [
-      `mission / ${name}`,
-      "pass-through: the mission goldens drive the orchestrator with stub BrokerBackends that never reach a WorkerExecutor, so no omp process runs a worker; the production worker path (realBackends -> rt.worker) is covered by test/integration/omp-mission-backends.test.ts",
-    ]),
     ...["green", "red"].map((name) => [
       `verify / ${name}`,
       "pass-through: the verifier runs real commands; no worker is involved, the runtime is opened under the omp flags to prove they do not disturb it",
@@ -854,206 +802,6 @@ function tournamentScenarios(): Scenario[] {
   ];
 }
 
-// ------------------------------------------------------------------- mission
-
-interface MissionKnobs {
-  /** Findings the reviewer raises; mutable so a scenario can fix them before a resume. */
-  findings: string[];
-  validationFailTimes: number;
-}
-
-interface MissionHarness {
-  session: MissionSession;
-  orchestrator: Orchestrator;
-  store: MissionView;
-  knobs: MissionKnobs;
-  calls: { agent: number; review: number; validation: number };
-}
-
-function backendsFor(knobs: MissionKnobs, calls: MissionHarness["calls"]): BrokerBackends {
-  return {
-    agent: {
-      runAgent: async () => {
-        calls.agent += 1;
-        return { executionId: "e", exitStatus: "succeeded", summary: "implemented", artifactRefs: [], usage: {} };
-      },
-    },
-    review: {
-      runReview: async ({ acceptanceCriteria }) => {
-        calls.review += 1;
-        const findings = knobs.findings.map((summary) => ({ summary, severity: "blocking", status: "open" }));
-        return {
-          executionId: "e",
-          exitStatus: "succeeded",
-          summary: "reviewed",
-          artifactRefs: [],
-          usage: {},
-          findings,
-          reviewEvidence: {
-            reviewerSessionId: "review-session",
-            model: "test-reviewer",
-            provider: "test",
-            verdict: findings.length > 0 ? ("request_changes" as const) : ("approve" as const),
-            independenceMode: "independent" as const,
-            findings: findings.map((f) => ({
-              severity: "blocking" as const,
-              summary: f.summary,
-              status: "open" as const,
-            })),
-            outputValid: true,
-            accessible: true,
-            acceptanceResults: (acceptanceCriteria ?? []).map((criterion) => ({
-              acceptanceId: criterion.acceptanceId,
-              status: findings.length > 0 ? ("failed" as const) : ("passed" as const),
-              detail: "deterministic reviewer checked this criterion",
-            })),
-          },
-        };
-      },
-    },
-    validation: {
-      runValidation: async () => {
-        calls.validation += 1;
-        if (calls.validation <= knobs.validationFailTimes) {
-          return { executionId: "e", exitStatus: "failed", summary: "suite red", artifactRefs: [], usage: {} };
-        }
-        return {
-          executionId: "e",
-          exitStatus: "succeeded",
-          summary: "valid",
-          artifactRefs: [],
-          usage: {},
-          validationEvidence: {
-            command: "npm test",
-            profile: "test",
-            exitCode: 0,
-            testSummary: { passed: 1, failed: 0 },
-            noTargets: false,
-            accessible: true,
-            acceptanceResults: [],
-          },
-        };
-      },
-    },
-  };
-}
-
-function missionHarness(path: ParityPath, norm: Normalizer, partial: Partial<MissionKnobs> = {}): MissionHarness {
-  // The stub git provider reports the checkout it runs in as its root.
-  norm.addRoot(process.cwd());
-  const knobs: MissionKnobs = { findings: [], validationFailTimes: 0, ...partial };
-  const calls = { agent: 0, review: 0, validation: 0 };
-  const session = path.openMission({
-    backends: backendsFor(knobs, calls),
-    git: {
-      root: process.cwd(),
-      headCommit: async () => (calls.agent > 1 ? "candidate-repair-sha" : "candidate-test-sha"),
-      captureDiff: async () =>
-        calls.agent > 1 ? "diff --git a/src/repair.ts b/src/repair.ts" : "diff --git a/src/health.ts b/src/health.ts",
-      changedFiles: async () => ["src/health.ts"],
-      loadCandidateLifecycleInventory: async () => ({ records: [], diagnostics: [] }),
-      loadIntegrationRunInventory: async () => ({ records: [], diagnostics: [] }),
-      loadPromotionLifecycleInventory: async () => ({ records: [], diagnostics: [] }),
-      loadPendingBranchCleanupInventory: async () => ({ records: [], diagnostics: [] }),
-    } as unknown as GitRepo,
-    planner: async (mission) => [
-      {
-        kind: "agent" as const,
-        role: "implementer",
-        objective: "implement",
-        mutates_repo: true,
-        write_domains: ["src/**"],
-        isolation: "none" as const,
-        depends_on: [],
-        priority: 0,
-        execution_requirements: {},
-        acceptance_ids: mission.acceptance_criteria.flatMap((c) => (c.acceptance_id ? [c.acceptance_id] : [])),
-        max_attempts: 3,
-        failure_policy: "retry" as const,
-      },
-    ],
-  });
-  return { session, orchestrator: session.orchestrator, store: session.store, knobs, calls };
-}
-
-const MISSION_REQUEST = "Add a health endpoint";
-const MISSION_CTX = { repository: ".", baseRef: "abc", mutationRequested: true } as const;
-
-function missionSummary(h: MissionHarness, missionId: string, norm: Normalizer): Record<string, JsonValue> {
-  const mission = h.store.getMission(missionId)!;
-  return {
-    status: mission.status,
-    required_gates: [...mission.required_gates].sort(),
-    tasks: h.store.listTasks(missionId).map((t) => ({
-      kind: t.kind,
-      role: t.role ?? null,
-      objective: t.objective.split(":")[0]!.slice(0, 40),
-      status: t.status,
-    })),
-    findings: h.store
-      .listFindings(missionId)
-      .map((f) => ({ severity: f.severity, status: f.status, summary: f.summary })),
-    recovery: h.store.listRecoveryDecisions(missionId).map((d) => ({ action: d.action, status: d.status })),
-    calls: { ...h.calls },
-    events: normalizeEvents(h.session.events(), norm) as unknown as JsonValue,
-  };
-}
-
-function missionScenario(
-  scenario: string,
-  drive: (path: ParityPath, norm: Normalizer) => Promise<Record<string, JsonValue>>,
-): Scenario {
-  return { command: "mission", scenario, run: (path, norm) => drive(path, norm) };
-}
-
-function missionScenarios(): Scenario[] {
-  return [
-    missionScenario("complete", async (path, norm) => {
-      const h = missionHarness(path, norm);
-      const r = await h.orchestrator.orchestrate(MISSION_REQUEST, MISSION_CTX);
-      return { completed: r.completed, ...missionSummary(h, r.mission.mission_id, norm) };
-    }),
-    missionScenario("findings-repair-blocked", async (path, norm) => {
-      const h = missionHarness(path, norm, { findings: ["missing null check in auth service"] });
-      const r = await h.orchestrator.orchestrate(MISSION_REQUEST, MISSION_CTX);
-      return { completed: r.completed, ...missionSummary(h, r.mission.mission_id, norm) };
-    }),
-    missionScenario("validation-fail-then-pass", async (path, norm) => {
-      const h = missionHarness(path, norm, { validationFailTimes: 1 });
-      const r = await h.orchestrator.orchestrate("Add an endpoint and fix the build", MISSION_CTX);
-      return { completed: r.completed, ...missionSummary(h, r.mission.mission_id, norm) };
-    }),
-    missionScenario("block-then-resume", async (path, norm) => {
-      const h = missionHarness(path, norm, { findings: ["missing null check in auth service"] });
-      const r = await h.orchestrator.orchestrate(MISSION_REQUEST, MISSION_CTX);
-      const blocked = h.store.getMission(r.mission.mission_id)!.status;
-      h.knobs.findings = [];
-      const resumed = await h.orchestrator.repairBlockedMission(r.mission.mission_id);
-      await h.store.flush();
-      return {
-        status_before_resume: blocked,
-        status_after_resume: resumed.status,
-        ...missionSummary(h, r.mission.mission_id, norm),
-      };
-    }),
-    missionScenario("restart-restores-state", async (path, norm) => {
-      const h = missionHarness(path, norm);
-      const r = await h.orchestrator.orchestrate(MISSION_REQUEST, MISSION_CTX);
-      await h.store.flush();
-      const { store: restored, orchestrator: o2 } = h.session.restart();
-      const mission = restored.getMission(r.mission.mission_id)!;
-      return {
-        status_before: r.mission.status,
-        status_after_restart: mission.status,
-        task_count_before: h.store.listTasks(r.mission.mission_id).length,
-        task_count_after: restored.listTasks(r.mission.mission_id).length,
-        gate_can_complete: o2.gate.evaluate(mission).can_complete,
-        events: normalizeEvents(h.session.events(), norm) as unknown as JsonValue,
-      };
-    }),
-  ];
-}
-
 // ------------------------------------------------------------------ recovery
 
 function recoveryScenarios(): Scenario[] {
@@ -1161,7 +909,6 @@ export const scenarios: Scenario[] = [
   verifyScenario("red", false),
   ...planScenarios(),
   ...tournamentScenarios(),
-  ...missionScenarios(),
   ...recoveryScenarios(),
 ];
 

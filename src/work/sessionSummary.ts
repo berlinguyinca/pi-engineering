@@ -1,6 +1,6 @@
 /**
  * Per-session view of the work read model. A pure function of a `WorkGraph` (the existing projection): no store,
- * no I/O, no clock. The Ledger and MissionStore remain the write authorities.
+ * no I/O, no clock. The Ledger remains the write authority.
  */
 import type { RunHealth, WorkGraph, WorkRun, WorkTask, WorkTaskState } from "./types.ts";
 

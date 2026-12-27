@@ -5,9 +5,8 @@ import { type FileLockOptions, acquireFileLock } from "./fileLock.ts";
 /**
  * A runtime's `authority_generation` for the Ledger path: a persisted, strictly
  * increasing epoch per ledger file, claimed once when a runtime opens. It is
- * the same idea as MissionStore's lease epochs (the last epoch survives release
- * so a restarted owner can never reuse a token), without a Mission: Ledger
- * work has no Mission lease to borrow a generation from. A process holding an
+ * a lease epoch that survives release, so a restarted owner can never reuse a
+ * token. A process holding an
  * older generation is rejected by the Ledger once a newer one has written to
  * the same work item (`LedgerAuthorityStaleError`).
  *

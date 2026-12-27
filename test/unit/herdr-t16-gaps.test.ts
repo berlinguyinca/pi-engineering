@@ -9,8 +9,6 @@ import { linkPullRequest } from "../../src/github/prLinks.ts";
 import { createHerdrRereviewRequester } from "../../src/github/quorum.ts";
 import { type GithubRef, parseGithubRef } from "../../src/github/refs.ts";
 import { githubSync } from "../../src/github/sync.ts";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 import { SteeringReceiver } from "../../src/runtime/herdr/SteeringReceiver.ts";
 import {
   type LiveTargetRead,

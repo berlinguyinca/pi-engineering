@@ -69,11 +69,11 @@ export class TransientError extends Error {
  * execution categories (spec: single source of truth for what is retryable —
  * the pump layer and the worker/mission layer must agree).
  *
- * The execution category is a SCHEDULER signal, not just a label:
+ * The execution category decides what happens next, not just a label:
  * rate_limit → RATE_LIMITED, compaction → CONTEXT_RECOVERABLE,
  * {permanent, model_unavailable, server_error} → the normal failure path,
  * {server_unavailable, network, timeout} → the transient-infrastructure
- * window (see infraCategoryFromWorkerMarker in orchestration/scheduler.ts).
+ * window.
  * The mapping therefore preserves those buckets: a bare 5xx stays
  * "server_error" (a deterministic upstream failure is not outage evidence),
  * 503 stays "server_unavailable", and a truncated stream stays "network"

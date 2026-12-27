@@ -7,9 +7,6 @@ import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import type { AutoSpecConfigResult } from "../../src/integrations/autospec/config.ts";
 import { collectAutoSpecGateEvidence, missionDesignGateReasons } from "../../src/integrations/autospec/provider.ts";
-import { CompletionGate } from "../../src/orchestration/completionGate.ts";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 
 const fixtures = new URL("../fixtures/autospec-design-gates/", import.meta.url);
 const pass = JSON.parse(readFileSync(new URL("pass-full.json", fixtures), "utf8")) as Record<string, unknown>;
@@ -293,30 +290,5 @@ describe("orchestrated missions: design gate on the candidate commit", () => {
     );
     assert.deepEqual(missionDesignGateReasons({ kind: "off" }, { repoRoot: r.cwd, candidates: two }), []);
     assert.deepEqual(missionDesignGateReasons(cfg({}, false), { repoRoot: r.cwd, candidates: two }), []);
-  });
-
-  it("the synchronous CompletionGate refuses to complete on those reasons and is unchanged without them", () => {
-    const store = MissionStore.open(JsonlEventStore.inMemory());
-    const m = store.createMission({
-      title: "t",
-      goal: "g",
-      user_request: "g",
-      repository: ".",
-      base_ref: "HEAD",
-      risk_profile: "low",
-      workflow_class: "engineering_review",
-    });
-    const plain = new CompletionGate(store).evaluate(store.getMission(m.mission_id)!);
-    const blocked = new CompletionGate(store, undefined, () => ["design_gate (not_run): no report"]).evaluate(
-      store.getMission(m.mission_id)!,
-    );
-    assert.equal(blocked.can_complete, false);
-    assert.ok(blocked.reasons.some((x) => x.startsWith("design_gate")));
-    const same = new CompletionGate(store, undefined, () => []).evaluate(store.getMission(m.mission_id)!);
-    assert.deepEqual(same, plain);
-    const thrown = new CompletionGate(store, undefined, () => {
-      throw new Error("boom");
-    }).evaluate(store.getMission(m.mission_id)!);
-    assert.equal(thrown.can_complete, false);
   });
 });

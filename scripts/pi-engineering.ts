@@ -6,7 +6,7 @@ import { mkdir, writeFile } from "node:fs/promises";
  *   node scripts/pi-engineering.ts roadmap check [--json] [--no-refresh] [--structural]
  *   node scripts/pi-engineering.ts roadmap status [--json]
  *   node scripts/pi-engineering.ts missions list  (every unfinished mission on this machine)
- *   node scripts/pi-engineering.ts missions list|why --store <dir> ...  (legacy orchestration.jsonl only; see docs/orchestration.md)
+ *   node scripts/pi-engineering.ts missions list|why --store <dir> ...  (old missions; see docs/usage.md)
  *   node scripts/pi-engineering.ts doctor [--repair] [--json] [--cwd <dir>]
  *   node scripts/pi-engineering.ts git-pins list | reset [<path>]   (what safeGit remembers about repositories)
  *

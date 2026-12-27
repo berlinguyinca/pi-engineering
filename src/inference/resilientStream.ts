@@ -124,7 +124,7 @@ export interface ResilientStreamOptions {
   status?: (line: string) => void;
   /** Capacity probe cadence for the mission-level wait (existing machinery: 10s). */
   probeIntervalMs?: number;
-  /** Upper bound on the mission-level capacity wait (PI_GATEWAY_RETRY_WINDOW). */
+  /** Upper bound on the mission-level capacity wait (default 12h). */
   capacityWaitMaxMs?: number;
   now?: () => number;
   random?: () => number;
@@ -780,7 +780,7 @@ export interface ResilientStreamInstallOptions extends ResilientStreamOptions {
   signalOf?(options: unknown): AbortSignal | undefined;
   /** Turn a thrown transport failure into an assistant error message. */
   errorMessage(model: unknown, error: unknown): RetryableResult;
-  /** Elapsed budget for the whole chain (PI_GATEWAY_RETRY_WINDOW default: 12h). */
+  /** Elapsed budget for the whole chain (default 12h). */
   maxElapsedMs?: number;
 }
 

@@ -12,5 +12,3 @@ b test/integration/omp-skills.test.ts
 b test/integration/omp-worker-lifecycle.test.ts
 b test/integration/omp-host-tools.test.ts
 b test/integration/omp-parity-recovery.test.ts
-b test/integration/omp-parity-ui-activity.test.ts
-b test/integration/omp-mission-backends.test.ts

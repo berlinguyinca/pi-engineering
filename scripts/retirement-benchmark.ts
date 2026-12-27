@@ -11,8 +11,9 @@
  * the real `LedgerRunExecutor`.
  *
  * The legacy (mission) side of the comparison is captured by
- * `scripts/retirement-baseline-legacy.ts`, run in a worktree checked out at the
- * step immediately before the legacy removal (parent of 12162de1); that baseline
+ * `scripts/retirement-baseline-legacy.ts` (deleted with the mission engine; git
+ * history keeps it), run in a worktree checked out at the step immediately before
+ * the legacy removal (parent of 12162de1); that baseline
  * JSON is compared against this run's rows with `--compare`.
  *
  * Usage:

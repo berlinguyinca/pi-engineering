@@ -9,8 +9,6 @@ import {
   queueLoadText,
 } from "../../src/gateway/queueObservation.ts";
 import type { GatewayWaitSignal } from "../../src/gateway/signals.ts";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 
 /**
  * #418 — a mission parked on gateway capacity tells the operator only that it
@@ -35,22 +33,6 @@ function wait(over: Partial<GatewayWaitSignal> = {}): GatewayWaitSignal {
     activeLimit: 4,
     ...over,
   };
-}
-
-function parkedMission(store: MissionStore, status = "PAUSED_INFRASTRUCTURE") {
-  const mission = store.createMission({
-    title: "capacity park",
-    goal: "capacity park",
-    user_request: "capacity park",
-    repository: ".",
-    base_ref: "",
-    risk_profile: "low",
-    workflow_class: "engineering",
-  });
-  for (const next of ["CLASSIFYING", "PLANNING", "READY", "EXECUTING"]) {
-    store.transitionMission(mission.mission_id, next as never);
-  }
-  return store.transitionMission(mission.mission_id, status as never);
 }
 
 /** Only a capacity-shaped wait is queue state; a link blip is not. */
@@ -109,28 +91,6 @@ test("a stale observation is not treated as current queue state", () => {
     observations.fresh(QUEUE_OBSERVATION_MAX_AGE_MS, () => QUEUE_OBSERVATION_MAX_AGE_MS + 60_000),
     null,
   );
-});
-
-/** The queue state is durable: it survives a reopen of the store. */
-test("the queue state persists on the stop record", async () => {
-  const backend = JsonlEventStore.inMemory();
-  const store = MissionStore.open(backend);
-  const mission = parkedMission(store);
-
-  store.stopMission(mission.mission_id, {
-    reason: "provider queue is saturated",
-    preservedWork: [],
-    attemptedRecoveries: [],
-    resumeCondition: "a healthy provider probe must succeed",
-    queue: { observedAtMs: 1_000, queued: 31, queueLimit: 100, activeLimit: 4, retryAfterMs: 90_000 },
-  });
-  await store.flush();
-
-  const reopened = MissionStore.open(backend);
-  const stop = reopened.listMissionStops(mission.mission_id).at(-1);
-  assert.equal(stop?.queue?.queued, 31, "the queue load is durable, not just live");
-  assert.equal(stop?.queue?.queueLimit, 100);
-  assert.equal(stop?.queue?.retryAfterMs, 90_000);
 });
 
 /**
