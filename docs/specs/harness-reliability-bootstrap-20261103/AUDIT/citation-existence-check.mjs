@@ -75,6 +75,9 @@ const DECLARED_GONE = new Map([
   ["4e011af4", "the X16-era UNCOVERED finding: a commit whose object was unreachable from every ref (for-each-ref --contains count 0). RELEASE-REVIEW.md's history section cites the 8-hex prefix; the object no longer exists in a fresh clone's store. (In this checkout the same prefix happens to match an unrelated stash object -- which is exactly why resolution runs over the ref domain, not the object store.)"],
 ]);
 const NAMED_AS_ABSENT = new Map([
+  ["test/integration/mission-interrupt-pause.test.ts", "removed when missions became read-only (step 5 of #749): it tested the running mission engine. Cited as the file that was measured at the time; git history keeps it"],
+  ["test/integration/mission-merge-queue-flow.test.ts", "removed when missions became read-only (step 5 of #749): it tested the running mission engine. Cited as the file that was measured at the time; git history keeps it"],
+  ["test/integration/worker-budget-build-hint.test.ts", "removed when missions became read-only (step 5 of #749): it tested the running mission engine. Cited as the file that was measured at the time; git history keeps it"],
   [".github/workflows/ci.yml", "removed by 85b1b064 when .woodpecker/ci.yaml replaced it; cited as the file that was removed"],
   ["AUDIT/lineage-allowlist.json", "never committed on any ref (git log --all --diff-filter=A finds no addition); the tracked file is AUDIT/lineage-superseded.json. PLAN-COMPLETION.json's caveat and RELEASE-REVIEW.md name it to say it does not exist, so the citation is the correction."],
   ["X08/logs/20", "a citation whose subject is the citation: PLAN-COMPLETION.json's caveat records that an earlier unit cited this log for the branch-only-failure attribution and no such log exists (X08/logs ends at 19; the attribution is produced in X09/logs/04 and X10/logs/01). If a 20th log is ever added, the guard below turns this entry into a failure."],
