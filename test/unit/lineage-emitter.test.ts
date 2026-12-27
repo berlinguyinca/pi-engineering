@@ -9,9 +9,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 
+import type { WorkspaceManifest } from "../../src/core/workTypes.ts";
 import { CheckpointManager } from "../../src/orchestration/checkpoints.ts";
 import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import type { WorkspaceManifest } from "../../src/orchestration/types.ts";
 import { WorkGraph } from "../../src/platform/WorkGraph.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 import { HerdrAgentRuntime } from "../../src/runtime/herdr/HerdrAgentRuntime.ts";

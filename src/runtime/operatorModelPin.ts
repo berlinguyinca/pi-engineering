@@ -19,8 +19,9 @@
  * off by default; a switch made by that fallback is not an operator choice.
  */
 
+import type { OperatorModelPin } from "../core/workTypes.ts";
 import { type ModelRef, modelKey } from "../lifecycle/types.ts";
-import type { Mission, OperatorModelPin } from "../orchestration/types.ts";
+import type { Mission } from "../orchestration/types.ts";
 
 export type { OperatorModelPin };
 

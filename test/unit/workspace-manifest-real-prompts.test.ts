@@ -11,7 +11,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { WorkspaceManifestResolver } from "../../src/orchestration/workspaceManifest.ts";
+import { WorkspaceManifestResolver } from "../../src/workspace/workspaceManifest.ts";
 import { makeFixtureRepo } from "../fixtures/make-fixture.ts";
 
 interface RealPrompt {

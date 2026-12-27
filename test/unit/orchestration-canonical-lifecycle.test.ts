@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import type { CanonicalLifecycleState } from "../../src/core/lifecycleState.ts";
 import {
   CANONICAL_ONLY_STATES,
-  type CanonicalLifecycleState,
   LIFECYCLE_SCHEMA_VERSION,
   isCanonicalTerminal,
   toCanonical,

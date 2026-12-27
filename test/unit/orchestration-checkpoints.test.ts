@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import type { WorkspaceManifest } from "../../src/core/workTypes.ts";
 import { CheckpointManager } from "../../src/orchestration/checkpoints.ts";
 import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import type { MissionLease, WorkspaceManifest } from "../../src/orchestration/types.ts";
+import type { MissionLease } from "../../src/orchestration/types.ts";
 import type { EventStoreBackend, StoredEvent } from "../../src/platform/eventstore/backend.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 

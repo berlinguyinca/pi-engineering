@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { runStandalonePlan } from "../../src/orchestration/standaloneEntry.ts";
+import { runStandalonePlan } from "../../src/plan/standalonePlan.ts";
 
 type Rec = Record<string, unknown>;
 const fixture = JSON.parse(readFileSync(new URL("../fixtures/autospec-dag/valid.json", import.meta.url), "utf8")) as {

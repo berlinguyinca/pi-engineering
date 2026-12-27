@@ -3,8 +3,8 @@ import { constants } from "node:fs";
 import { access, realpath } from "node:fs/promises";
 import { basename, resolve, sep } from "node:path";
 import { ContextBroker } from "../context/ContextBroker.ts";
+import type { RepositoryBinding, WorkspaceManifest } from "../core/workTypes.ts";
 import { GitRepo } from "../git/GitRepo.ts";
-import type { RepositoryBinding, WorkspaceManifest } from "./types.ts";
 import { WorkspaceScopeError } from "./workspaceManifest.ts";
 
 /** The per-root dependencies every repository binding shares. */

@@ -5,17 +5,17 @@
  */
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
+import { Ledger } from "../../src/ledger/Ledger.ts";
 import { runExternalEntry } from "../../src/orchestration/externalEntry.ts";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import { runStandalonePlan } from "../../src/orchestration/standaloneEntry.ts";
+import { LedgerPlanStore } from "../../src/plan/ledgerPlanStore.ts";
+import { runStandalonePlan } from "../../src/plan/standalonePlan.ts";
 import { PlannotatorAdapter } from "../../src/platform/Plannotator.ts";
-import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 import { readBootId, readProcessStartTime } from "../../src/platform/processIncarnation.ts";
 import { installOutsideWorldGuard } from "../support/outsideWorldGuard.ts";
 
@@ -63,15 +63,15 @@ describe("standalone plan flow", () => {
     assert.match(r.json.planDigest, /^[0-9a-f]{64}$/);
     assert.equal(fetches, 0);
 
-    const backend = await JsonlEventStore.open(join(dir, "orchestration.jsonl"));
-    const store = MissionStore.open(backend);
+    const store = await LedgerPlanStore.open(dir);
     const id = r.json.missionId as string;
-    assert.ok(store.getMission(id));
+    const ledger = await Ledger.create(join(dir, "ledger.jsonl"));
+    assert.equal(ledger.getWorkItem(id)?.goal, "fix a typo in the readme");
+    assert.equal(existsSync(join(dir, "orchestration.jsonl")), false, "no mission store is created");
     assert.equal(store.listPlanRevisions(id)[0]?.planDigest, r.json.planDigest);
     assert.equal(store.listPlanPolicies(id)[0]?.source, "risk_default");
     assert.equal(store.listPlanDecisions(id)[0]?.proceed, true);
-    assert.equal(store.listTasks(id).length, 0, "no worker task is created by the plan stage");
-    backend.close();
+    assert.equal(ledger.listTasks(id).length, 0, "no worker task is created by the plan stage");
   });
 
   it("high-risk goal without Plannotator blocks; an explicit reasoned override proceeds and is recorded", async () => {
@@ -96,8 +96,7 @@ describe("standalone plan flow", () => {
     );
     assert.equal(ok.code, 0, ok.err);
     assert.equal(ok.json.mode, "skip");
-    const backend = await JsonlEventStore.open(join(dir, "orchestration.jsonl"));
-    const store = MissionStore.open(backend);
+    const store = await LedgerPlanStore.open(dir);
     const policies = store.listPlanPolicies(ok.json.missionId);
     assert.deepEqual(
       policies.map((p) => p.source),
@@ -105,7 +104,6 @@ describe("standalone plan flow", () => {
     );
     assert.equal(policies[1]?.overrideReason, "offline hotfix");
     assert.equal(store.listPlanRevisions(ok.json.missionId).length, 1, "same plan, same digest, one revision");
-    backend.close();
   });
 
   it("high-risk goal approved by an injected Plannotator bound to the digest", async () => {

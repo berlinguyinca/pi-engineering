@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import type { WorkspaceManifest } from "../../src/core/workTypes.ts";
 import { MissionStore } from "../../src/orchestration/missionStore.ts";
 import {
   ALREADY_SATISFIED_MARKER,
@@ -17,7 +18,6 @@ import type {
   RecoveryAction,
   RecoveryDecision,
   TaskCheckpoint,
-  WorkspaceManifest,
 } from "../../src/orchestration/types.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 import { resolveGatewayResilienceConfig } from "../../src/resilience/config.ts";

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { AutoInvokeDecision } from "../../src/execution/autoInvoke.ts";
 import { delegationAdvice } from "../../src/execution/delegation.ts";
-import type { AutoInvokeDecision } from "../../src/orchestration/autoInvoke.ts";
 
 const engineering: AutoInvokeDecision = { invoke: true, workflow: "engineering", confidence: 0.9, reason: "x" };
 const chat: AutoInvokeDecision = { invoke: false, workflow: "conversation", confidence: 0, reason: "short" };

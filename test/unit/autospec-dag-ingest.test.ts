@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { ISSUE_REFS_EXTENSION, findCycle, ingestAutoSpecDag } from "../../src/integrations/autospec/dagIngest.ts";
-import { canonicalPlanText, planDigestOf } from "../../src/orchestration/planRecords.ts";
+import { canonicalPlanText, planDigestOf } from "../../src/plan/planRecords.ts";
 
 type Rec = Record<string, unknown>;
 const fixture = JSON.parse(readFileSync(new URL("../fixtures/autospec-dag/valid.json", import.meta.url), "utf8")) as {

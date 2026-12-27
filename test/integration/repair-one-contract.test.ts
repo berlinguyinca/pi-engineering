@@ -15,8 +15,8 @@ import type { BrokerBackends } from "../../src/orchestration/broker.ts";
 import { normalizeReviewSeverity } from "../../src/orchestration/evidence.ts";
 import { MissionStore } from "../../src/orchestration/missionStore.ts";
 import { Orchestrator } from "../../src/orchestration/orchestrator.ts";
-import { RepositoryRegistry } from "../../src/orchestration/repositoryRegistry.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
+import { RepositoryRegistry } from "../../src/workspace/repositoryRegistry.ts";
 import { makeFixtureRepo } from "../fixtures/make-fixture.ts";
 
 interface RawFinding {

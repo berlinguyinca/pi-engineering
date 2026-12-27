@@ -24,7 +24,7 @@
  * Required checks block when failing or pending; "none" means no protection is
  * configured. Optional CI never blocks, because it is not a required check.
  */
-import type { CanonicalLifecycleState } from "../orchestration/canonicalLifecycle.ts";
+import type { CanonicalLifecycleState } from "../core/lifecycleState.ts";
 import type { VerifyOutcome } from "../verify/Verifier.ts";
 import { type FailureBaseline, compareToBaseline } from "../verify/failureBaseline.ts";
 

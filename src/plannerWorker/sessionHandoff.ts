@@ -19,7 +19,7 @@ import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { type SessionEntry, buildSessionProjection } from "@earendil-works/pi-coding-agent";
-import { isBareContinuation } from "../orchestration/autoInvoke.ts";
+import { isBareContinuation } from "../execution/autoInvoke.ts";
 import { planTransition } from "./compatibility.ts";
 import { plannerWorkerDir } from "./config.ts";
 import { type HandoffCommandResult, runHandoff } from "./handoffCommand.ts";

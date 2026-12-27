@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { IntentRouter, classifyIntent, workflowForIntent } from "../../src/orchestration/intentRouter.ts";
-import type { WorkflowClass } from "../../src/orchestration/types.ts";
+import type { WorkflowClass } from "../../src/core/workTypes.ts";
+import { IntentRouter, classifyIntent, workflowForIntent } from "../../src/execution/intentRouter.ts";
 
 // Mirrors the extension's auto-invocation threshold (spec 06): engineering or
 // engineering_review intent must auto-invoke the mission pipeline, while
@@ -20,11 +20,7 @@ const AUTO_INVOKE_THRESHOLD = workflowRank("engineering");
 function shouldAutoInvoke(prompt: string): boolean {
   return workflowRank(workflowForIntent(classifyIntent(prompt).intent)) >= AUTO_INVOKE_THRESHOLD;
 }
-import {
-  deriveRequiredGates,
-  mutationFactFromChangedFiles,
-  pathMatchesPattern,
-} from "../../src/orchestration/policies.ts";
+import { deriveRequiredGates, mutationFactFromChangedFiles, pathMatchesPattern } from "../../src/execution/policies.ts";
 
 describe("intent router (spec 01)", () => {
   it("routes normal-language requests to workflows without slash commands", () => {

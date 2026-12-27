@@ -28,10 +28,10 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { promisify } from "node:util";
 import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import { WorkspaceManifestResolver } from "../../src/orchestration/workspaceManifest.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 import { EngineeringRuntime } from "../../src/runtime/EngineeringRuntime.ts";
 import { FakeWorkerExecutor } from "../../src/workers/FakeWorkerExecutor.ts";
+import { WorkspaceManifestResolver } from "../../src/workspace/workspaceManifest.ts";
 
 const execFileAsync = promisify(execFile);
 

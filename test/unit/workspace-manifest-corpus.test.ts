@@ -11,7 +11,7 @@ import { mkdir, mkdtemp, realpath, rename, rm, stat, symlink, writeFile } from "
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { after, before, describe, it } from "node:test";
-import { WorkspaceManifestResolver, WorkspaceScopeError } from "../../src/orchestration/workspaceManifest.ts";
+import { WorkspaceManifestResolver, WorkspaceScopeError } from "../../src/workspace/workspaceManifest.ts";
 import { makeFixtureRepo } from "../fixtures/make-fixture.ts";
 
 type Name = "L" | "T" | "R" | "R2" | "S" | "F" | "Rsrc";

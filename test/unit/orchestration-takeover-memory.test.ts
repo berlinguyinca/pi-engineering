@@ -6,8 +6,9 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import type { ModelRoute } from "../../src/capability/modelRoute.ts";
 import { type ModelRef, modelKey } from "../../src/lifecycle/types.ts";
-import { type ModelRoute, realBackends } from "../../src/orchestration/realBackends.ts";
+import { realBackends } from "../../src/orchestration/realBackends.ts";
 import type { WorkerRequest, WorkerRun } from "../../src/workers/WorkerExecutor.ts";
 
 const M = (id: string): ModelRef => ({ provider: "gw", id });

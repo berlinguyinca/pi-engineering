@@ -18,7 +18,7 @@
  * fail nor slow the task that triggered it. Absent emitter = nothing happens.
  */
 
-import { planNode } from "../orchestration/planReview.ts";
+import { planNode } from "../plan/planReview.ts";
 import type { LineageEmitter, LineageState } from "../runtime/herdr/lineage.ts";
 import { lineageNodeId } from "../runtime/herdr/lineage.ts";
 import type { TaskRefs, TaskRefsSource } from "./taskRefs.ts";

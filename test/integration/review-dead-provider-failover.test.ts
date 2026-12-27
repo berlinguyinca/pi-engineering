@@ -12,10 +12,11 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import type { RouteModel } from "../../src/capability/modelRoute.ts";
 import { AdmissionController } from "../../src/gateway/AdmissionController.ts";
 import { resolveGatewayConfig } from "../../src/gateway/config.ts";
 import { type ModelRef, modelKey } from "../../src/lifecycle/types.ts";
-import { type RouteModel, realBackends } from "../../src/orchestration/realBackends.ts";
+import { realBackends } from "../../src/orchestration/realBackends.ts";
 import { PiWorkerExecutor } from "../../src/workers/PiWorkerExecutor.ts";
 
 const REVIEW = {

@@ -14,13 +14,11 @@
  */
 
 import { existsSync, lstatSync, readFileSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { emitMissionPlanned, loadPlanCliLineage } from "../../orchestration/missionLineage.ts";
-import { MissionStore } from "../../orchestration/missionStore.ts";
-import { loadPlanReviewSettings } from "../../orchestration/planReviewConfig.ts";
-import type { StandalonePlanDeps, StandalonePlanIo } from "../../orchestration/standaloneEntry.ts";
-import { JsonlEventStore } from "../../platform/eventstore/jsonl.ts";
+import { LedgerPlanStore } from "../../plan/ledgerPlanStore.ts";
+import { loadPlanReviewSettings } from "../../plan/planReviewConfig.ts";
+import type { StandalonePlanDeps, StandalonePlanIo } from "../../plan/standalonePlan.ts";
+import { emitMissionPlanned, loadPlanCliLineage } from "../../runtime/herdr/missionLineage.ts";
 import { ingestAutoSpecDag } from "./dagIngest.ts";
 import { emitDagLineage } from "./dagLineage.ts";
 import { bindAutoSpecPlan } from "./planBinding.ts";
@@ -95,10 +93,9 @@ export async function runAutoSpecPlan(
   }
 
   const dir = resolve(storeDir);
-  let backend: JsonlEventStore;
+  let store: LedgerPlanStore;
   try {
-    await mkdir(dir, { recursive: true });
-    backend = await JsonlEventStore.open(join(dir, "orchestration.jsonl"));
+    store = await LedgerPlanStore.open(dir);
   } catch (error) {
     err(`cannot open the store in ${dir}: ${error instanceof Error ? error.message : String(error)}\n`);
     return 3;
@@ -106,21 +103,22 @@ export async function runAutoSpecPlan(
   // Herdr projection: only when the GLOBAL engineering.yaml has an enabled `herdr:` block (else null, no network).
   const lineage = await loadPlanCliLineage(env, deps);
   try {
-    const store = MissionStore.open(backend);
-    if (!store.getMission(ingest.missionId)) {
-      store.createMission({
-        mission_id: ingest.missionId,
-        title: ingest.goal.slice(0, 80),
-        goal: ingest.goal,
-        user_request: ingest.goal,
-        repository: ".",
-        base_ref: "HEAD",
-        constraints: [],
-        risk_profile: "medium",
-        workflow_class: "engineering",
-      });
+    const title = ingest.goal.slice(0, 80);
+    // No request hash: AutoSpec may send a changed DAG for the same mission, and it is reviewed as a new revision.
+    const begun = await store.begin({
+      id: ingest.missionId,
+      title,
+      goal: ingest.goal,
+      repository: ".",
+      baseRef: "HEAD",
+      risk: "medium",
+    });
+    if (begun === "conflict") {
+      const reason = `${ingest.missionId} is already used by other work in this store`;
+      out(`${JSON.stringify({ result: "rejected", code: "ID_CONFLICT", reason })}\n`);
+      return 2;
     }
-    emitMissionPlanned(lineage, { missionId: ingest.missionId, title: ingest.goal.slice(0, 80), source: "autospec" });
+    emitMissionPlanned(lineage, { missionId: ingest.missionId, title, source: "autospec" });
     const settings =
       deps.adapter === undefined && deps.policy === undefined ? await loadPlanReviewSettings(cwd, { env }) : null;
     const outcome = await bindAutoSpecPlan(ingest, {
@@ -138,9 +136,9 @@ export async function runAutoSpecPlan(
       out(`${JSON.stringify({ result: "rejected", code: outcome.code, reason: outcome.message })}\n`);
       return 2;
     }
-    const projected = emitDagLineage(lineage, ingest, undefined, store.getDagProjection(ingest.missionId));
+    const projected = emitDagLineage(lineage, ingest, undefined, store.projection(ingest.missionId));
     if (lineage) {
-      store.recordDagProjection(projected.projection);
+      store.recordProjection(ingest.missionId, projected.projection);
       await store.flush();
     }
     const issueRefs = Object.fromEntries(ingest.issueRefs);
@@ -178,6 +176,5 @@ export async function runAutoSpecPlan(
   } finally {
     // The CLI exits right after this: let the (bounded, best-effort) delivery settle. It never changes the exit code.
     await lineage?.idle().catch(() => undefined);
-    backend.close();
   }
 }

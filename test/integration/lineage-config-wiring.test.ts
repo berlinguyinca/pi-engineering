@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import type { WorkspaceManifest } from "../../src/orchestration/types.ts";
+import type { WorkspaceManifest } from "../../src/core/workTypes.ts";
 import { Platform } from "../../src/platform/index.ts";
 import { EngineeringRuntime } from "../../src/runtime/EngineeringRuntime.ts";
 import type { EnvelopeV2 } from "../../src/runtime/herdr/envelope.ts";

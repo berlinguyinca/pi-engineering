@@ -25,6 +25,7 @@ import {
 } from "../resilience/config.ts";
 import { type ProbeResult, type RecoveryProbe, healthyProbe } from "../resilience/probe.ts";
 import { type RetryWindowState, recordProbe, startRetryWindow, windowOpen } from "../resilience/retryWindow.ts";
+import { isPauseAbort } from "../runtime/interrupt.ts";
 import {
   type ExecutionBroker,
   type ExecutionHandle,
@@ -32,7 +33,6 @@ import {
   type ExecutionRequestInput,
   INACTIVITY_MARKER,
 } from "./broker.ts";
-import { isPauseAbort } from "./interrupt.ts";
 import {
   INTEGRATION_DOMAIN,
   InMemoryLaneCoordinator,

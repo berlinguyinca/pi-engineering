@@ -6,7 +6,7 @@
  * creates a Mission or relaxes review, verification or risk gates.
  */
 import type { ExecutionPreference } from "../lifecycle/policy.ts";
-import type { AutoInvokeDecision } from "../orchestration/autoInvoke.ts";
+import type { AutoInvokeDecision } from "./autoInvoke.ts";
 
 export interface DelegationAdvice {
   advise: boolean;

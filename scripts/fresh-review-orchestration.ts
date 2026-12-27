@@ -8,7 +8,7 @@ const task = `Independently review the orchestration implementation in this chec
 
 Scope to review:
 - src/orchestration/types.ts, state.ts (mission/task lifecycle state machines)
-- src/orchestration/policies.ts (gate derivation), intentRouter.ts (Stage A semantic + Stage B deterministic policy)
+- src/execution/policies.ts (gate derivation), intentRouter.ts (Stage A semantic + Stage B deterministic policy)
 - src/orchestration/missionStore.ts (event-sourced durable state, restart recovery)
 - src/orchestration/broker.ts (ExecutionBroker: backends, cancel/steer, timeouts, git worktree allocation + release)
 - src/orchestration/scheduler.ts (DAG, write-domain conflict serialization, retry)

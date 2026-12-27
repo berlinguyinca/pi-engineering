@@ -9,8 +9,8 @@
  * told to call it. This decides, deterministically, whether to inject.
  */
 
+import type { WorkflowClass } from "../core/workTypes.ts";
 import { classifyIntent, workflowForIntent } from "./intentRouter.ts";
-import type { WorkflowClass } from "./types.ts";
 
 // Ordered from passive (conversation/research) to fully-enforced. Anything
 // at/above `engineering` (incl. `review` and `security_sensitive`) auto-invokes.

@@ -5,7 +5,7 @@
  * externalEntry.ts, off unless PI_AUTOSPEC_ENABLED), this needs no flag and no
  * external system. It takes a local goal, builds the plan, assesses
  * complexity/risk, applies the skip | offer | require plan-review policy and
- * records every step in the mission store. It stops BEFORE any worker is
+ * records every step on the Ledger. It stops BEFORE any worker is
  * spawned and reports whether implementation may start.
  *
  *   pi-engineering plan --store <dir> [--review skip|offer|require --reason <why> [--operator <name>]]
@@ -18,16 +18,14 @@
  */
 
 import { createHash } from "node:crypto";
-import { mkdir } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
+import type { PlanTaskInput } from "../core/workTypes.ts";
 import { assertRootMissionAllowed } from "../execution/missionMode.ts";
 import { createHerdrPlannotatorTransport } from "../platform/HerdrPlannotatorTransport.ts";
 import { PlannotatorAdapter } from "../platform/Plannotator.ts";
-import { JsonlEventStore } from "../platform/eventstore/jsonl.ts";
 import type { LineageEmitter } from "../runtime/herdr/lineage.ts";
-import { type PlanCliLineageDeps, emitMissionPlanned, loadPlanCliLineage } from "./missionLineage.ts";
-import { MissionStore } from "./missionStore.ts";
-import type { PlanTaskInput } from "./orchestrator.ts";
+import { type PlanCliLineageDeps, emitMissionPlanned, loadPlanCliLineage } from "../runtime/herdr/missionLineage.ts";
+import { LedgerPlanStore } from "./ledgerPlanStore.ts";
 import {
   PLAN_REVIEW_MODES,
   type PlanLedger,
@@ -111,10 +109,8 @@ function parseTasks(raw: unknown, goal: string): PlanTaskInput[] {
 }
 
 /** Run the plan gate against a store and return the structured result. Library entry point. */
-const REQUEST_HASH_PREFIX = "__pi_request_hash:";
-
 export async function planStandalone(
-  store: MissionStore & PlanLedger,
+  store: PlanLedger,
   request: { missionId: string; goal: string; tasks: PlanTaskInput[] },
   deps: StandalonePlanDeps = {},
 ): Promise<PlanGateResult> {
@@ -210,32 +206,27 @@ export async function runStandalonePlan(
       ]),
     )
     .digest("hex");
-  const hashSentinel = `${REQUEST_HASH_PREFIX}${requestHash}`;
+  const title = typeof body.title === "string" && body.title ? body.title : goal.slice(0, 80);
 
-  let backend: JsonlEventStore;
+  let store: LedgerPlanStore;
   try {
-    await mkdir(dir, { recursive: true });
-    backend = await JsonlEventStore.open(join(dir, "orchestration.jsonl"));
+    store = await LedgerPlanStore.open(dir);
   } catch (error) {
     err(`cannot open the store in ${dir}: ${error instanceof Error ? error.message : String(error)}\n`);
     return 3;
   }
   let lineage: LineageEmitter | null = null;
   try {
-    const store = MissionStore.open(backend);
-    if (!store.getMission(missionId)) {
-      store.createMission({
-        mission_id: missionId,
-        title: typeof body.title === "string" && body.title ? body.title : goal.slice(0, 80),
-        goal,
-        user_request: goal,
-        repository: typeof body.repository === "string" && body.repository ? body.repository : ".",
-        base_ref: typeof body.baseRef === "string" && body.baseRef ? body.baseRef : "HEAD",
-        constraints: [hashSentinel],
-        risk_profile: "medium",
-        workflow_class: "engineering",
-      });
-    } else if (!store.getMission(missionId)?.constraints.includes(hashSentinel)) {
+    const begun = await store.begin({
+      id: missionId,
+      title,
+      goal,
+      repository: typeof body.repository === "string" && body.repository ? body.repository : ".",
+      baseRef: typeof body.baseRef === "string" && body.baseRef ? body.baseRef : "HEAD",
+      risk: "medium",
+      requestHash,
+    });
+    if (begun === "conflict") {
       // Reusing a key with a different request must not return the first plan's go-ahead.
       err(
         "IDEMPOTENCY_CONFLICT: this idempotencyKey (or goal) was already used with a different request; use a new idempotencyKey for a changed plan\n",
@@ -252,7 +243,7 @@ export async function runStandalonePlan(
     lineage = await loadPlanCliLineage(env, deps);
     emitMissionPlanned(lineage, {
       missionId,
-      title: typeof body.title === "string" && body.title ? body.title : goal.slice(0, 80),
+      title,
       source: "standalone",
     });
     try {
@@ -318,6 +309,5 @@ export async function runStandalonePlan(
   } finally {
     // The CLI exits right after this: let the (bounded, best-effort) delivery settle. It never changes the exit code.
     await lineage?.idle().catch(() => undefined);
-    backend.close();
   }
 }

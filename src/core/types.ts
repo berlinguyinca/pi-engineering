@@ -14,6 +14,8 @@ export type EventType =
   | "work_item.pr_linked"
   | "plan.created"
   | "plan.recorded"
+  | "plan.review_recorded"
+  | "plan.projected"
   | "task.created"
   | "task.ready"
   | "task.started"

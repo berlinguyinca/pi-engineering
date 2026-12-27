@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { IntentRouter } from "../../src/execution/intentRouter.ts";
 import {
   type AutospecFlags,
   type ExecutionMode,
@@ -7,7 +8,6 @@ import {
   chooseMode,
   readAutospecFlags,
 } from "../../src/execution/missionMode.ts";
-import { IntentRouter } from "../../src/orchestration/intentRouter.ts";
 
 const OFF: AutospecFlags = { enabled: false, managedEnabled: false, autoClassify: false };
 

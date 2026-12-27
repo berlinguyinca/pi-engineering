@@ -9,9 +9,9 @@
  */
 
 import type { RoleRouterAdapter } from "../capability/adapter.ts";
+import type { ModelRoute, RouteModel } from "../capability/modelRoute.ts";
 import { ROLE_REQUIREMENTS, type RoleName, isRoleName, routerRoleFor } from "../capability/roles.ts";
 import { type ModelRef, modelKey } from "../lifecycle/types.ts";
-import type { ModelRoute, RouteModel } from "../orchestration/realBackends.ts";
 import type { RecoveryProbe } from "../resilience/probe.ts";
 import { emitTelemetry } from "../telemetry/sink.ts";
 

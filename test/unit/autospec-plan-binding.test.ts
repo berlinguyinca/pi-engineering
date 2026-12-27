@@ -7,7 +7,7 @@ import {
   ingestAutoSpecDag,
 } from "../../src/integrations/autospec/dagIngest.ts";
 import { bindAutoSpecPlan } from "../../src/integrations/autospec/planBinding.ts";
-import { MemoryPlanLedger, canonicalPlanText, planDigestOf } from "../../src/orchestration/planRecords.ts";
+import { MemoryPlanLedger, canonicalPlanText, planDigestOf } from "../../src/plan/planRecords.ts";
 import { PlannotatorAdapter, type PlannotatorTransport } from "../../src/platform/Plannotator.ts";
 
 type Rec = Record<string, unknown>;

@@ -7,10 +7,10 @@
  */
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { loadPlanCliLineage } from "../orchestration/missionLineage.ts";
 import { MissionStore } from "../orchestration/missionStore.ts";
 import { JsonlEventStore } from "../platform/eventstore/jsonl.ts";
 import { loadHerdrConnection } from "../runtime/herdr/herdrConnection.ts";
+import { loadPlanCliLineage } from "../runtime/herdr/missionLineage.ts";
 import { type GithubClient, createGithubClient, refConfigOf } from "./client.ts";
 import {
   type QuorumReader,

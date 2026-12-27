@@ -1,9 +1,9 @@
 /** T03: a planner failure falls back to the envelope-clamped single task, or blocks when nothing safe is left. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { PlanTaskInput } from "../../src/core/workTypes.ts";
 import { PlannerTransientError, planMission } from "../../src/orchestration/missionPlanner.ts";
 import type { MissionPlanInput, PlannerRunOutput } from "../../src/orchestration/missionPlanner.ts";
-import type { PlanTaskInput } from "../../src/orchestration/orchestrator.ts";
 
 const GOAL = "Split the exporter under src/api, the settings page under src/ui and docs/usage.md.";
 const ENV = { goal: GOAL, mutates: true, mode: "on" as const, acceptanceIds: ["AC-1"] };

@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
 
+import type { WorkspaceManifest } from "../../src/core/workTypes.ts";
 import { CheckpointManager } from "../../src/orchestration/checkpoints.ts";
 import {
   type ExecuteHandoffInput,
@@ -21,7 +22,7 @@ import {
 } from "../../src/orchestration/handoffProtocol.ts";
 import { HandoffRecordError, MissionStore } from "../../src/orchestration/missionStore.ts";
 import { MissionOwnership } from "../../src/orchestration/ownership.ts";
-import type { TaskCheckpoint, WorkspaceManifest } from "../../src/orchestration/types.ts";
+import type { TaskCheckpoint } from "../../src/orchestration/types.ts";
 import type { EventStoreBackend } from "../../src/platform/eventstore/backend.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 import type { EnvelopeV2 } from "../../src/runtime/herdr/envelope.ts";

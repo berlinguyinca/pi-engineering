@@ -21,10 +21,10 @@
  * `skip` (and `offer`/`require` without a gate) are decided locally.
  */
 
+import type { PlanTaskInput } from "../core/workTypes.ts";
 import { type PlanRiskClass, assessComplexity } from "../lifecycle/classification.ts";
 import type { PlannotatorAdapter } from "../platform/Plannotator.ts";
 import type { EnvelopeDraft, EvidenceRef } from "../runtime/herdr/envelope.ts";
-import type { PlanTaskInput } from "./orchestrator.ts";
 import {
   type PlanArtifactRef,
   type PlanDecisionOutcome,

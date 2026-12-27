@@ -14,9 +14,9 @@ import { MissionStore } from "../../src/orchestration/missionStore.ts";
 import { Orchestrator } from "../../src/orchestration/orchestrator.ts";
 import { MissionOwnership } from "../../src/orchestration/ownership.ts";
 import { FailureClassifier } from "../../src/orchestration/recovery.ts";
-import { RepositoryRegistry } from "../../src/orchestration/repositoryRegistry.ts";
 import type { FailureCategory } from "../../src/orchestration/types.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
+import { RepositoryRegistry } from "../../src/workspace/repositoryRegistry.ts";
 import { makeFixtureRepo } from "../fixtures/make-fixture.ts";
 
 interface Options {

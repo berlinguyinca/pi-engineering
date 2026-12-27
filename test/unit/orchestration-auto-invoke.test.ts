@@ -7,7 +7,7 @@ import {
   decideAutoInvoke,
   isBareContinuation,
   missionToolReportedUnavailable,
-} from "../../src/orchestration/autoInvoke.ts";
+} from "../../src/execution/autoInvoke.ts";
 
 const base = { mode: "tui" as const, missionToolUnavailable: false, lastAutoInvoked: null, now: 1_000_000 };
 

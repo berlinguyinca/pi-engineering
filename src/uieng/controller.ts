@@ -25,7 +25,7 @@
  * Finding) from src/uieng/schemas.ts, rubric metric ids from src/uieng/rubric.ts,
  * the Pareto gate / AcceptanceDecision from src/uieng/tournament.ts,
  * disagreement from src/uieng/review.ts, and follows the declarative policy
- * pattern of src/orchestration/policies.ts.
+ * pattern of src/execution/policies.ts.
  */
 
 import { id as newId } from "../core/ids.ts";

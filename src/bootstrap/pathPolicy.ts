@@ -2,7 +2,7 @@
  * B02: pure path policy for bootstrap microtasks. Repo-relative; deny beats allow; no implicit **.
  * Normalization delegates to the existing write-domain canonicalizer so the two cannot drift.
  */
-import { canonicalizeWriteDomain } from "../orchestration/workset.ts";
+import { canonicalizeWriteDomain } from "../plan/writeDomain.ts";
 
 export interface PathPolicyInput {
   readonly allowPaths: readonly string[];

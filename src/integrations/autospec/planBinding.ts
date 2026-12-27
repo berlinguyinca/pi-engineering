@@ -7,8 +7,8 @@
  * an override: those come only from Pi's own configuration (`plan_review`).
  */
 
-import { canonicalPlanText, planDigestOf } from "../../orchestration/planRecords.ts";
-import { type PlanGateInput, type PlanGateResult, gatePlanBeforeWorkers } from "../../orchestration/planReview.ts";
+import { canonicalPlanText, planDigestOf } from "../../plan/planRecords.ts";
+import { type PlanGateInput, type PlanGateResult, gatePlanBeforeWorkers } from "../../plan/planReview.ts";
 import type { DagIngestResult } from "./dagIngest.ts";
 
 export type AutoSpecPlanOutcome =

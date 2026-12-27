@@ -3,15 +3,15 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
+import type { PlanTaskInput } from "../../src/core/workTypes.ts";
 import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import type { PlanTaskInput } from "../../src/orchestration/orchestrator.ts";
 import {
   MemoryPlanLedger,
   canonicalPlanText,
   planDigestOf,
   resolvePlanReviewPolicy,
-} from "../../src/orchestration/planRecords.ts";
-import { gatePlanBeforeWorkers } from "../../src/orchestration/planReview.ts";
+} from "../../src/plan/planRecords.ts";
+import { gatePlanBeforeWorkers } from "../../src/plan/planReview.ts";
 import { FilePendingPlanStore, PlannotatorAdapter, type PlannotatorTransport } from "../../src/platform/Plannotator.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 import type { EnvelopeDraft } from "../../src/runtime/herdr/envelope.ts";

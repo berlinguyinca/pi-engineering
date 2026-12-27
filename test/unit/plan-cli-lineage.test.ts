@@ -12,7 +12,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { runStandalonePlan } from "../../src/orchestration/standaloneEntry.ts";
+import { runStandalonePlan } from "../../src/plan/standalonePlan.ts";
 
 type Rec = Record<string, any>;
 const dagFixture = JSON.parse(

@@ -59,7 +59,7 @@ Two stages (spec 01):
    file classes, manifests, migrations, security paths) and **upgrades** the
    workflow class and required gates regardless of the semantic guess.
 
-Declarative policies (spec 00 §6) in `src/orchestration/policies.ts`:
+Declarative policies (spec 00 §6) in `src/execution/policies.ts`:
 
 | Policy | Triggers on | Requires |
 | ------ | ----------- | -------- |

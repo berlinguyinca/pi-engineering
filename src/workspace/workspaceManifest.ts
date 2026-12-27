@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, parse, relative, resolve, sep } from "node:path";
+import type { AuthorizedRoot, RepositoryBinding, WorkspaceManifest } from "../core/workTypes.ts";
 import { GitRepo } from "../git/GitRepo.ts";
 import { type RequestAnalysis, analyzeRequest } from "./pathIntent.ts";
-import type { AuthorizedRoot, RepositoryBinding, WorkspaceManifest } from "./types.ts";
 
 export class WorkspaceScopeError extends Error {
   readonly category = "WORKSPACE_SCOPE_MISMATCH" as const;
@@ -405,7 +405,7 @@ function repoIdFor(root: string): string {
 /** Resolve repository authority only from the user's request or launch cwd. */
 export class WorkspaceManifestResolver {
   async resolve(request: string, launchCwd: string): Promise<ResolvedWorkspace> {
-    // Named paths decide authority (src/orchestration/pathIntent.ts,
+    // Named paths decide authority (src/workspace/pathIntent.ts,
     // planAuthority); the launch cwd is only a fallback for requests that name
     // nothing binding. resolveRepository (legacy explicit repository argument)
     // keeps failing loudly.
