@@ -50,12 +50,6 @@ export interface BaselineVerdict {
 export interface CaptureBaselineOptions {
   signal?: AbortSignal;
   /**
-   * Mission build options for the base runs: a baseline build is still a build,
-   * so it gets the requesting mission's target dir and disk admission rather
-   * than bypassing them (issue #259).
-   */
-  runOptions?: Pick<VerifyRunOptions, "missionId" | "build">;
-  /**
    * Confirming runs of the profile at the base. A failure counts as
    * pre-existing only if it fails in every run; one that fails in only some is
    * flaky and is recorded separately so it can never mask a later regression.
@@ -169,7 +163,6 @@ export async function captureBaseline(
     const outcome = await provider.run(cwd, profile, store, {
       exhaustive: true,
       ...(options.signal ? { signal: options.signal } : {}),
-      ...(options.runOptions ?? {}),
     });
     // A run that died of the environment describes the machine, not the commit.
     if (outcome.stages.some((run) => run.summary.infrastructureFailure === true)) {

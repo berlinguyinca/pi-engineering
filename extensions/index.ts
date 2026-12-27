@@ -842,7 +842,6 @@ export function registerEngineering(pi: ExtensionAPI) {
           cwd: ctx.cwd,
           sessionId,
           // Sessions run no missions any more, so none is ever owned here.
-          getOwnedMissions: async () => [],
           getRuntime: async () => {
             const host = getHostMaintenance();
             if (!host) return undefined;
@@ -854,22 +853,19 @@ export function registerEngineering(pi: ExtensionAPI) {
                 ...new Set([
                   ...description.capabilities,
                   "runtime.prepare",
-                  // Still named for fleet coordinators that require them; there is no mission left to resume.
+                  // Herdr's fleet rollout upgrades only sessions that name this. There is no mission left to resume.
                   "mission.resumeAfterMaintenance",
-                  "mission.resume.selected-model.v1",
                 ]),
               ],
             };
           },
           onMaintenance: maintenanceHandler({
-            isInteractiveIdle,
             getHost: getHostMaintenance,
             getRuntime: async () => {
               const active = await getRuntimeByCwd(runtimeCwd(ctx.cwd)).catch(() => null);
               // Nothing to drain: only missions had background workers.
               return active ? { prepareForMaintenance: async () => ({ status: "ready" }) } : null;
             },
-            ownedMissionIds: async () => [],
           }),
           onNote: ctx.hasUI ? (note) => ctx.ui.notify(`[PI session note] ${redactSecrets(note)}`, "info") : undefined,
         });

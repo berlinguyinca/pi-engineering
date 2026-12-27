@@ -150,40 +150,6 @@ test("socket acknowledges running separately from completion and publishes actua
   }
 });
 
-test("owned missions are reported without tool progress and do not include sibling missions", async () => {
-  const dir = await root();
-  const server = await startSessionControl({
-    rootDir: join(dir, "control"),
-    cwd: dir,
-    sessionId: "owner",
-    getOwnedMissions: async () => [
-      {
-        id: "MSN-owned",
-        status: "BLOCKED",
-        health: null,
-        lastHeartbeatAt: null,
-        lastMeaningfulProgressAt: null,
-        tasks: [],
-        lastError: null,
-        revision: 7,
-        resumptionGeneration: 1,
-        operatorPaused: false,
-        resumeEligible: true,
-      },
-    ],
-  });
-  try {
-    const response = await requestSession(server.descriptor, { version: 1, op: "status" });
-    assert.equal(response.ok, true);
-    if (response.ok) {
-      assert.deepEqual(response.data.missionIds, ["MSN-owned"]);
-      assert.equal(response.data.missions[0]?.revision, 7);
-    }
-  } finally {
-    await server.close();
-  }
-});
-
 test("maintenance CLI carries structured requests and refuses mismatched targeting", async () => {
   const dir = await root();
   let calls = 0;

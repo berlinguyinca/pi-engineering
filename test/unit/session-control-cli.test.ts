@@ -62,14 +62,14 @@ test("CLI watch reports state changes without printing every fresh ping timestam
       signal: controller.signal,
     });
     await until(() => lines.length >= 1);
-    server.toolStarted("mission");
+    server.toolStarted("bash");
     await until(() => lines.length >= 2);
     controller.abort();
     assert.equal(await run, 0);
     const events = lines.map((line) => JSON.parse(line));
     assert.equal(events.length, 2);
     assert.equal(events[0][0].descriptor.sessionId, "watch");
-    assert.equal(events[1][0].reply.data.currentTool, "mission");
+    assert.equal(events[1][0].reply.data.currentTool, "bash");
   } finally {
     controller.abort();
     await server.close();

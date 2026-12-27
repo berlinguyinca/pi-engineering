@@ -22,8 +22,7 @@ function display(rows: SessionQueryResult[]): string {
   return `${rows
     .map(({ descriptor, reachable, reply }) => {
       const state = reachable && reply?.ok ? `${reply.data.currentTool ?? "idle"}` : "UNREACHABLE";
-      const mission = reachable && reply?.ok ? reply.data.missions.at(-1) : undefined;
-      return `${descriptor.instanceId}  ${state}  ${mission ? `${mission.id}:${mission.status}` : ""}  ${descriptor.cwd}`;
+      return `${descriptor.instanceId}  ${state}  ${descriptor.cwd}`;
     })
     .join("\n")}\n`;
 }
@@ -35,7 +34,6 @@ function watchKey(rows: SessionQueryResult[]): string {
       reachable,
       currentTool: reply?.ok ? reply.data.currentTool : null,
       lastToolProgressAt: reply?.ok ? reply.data.lastToolProgressAt : null,
-      missions: reachable && reply?.ok ? reply.data.missions : [],
     })),
   );
 }
@@ -147,7 +145,7 @@ export async function runSessionsCommand(args: string[], options: SessionCliOpti
     else
       out(
         `${descriptor.instanceId} responded at ${reply.data.respondedAt}; ` +
-          `tool=${reply.data.currentTool ?? "idle"}; mission=${reply.data.missions.at(-1)?.status ?? "none"}\n`,
+          `tool=${reply.data.currentTool ?? "idle"}\n`,
       );
     return 0;
   } catch (error) {

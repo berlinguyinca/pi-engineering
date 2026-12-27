@@ -48,7 +48,7 @@ import { discoverMissionHandover } from "./host/missionHandover.ts";
  */
 const TERMINAL_MISSION_STATUSES: ReadonlySet<MissionStatus> = new Set<MissionStatus>(["COMPLETE", "CANCELED"]);
 
-/** The slice of MissionStore the janitor needs; keeps the binding testable. */
+/** The slice of the old missions' history the janitor needs; keeps the binding testable. */
 export interface MissionLookup {
   getMission(
     missionId: string,

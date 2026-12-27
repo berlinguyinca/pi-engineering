@@ -67,7 +67,7 @@ export type ForkHostSources = Pick<
   "boundRoot" | "openRoot" | "links" | "downstreamPrs" | "onPrLinked"
 >;
 
-/** Adapter over MissionStore: a Mission is the work, its repository and base_ref are the scope. */
+/** Adapter over the history of old missions: a mission is the work, its repository and base_ref are the scope. */
 export function missionForkSources(
   store: {
     getTask(id: string): { task_id: string; mission_id: string; repo_id?: string } | undefined;
