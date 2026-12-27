@@ -5,6 +5,7 @@
  *   missions list   [--repo-id ID] [--created-after ISO] [--all] [--json]
  *     (no --store: every mission on this machine, across all runtime namespaces)
  *   missions list   --store <dir|orchestration.jsonl> [--repo-id ID] [--created-after ISO] [--all] [--json]
+ *   missions why    [--json] <missionId>   (searches this machine)
  *   missions why    --store <dir|orchestration.jsonl> [--json] <missionId>
  *
  * Current runtimes import `orchestration.jsonl` once into a machine-local namespace, so a legacy file can lack later
@@ -17,7 +18,7 @@ import { MIGRATIONS_FILE } from "../runtime/isolation/legacyMigration.ts";
 import { resolveOrchestrationOverride, resolveStateRoot } from "../runtime/isolation/stateDir.ts";
 import { compactLeaseEvents } from "./leaseCompaction.ts";
 import { type MissionSelector, listMissions } from "./missionCancel.ts";
-import { type MachineInventory, listMachineMissions } from "./missionInventory.ts";
+import { type MachineInventory, findMachineMission, listMachineMissions } from "./missionInventory.ts";
 import { MissionStore } from "./missionStore.ts";
 import { explainMission, formatMissionWhy } from "./missionWhy.ts";
 
@@ -32,6 +33,7 @@ export interface MissionsCliOptions {
 const USAGE =
   "usage: pi-engineering missions list [--repo-id ID] [--created-after ISO] [--all] [--json]   (this machine)\n" +
   "       pi-engineering missions list --store <dir|orchestration.jsonl> [--repo-id ID] [--created-after ISO] [--all] [--json]\n" +
+  "       pi-engineering missions why [--json] <missionId>   (this machine)\n" +
   "       pi-engineering missions why --store <dir|orchestration.jsonl> [--json] <missionId>\n" +
   "       pi-engineering missions compact-leases --file <events/*.jsonl> [--apply] [--json]\n";
 
@@ -146,6 +148,22 @@ export async function runMissionsCommand(args: string[], options: MissionsCliOpt
       err(`${error instanceof Error ? error.message : String(error)}\n${USAGE}`);
       return 2;
     }
+  }
+  if (sub === "why" && !rest.includes("--store")) {
+    const id = rest.find((arg) => !arg.startsWith("--"));
+    if (!id) {
+      err(`why requires a mission id\n${USAGE}`);
+      return 2;
+    }
+    const { store, unreadable } = await findMachineMission(id, options.env ?? process.env);
+    for (const { namespace, error } of store ? [] : unreadable) err(`could not read ${namespace}: ${error}\n`);
+    if (!store) {
+      err(`no mission ${id} on this machine; "pi-engineering missions list --all" shows every one\n`);
+      return 1;
+    }
+    const why = explainMission(store, id, { now: options.now });
+    out(rest.includes("--json") ? `${JSON.stringify(why, null, 2)}\n` : formatMissionWhy(why));
+    return 0;
   }
   let selector: MissionSelector;
   let storePath: string;

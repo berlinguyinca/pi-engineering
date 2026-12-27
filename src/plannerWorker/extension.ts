@@ -63,8 +63,6 @@ export interface PlannerWorkerHost {
   reviewPlan?: (planId: string, goal: string, tasks: PlanTaskInput[]) => Promise<string | null>;
   /** In-memory attention transition tracking; only terminal/stalled states publish to HerdR. */
   reportAttention?: (snapshot: MissionAttentionSnapshot) => void;
-  /** Operator-control lines (pause, model pin) of live orchestration missions. */
-  missionControlLines?: () => string[];
 }
 
 export interface PlannerWorkerIntegration {
@@ -171,15 +169,10 @@ export function registerPlannerWorker(
         const { repoRoot } = host;
         const config = await loadPlannerWorkerConfig(repoRoot);
         const out = await engineeringCommand(name, args, repoRoot, config);
-        // Which model this session's missions run on (the operator pin, if any),
-        // and every live mission an operator paused or pinned.
+        // Which model this session's runs use (the operator pin, if any).
         const text =
           name === "status"
-            ? [
-                describeModelChoice(sessionModelChoice(RuntimeSession.current().sessionId)),
-                ...(host.missionControlLines?.() ?? []),
-                out.text,
-              ].join("\n")
+            ? [describeModelChoice(sessionModelChoice(RuntimeSession.current().sessionId)), out.text].join("\n")
             : out.text;
         ctx.ui.notify(text, out.level);
       },

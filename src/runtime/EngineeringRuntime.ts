@@ -31,7 +31,6 @@ import { claimAuthorityGeneration } from "../ledger/authority.ts";
 import { DEFAULT_POLICY, loadExecutionConfig } from "../lifecycle/policy.ts";
 import { acceptsCustomTools, selectOmpWorker } from "../omp/selectWorker.ts";
 import { MissionStore } from "../orchestration/missionStore.ts";
-import { MissionObservability } from "../orchestration/observability/MissionObservability.ts";
 import type { MissionAttention } from "../orchestration/observability/attention.ts";
 import { ledgerPlanTasks, planReviewBlocker } from "../plan/sessionPlanGate.ts";
 import { tasksConflict, topoSort } from "../plan/taskDag.ts";
@@ -278,7 +277,6 @@ const PHASE_FOR_ROLE: Partial<Record<WorkerRole, RuntimePhaseEvent["phase"]>> = 
 const openedOrchestrationStores = new Map<string, OrchestrationNamespace>();
 /** Live mission state owners shared by sequential runtimes for one work dir. */
 const openedMissionStores = new Map<string, MissionStore>();
-const openedMissionObservability = new Map<string, MissionObservability>();
 const openedOrchestrationStoreReferences = new Map<string, number>();
 /** Concurrent same-repository initialization is single-flight. */
 const openingRuntimes = new Map<string, Promise<EngineeringRuntime>>();
@@ -475,12 +473,6 @@ export class EngineeringRuntime {
   steeringReceiver: SteeringReceiver | null = null;
   forkRuntime: ForkRuntime | null = null;
   externalBridge: ExternalBridge | null = null;
-  /**
-   * Mission observability service (spec 00 §observability): weighted-DAG
-   * progress, health/stall/loop detection, structured events, projection. Lives
-   * BESIDE the controller; the controller remains authoritative. Additive.
-   */
-  missionObservability: MissionObservability | null;
   /** Repository bindings authorized for orchestration missions in this runtime. */
   repositoryRegistry: RepositoryRegistry;
   /** Semantic tools whose repository services are selected from execution cwd. */
@@ -563,7 +555,6 @@ export class EngineeringRuntime {
     this.broker = null;
     this.git = null;
     this.missionStore = null;
-    this.missionObservability = null;
     this.repositoryRegistry = new RepositoryRegistry();
     this.coreTools = [];
   }
@@ -707,15 +698,6 @@ export class EngineeringRuntime {
             );
           }
         }
-      }
-      // Progress and activity of old missions, replayed from the same event store.
-      rt.missionObservability = openedMissionObservability.get(orchestrationPath) ?? null;
-      if (!rt.missionObservability) {
-        rt.missionObservability = MissionObservability.open({
-          backend: orchestrationBackend,
-          store: rt.missionStore,
-        });
-        openedMissionObservability.set(orchestrationPath, rt.missionObservability);
       }
       let routerAdapter: RoleRouterAdapter | Pick<RoleRouterAdapter, "route"> | undefined;
       try {
@@ -918,7 +900,6 @@ export class EngineeringRuntime {
     this.externalBridge?.stop();
     if (path) EngineeringRuntime.releaseOrchestrationReference(path);
     this.closed = true;
-    this.missionObservability = null;
     this.missionStore = null;
     await this.capabilityRegistry?.flush();
   }
@@ -939,7 +920,6 @@ export class EngineeringRuntime {
       return;
     }
     openedOrchestrationStoreReferences.delete(path);
-    openedMissionObservability.delete(path);
     openedMissionStores.delete(path);
     const namespace = openedOrchestrationStores.get(path);
     openedOrchestrationStores.delete(path);

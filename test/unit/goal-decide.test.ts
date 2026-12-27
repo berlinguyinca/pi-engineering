@@ -24,7 +24,7 @@ const settled: SettleFacts = {
   failed: false,
   evaluating: false,
   queuedInput: false,
-  missionRunning: false,
+  commandRunning: false,
 };
 const pass = { command: "npm test", exit_code: 0, artifact_uri: "a", tail: "ok" };
 const fail = { command: "npm test", exit_code: 1, artifact_uri: "a", tail: "1 failing" };
@@ -63,7 +63,7 @@ describe("goal: a settled run", () => {
   });
 
   it("waits for queued input, a running evaluation and a running mission (G-07)", () => {
-    for (const wait of ["queuedInput", "evaluating", "missionRunning"])
+    for (const wait of ["queuedInput", "evaluating", "commandRunning"])
       assert.deepEqual(onSettled(goal(), { ...settled, [wait]: true }), { do: "nothing" });
   });
 });

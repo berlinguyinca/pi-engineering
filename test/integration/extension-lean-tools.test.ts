@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import extension from "../../extensions/index.ts";
+import { REQUIRED_COMMANDS } from "../../src/runtime/host/runtimeEntry.ts";
 import { ENGINEERING_MODEL_TOOLS, LEAN_ACTIVE_TOOLS, setSessionToolProfile } from "../../src/tools/leanTools.ts";
 
 type Registered = { name: string; exposure?: string; defaultActive?: boolean };
@@ -118,7 +119,8 @@ test("/engineering-tools all|lean|status switches the session and leaves foreign
 
 test("every slash command the runtime requires is still registered", () => {
   const { commands } = load(undefined);
-  for (const name of ["engineer", "mission", "plan", "execute", "verify", "review", "engineering-model"]) {
+  for (const name of [...REQUIRED_COMMANDS, "engineering-model"]) {
     assert.ok(commands.has(name), `/${name} is registered`);
   }
+  for (const name of ["mission", "mission-status"]) assert.ok(!commands.has(name), `/${name} is gone`);
 });

@@ -36,7 +36,7 @@ import { discoverMissionHandover } from "./missionHandover.ts";
 export const runtimeApi = PI_ENGINEERING_RUNTIME_API;
 
 /** Commands the health check requires (spec §33 "commands registered"). */
-export const REQUIRED_COMMANDS = ["engineer", "mission", "plan", "execute", "verify", "review"];
+export const REQUIRED_COMMANDS = ["engineer", "plan", "execute", "verify", "review"];
 /** Tools the health check requires. */
 export const REQUIRED_TOOLS = ["ledger_read"];
 

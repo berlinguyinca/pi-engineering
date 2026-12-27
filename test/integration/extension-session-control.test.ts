@@ -99,11 +99,11 @@ test("extension publishes one live session, tool progress, UI-only note and life
     assert.equal(sessions.length, 1);
     assert.equal(sessions[0]!.sessionId, "pi-session-1");
     for (const handler of handlers.get("tool_execution_start") ?? [])
-      await handler({ toolName: "mission", toolCallId: "tool-1", args: {} }, ctx);
+      await handler({ toolName: "bash", toolCallId: "tool-1", args: {} }, ctx);
     for (const handler of handlers.get("tool_execution_update") ?? [])
       await handler(
         {
-          toolName: "mission",
+          toolName: "bash",
           toolCallId: "tool-1",
           args: {},
           partialResult: { content: [{ type: "text", text: "repairing task TSK-1" }] },
@@ -115,8 +115,8 @@ test("extension publishes one live session, tool progress, UI-only note and life
     if (status.ok) {
       assert.ok(status.data.runtime?.capabilities.includes("mission.resume.selected-model.v1"));
       assert.equal(status.data.runtime?.interactiveIdle, true);
-      assert.equal(status.data.currentTool, "mission");
-      assert.equal(status.data.lastToolProgress, "repairing task TSK-1");
+      assert.equal(status.data.currentTool, "bash");
+      assert.equal(status.data.lastToolProgress, null, "tool output is not published");
     }
     for (const handler of handlers.get("session_before_compact") ?? []) await handler({}, ctx);
     const compacting = await statusWhenReady(sessions[0]!);

@@ -3,7 +3,6 @@ import { test } from "node:test";
 
 import { deriveAttention } from "../../src/orchestration/observability/attention.ts";
 import type { RuntimeMissionActivityEvent } from "../../src/runtime/EngineeringRuntime.ts";
-import { presenceRank, projectPresence } from "../../src/status/presence.ts";
 
 /**
  * Health says whether a mission is moving; it does not say why the operator
@@ -271,51 +270,6 @@ test("no proof of life is stated, not hidden behind an active label", () => {
 test("a mission with nothing to say produces no attention", () => {
   assert.equal(deriveAttention(base()), null);
   assert.equal(deriveAttention(base({ state: "COMPLETE", health: "complete" })), null);
-});
-
-test("attention raises a mission's presence rank but never demotes one", () => {
-  const running = event();
-  const looped = event({
-    missionId: "MSN-loop",
-    attention: {
-      severity: "high",
-      reason: "repeated tool call ×9 — bash npm test",
-      evidence: [{ kind: "loop", detail: "repeated tool call ×9" }],
-    },
-  });
-  const needsYou = event({
-    missionId: "MSN-you",
-    state: "NEEDS_ATTENTION",
-    attention: {
-      severity: "critical",
-      reason: "waiting for you",
-      evidence: [{ kind: "operator_action_required", detail: "waiting for you" }],
-    },
-  });
-
-  assert.ok(presenceRank(looped) < presenceRank(running), "a looping mission outranks one merely running");
-  assert.equal(presenceRank(needsYou), 0, "the operator still comes first");
-  assert.equal(presenceRank(event({ state: "NEEDS_ATTENTION" })), 0, "no attention, same rank as before");
-});
-
-test("the working line leads with the evidence when there is any", () => {
-  const looped = event({
-    missionId: "MSN-loop",
-    title: "Payment retries",
-    action: "working on it",
-    summary: "working on it",
-    reason: "working on it",
-    attention: {
-      severity: "high",
-      reason: "repeated tool call ×9 — bash npm test",
-      evidence: [{ kind: "loop", detail: "repeated tool call ×9" }],
-    },
-  });
-
-  const view = projectPresence([looped], 4, T0);
-  assert.match(view.workingLine ?? "", /repeated tool call ×9/, "the line says why to look");
-  assert.doesNotMatch(view.workingLine ?? "", /working on it/, "self-narration is not evidence");
-  assert.equal(view.rows[0]?.attentionReason, "repeated tool call ×9 — bash npm test");
 });
 
 /**

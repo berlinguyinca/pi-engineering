@@ -226,27 +226,6 @@ test("task: names the work item and phase", () => {
   assert.match(renderStatus(s, 200, cfg, 0), /WI-12 implement/);
 });
 
-test("mission status: recovery token survives narrow layout and reason plus next action survive wide layout", () => {
-  const task = {
-    workItemId: "MSN-1",
-    phase: "acceptance 0/14 (0%)",
-    label: "Agent failed · workers 0 active",
-    missionStatus: {
-      token: "R2/3 STOP→provide",
-      reason: `repeated recovery fingerprint exhausted ${"detail ".repeat(30)}`,
-      next: `provide new material evidence ${"condition ".repeat(30)}`,
-    },
-  } as HarnessStatusState["task"];
-
-  const narrow = renderStatus(state({ task }), 24, cfg, 0);
-  assert.match(narrow, /^R2\/3 STOP→provide/);
-  assert.doesNotMatch(narrow, /^MSN-1 .*0%/);
-
-  const wide = renderStatus(state({ task }), 2_000, cfg, 0);
-  assert.match(wide, /why repeated recovery fingerprint exhausted/);
-  assert.match(wide, /next provide new material evidence/);
-});
-
 test("task: appends a truncated goal label when there is room", () => {
   const s = state({
     task: { workItemId: "WI-12", phase: "implement", label: "add retry to the gateway client for real" },
@@ -279,23 +258,6 @@ test("task: showTask=false hides the segment", () => {
   assert.doesNotMatch(renderStatus(s, 200, config, 0), /WI-12/);
 });
 
-test("mission live activity survives narrow layouts alongside its health", () => {
-  const task = {
-    workItemId: "MSN-1",
-    phase: "acceptance 0/14 (0%)",
-    missionStatus: {
-      token: "R0/3 CONTINUE",
-      reason: "running",
-      next: "monitor",
-      live: "STALLED · tests 42s · output 40s ago",
-    },
-  };
-  const line = renderStatus(state({ task }), 45, cfg, 0);
-  assert.match(line, /STALLED/);
-  assert.match(line, /tests 42s/);
-  assert.match(line, /output 40s ago/);
-});
-
 test("the default status bar is lean: no repository, worktree, throughput or task segments", () => {
   assert.equal(DEFAULT_STATUS_BAR_CONFIG.showRepository, false);
   assert.equal(DEFAULT_STATUS_BAR_CONFIG.showWorktree, false);
@@ -304,92 +266,4 @@ test("the default status bar is lean: no repository, worktree, throughput or tas
   assert.equal(DEFAULT_STATUS_BAR_CONFIG.showBranch, true);
   assert.equal(DEFAULT_STATUS_BAR_CONFIG.showModel, true);
   assert.equal(resolveStatusBarConfig({ PI_STATUS_BAR_SHOW_THROUGHPUT: "1" }).showThroughput, true);
-});
-
-test("the lean default hides mission status text but a paused mission keeps its resume hint", () => {
-  const base = {
-    cwd: "/home/u/proj",
-    branch: "main",
-    task: {
-      workItemId: "WI-1",
-      phase: "implement",
-      missionStatus: { token: "R1/8 CONTINUE→monitor", live: "tests 4s", reason: "active", next: "monitor" },
-    },
-  } as never;
-  const running = renderStatus(base, 200, DEFAULT_STATUS_BAR_CONFIG, 0);
-  assert.doesNotMatch(running, /why active/);
-  const paused = renderStatus(
-    {
-      ...(base as object),
-      task: {
-        workItemId: "WI-1",
-        phase: "implement",
-        missionStatus: { token: "R1/8 PAUSED (operator)", reason: "paused", next: "resume with /mission resume MSN-1" },
-      },
-    } as never,
-    200,
-    DEFAULT_STATUS_BAR_CONFIG,
-    0,
-  );
-  assert.match(paused, /PAUSED/);
-  assert.match(paused, /\/mission resume MSN-1/);
-  for (const width of [120, 100, 80]) {
-    const narrow = renderStatus(
-      {
-        ...(base as object),
-        cwd: "/home/wohlgemuth/IdeaProjects/some/deep/project",
-        task: {
-          workItemId: "WI-1",
-          phase: "implement",
-          missionStatus: {
-            token: "R1/8 PAUSED (operator)",
-            reason: "paused",
-            next: "PAUSED by operator at 2026-10-29T10:00:00Z — resume with /mission resume MSN-1 (add --model auto)",
-          },
-        },
-      } as never,
-      width,
-      DEFAULT_STATUS_BAR_CONFIG,
-      0,
-    );
-    assert.match(narrow, /\/mission resume MSN-1/, `width ${width}: ${narrow}`);
-  }
-});
-
-test("a mission the lean bar does not report adds nothing unless it is paused", () => {
-  // showMissionStatus is false here, so the only mission text allowed is the
-  // paused resume hint. An active mission contributes nothing at all — its
-  // token is not merely trimmed, it is never pushed.
-  const lean = {
-    cwd: "/home/u/proj",
-    branch: "main",
-  } as never;
-  const active = renderStatus(
-    {
-      ...(lean as object),
-      task: {
-        workItemId: "WI-1",
-        phase: "implement",
-        missionStatus: { token: "R1/8 CONTINUE→monitor", reason: "active", next: "monitor" },
-      },
-    } as never,
-    200,
-    DEFAULT_STATUS_BAR_CONFIG,
-    0,
-  );
-  assert.doesNotMatch(active, /CONTINUE→monitor/);
-  const paused = renderStatus(
-    {
-      ...(lean as object),
-      task: {
-        workItemId: "WI-1",
-        phase: "implement",
-        missionStatus: { token: "R1/8 PAUSED (operator)", reason: "paused", next: "resume with /mission resume MSN-1" },
-      },
-    } as never,
-    200,
-    DEFAULT_STATUS_BAR_CONFIG,
-    0,
-  );
-  assert.match(paused, /R1\/8 PAUSED \(operator\)/);
 });

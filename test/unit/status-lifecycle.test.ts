@@ -404,11 +404,10 @@ test("lifecycle: republishing an identical task does not redraw the footer", () 
       workItemId: "m1",
       phase: "mission",
       label: "EXECUTING · build",
-      missionStatus: { token: "running", reason: "r", next: "n" },
     };
     controller.setTask(task);
     const afterFirst = h.renderCount;
-    controller.setTask({ ...task, missionStatus: { ...task.missionStatus } });
+    controller.setTask({ ...task });
     assert.equal(h.renderCount, afterFirst, "an identical task is not a change");
     controller.setTask({ ...task, label: "EXECUTING · test" });
     assert.ok(h.renderCount > afterFirst, "a changed task still redraws");

@@ -71,7 +71,6 @@ const MERGED_COMMANDS = [
   "engineering-plan",
   "engineering-workers",
   // existing feature commands
-  "mission",
   "engineer",
 ];
 

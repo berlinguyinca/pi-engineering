@@ -10,7 +10,7 @@ import { resolveStateRoot } from "../../src/runtime/isolation/stateDir.ts";
 import { FakeWorkerExecutor } from "../../src/workers/FakeWorkerExecutor.ts";
 import { oldMission, writeOldMissions } from "../support/oldMissions.ts";
 
-async function list(...args: string[]) {
+async function missions(...args: string[]) {
   let out = "";
   let err = "";
   const write = (text: string) => {
@@ -19,9 +19,11 @@ async function list(...args: string[]) {
   const error = (text: string) => {
     err += text;
   };
-  const code = await runMissionsCommand(["list", ...args], { write, error });
+  const code = await runMissionsCommand(args, { write, error });
   return { code, out, err };
 }
+
+const list = (...args: string[]) => missions("list", ...args);
 
 function snapshot(dir: string): Record<string, string> {
   return Object.fromEntries(
@@ -71,6 +73,14 @@ test("missions list without --store finds missions of every repository, beside a
     const all = JSON.parse((await list("--all", "--json")).out);
     const ids = all.missions.map((row: { missionId: string }) => row.missionId);
     for (const id of ["MSN-open-0", "MSN-ended-0", "MSN-open-1", "MSN-ended-1"]) assert.ok(ids.includes(id), id);
+
+    // One mission is explained by its id alone, also when its repository is gone.
+    const why = await missions("why", "MSN-open-1");
+    assert.equal(why.code, 0, why.err);
+    assert.match(why.out, /Mission MSN-open-1 \[NEW\] open 1/);
+    const unknown = await missions("why", "MSN-nowhere");
+    assert.equal(unknown.code, 1);
+    assert.match(unknown.err, /no mission MSN-nowhere on this machine/);
     assert.deepEqual(snapshot(resolveStateRoot()), before);
 
     // A store that cannot be read makes the listing fail, not silently shorter.

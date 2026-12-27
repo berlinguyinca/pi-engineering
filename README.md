@@ -469,7 +469,6 @@ diffs, tokens and tests, use the Herdr agent inspector
 | `PI_STATUS_BAR_ENABLED` | `true` | Disable the footer entirely |
 | `PI_STATUS_BAR_SHOW_WAIT` | `true` | Show why the runtime is waiting |
 | `PI_STATUS_BAR_SHOW_TASK` | `false` | Show the engineering task in flight |
-| `PI_STATUS_BAR_SHOW_MISSION_STATUS` | `false` | Show the mission `token · why · next` text (a paused mission's resume hint always shows) |
 | `PI_STATUS_BAR_SHOW_MODEL` | `true` | Show the producing model |
 | `PI_STATUS_BAR_SHOW_THROUGHPUT` | `false` | Show rolling output tokens/sec |
 | `PI_STATUS_BAR_SHOW_BRANCH` / `_DIRECTORY` | `true` | Git and path segments |
@@ -682,8 +681,8 @@ workers and the interactive session can retrieve task context cheaply.
 
 ### Old missions
 
-Missions are retired: use `/engineer <goal>` or `/execute <request>`. Missions an earlier version ran can still be read
-with `/mission-status`, `/mission why <id>` and `pi-engineering missions list`.
+Missions are retired: use `/engineer <goal>` or `/execute <request>`. Missions an earlier version ran still show in
+`/work`, and `pi-engineering missions list` lists every unfinished one on this machine.
 
 ## Development
 

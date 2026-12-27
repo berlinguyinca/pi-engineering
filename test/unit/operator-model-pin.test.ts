@@ -30,7 +30,6 @@ import {
   adoptOperatorModelPin,
   claimMissionForSession,
   clearOperatorModelPin,
-  describeMissionModel,
   describeModelChoice,
   onOperatorModelSelect,
   releaseMissionModelPin,
@@ -38,7 +37,6 @@ import {
   resetSessionModelChoice,
   sessionModelChoice,
 } from "../../src/runtime/operatorModelPin.ts";
-import { missionReportLines } from "../../src/tools/missionReport.ts";
 import { MODEL_SUPERSEDED, type WorkerExecutor } from "../../src/workers/WorkerExecutor.ts";
 
 /** A private scratch directory (never the shared system temp dir itself). */
@@ -165,8 +163,6 @@ describe("operator model pin: mission adoption", () => {
         [[ours, null, `gw/${DEEPSEEK.id}`]],
         "adopted exactly once",
       );
-      assert.equal(describeMissionModel(f.store.getMission(ours)!), `model: gw/${DEEPSEEK.id} (operator pin)`);
-      assert.ok(missionReportLines(f.store, ours).includes(`model: gw/${DEEPSEEK.id} (operator pin)`));
 
       // Restart: a fresh store replays the pin, and a session with no opinion keeps it.
       await f.store.flush();

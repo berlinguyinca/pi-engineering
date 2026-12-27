@@ -11,7 +11,6 @@ import {
 import type { GatewayWaitSignal } from "../../src/gateway/signals.ts";
 import { MissionStore } from "../../src/orchestration/missionStore.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
-import { missionReportLines } from "../../src/tools/missionReport.ts";
 
 /**
  * #418 — a mission parked on gateway capacity tells the operator only that it
@@ -132,43 +131,6 @@ test("the queue state persists on the stop record", async () => {
   assert.equal(stop?.queue?.queued, 31, "the queue load is durable, not just live");
   assert.equal(stop?.queue?.queueLimit, 100);
   assert.equal(stop?.queue?.retryAfterMs, 90_000);
-});
-
-/** The operator report shows the load and the ETA, not an open-ended wait. */
-test("the report shows queue load and ETA for a capacity-parked mission", () => {
-  const store = MissionStore.open(JsonlEventStore.inMemory());
-  const mission = parkedMission(store);
-  const now = Date.now();
-
-  store.stopMission(mission.mission_id, {
-    reason: "provider queue is saturated",
-    preservedWork: [],
-    attemptedRecoveries: [],
-    resumeCondition: "a healthy provider probe must succeed",
-    queue: { observedAtMs: now - 5_000, queued: 31, queueLimit: 100, activeLimit: 4, retryAfterMs: 90_000 },
-  });
-
-  const lines = missionReportLines(store, mission.mission_id).join("\n");
-  assert.match(lines, /Queue: 31 of 100 queued · 4 admitted/, "the operator sees how loaded the queue is");
-  // The retry-after was read 5s ago, so the ETA counts that down.
-  assert.match(lines, /ETA ~1m 25s/, "and roughly how long it will be");
-});
-
-/** A stop with no queue state reports no queue line — nothing is invented. */
-test("a stop without queue state invents nothing", () => {
-  const store = MissionStore.open(JsonlEventStore.inMemory());
-  const mission = parkedMission(store);
-
-  store.stopMission(mission.mission_id, {
-    reason: "recovery budget exhausted",
-    preservedWork: [],
-    attemptedRecoveries: [],
-    resumeCondition: "new candidate evidence is required",
-  });
-
-  const lines = missionReportLines(store, mission.mission_id).join("\n");
-  assert.doesNotMatch(lines, /Queue:/);
-  assert.doesNotMatch(lines, /ETA/);
 });
 
 /**
