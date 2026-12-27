@@ -48,7 +48,7 @@ import { TaskLineageProjector } from "../work/taskLineage.ts";
 import { ledgerTaskRefs } from "../work/taskRefs.ts";
 import { type WorkOutage, workOutage } from "../work/workOutage.ts";
 import { PiWorkerExecutor } from "../workers/PiWorkerExecutor.ts";
-import type { WorkerExecutor, WorkerRequest } from "../workers/WorkerExecutor.ts";
+import type { WorkerExecutor, WorkerRequest, WorkerRun } from "../workers/WorkerExecutor.ts";
 import { WAITING_FOR_INFERENCE_SUMMARY } from "../workers/activity.ts";
 import { RepositoryRegistry } from "../workspace/repositoryRegistry.ts";
 import { type SteeringReceiver, createSteeringReceiver } from "./herdr/SteeringReceiver.ts";
@@ -75,6 +75,7 @@ import {
 import { isReloadShutdown } from "./isolation/reloadCustody.ts";
 import { resolveStateRoot, worktreeRuntimeDir } from "./isolation/stateDir.ts";
 import { LedgerTransitions } from "./ledgerTransitions.ts";
+import { type ModelRef, QUOTA_EXHAUSTED, nextQuotaFallback, ranOutOfQuota } from "./quotaSwitch.ts";
 
 /** Plans this process is running, by ledger file and plan id: two runtimes in one session share its cross-process claim. */
 const plansRunningHere = new Set<string>();
@@ -1012,6 +1013,61 @@ export class EngineeringRuntime {
     };
   }
 
+  /** Run the worker; when its provider quota is exhausted, run it again on the operator's next fallback model. */
+  private async runOnQuotaFallbacks(
+    executor: WorkerExecutor,
+    req: WorkerRequest,
+  ): Promise<{ run: WorkerRun; outage?: WorkOutage }> {
+    const exhausted: string[] = [];
+    let current = req;
+    for (;;) {
+      let reported = false;
+      const run = await executor.run({
+        ...current,
+        onActivity: (event) => {
+          if (event.inferenceFailure === "quota") reported = true;
+          req.onActivity?.(event);
+        },
+      });
+      if (!ranOutOfQuota(run, reported)) return { run };
+      const used = current.modelOverride
+        ? `${current.modelOverride.provider}/${current.modelOverride.id}`
+        : run.usage?.model;
+      if (used) exhausted.push(used);
+      const next = await nextQuotaFallback({
+        agentDir: this.agentDir ?? getAgentDir(),
+        cwd: this.cwd,
+        role: req.role,
+        exhausted,
+        registry: await this.registeredModels(executor),
+      });
+      if ("reason" in next) return { run, outage: { marker: QUOTA_EXHAUSTED, detail: next.reason } };
+      emitTelemetry({
+        level: "warning",
+        text: `${req.role}: provider quota exhausted${used ? ` on ${used}` : ""}; continuing on ${next.model.provider}/${next.model.id}`,
+      });
+      current = {
+        ...req,
+        modelOverride: next.model,
+        ...(req.role === "implementer"
+          ? {
+              task: `${req.task}\n\nAn earlier worker stopped because its provider quota ran out. Its changes may already be in this directory: check git status and git log first, and continue from there.`,
+            }
+          : {}),
+      };
+    }
+  }
+
+  private async registeredModels(executor: WorkerExecutor): Promise<ModelRef[] | null> {
+    if (!(executor instanceof PiWorkerExecutor)) return null;
+    try {
+      const models = await (await executor.getModelRuntime()).getAvailable();
+      return models.map((model) => ({ provider: model.provider, id: model.id }));
+    } catch {
+      return null;
+    }
+  }
+
   private async runWorker(
     role: WorkerRole,
     task: string,
@@ -1123,10 +1179,11 @@ export class EngineeringRuntime {
         idempotency_key: `${runId}:started`,
       },
     );
-    let run: Awaited<ReturnType<WorkerExecutor["run"]>>;
+    let run: WorkerRun;
+    let quotaOutage: WorkOutage | undefined;
     const stopHeartbeat = this.startRunHeartbeat(opts.wi.id, this.actor(runId, role), runMeta, liveness);
     try {
-      run = await executor.run(req);
+      ({ run, outage: quotaOutage } = await this.runOnQuotaFallbacks(executor, req));
       stopHeartbeat();
     } catch (error) {
       stopHeartbeat();
@@ -1139,7 +1196,7 @@ export class EngineeringRuntime {
       );
       throw error;
     }
-    const outage = workOutage(run);
+    const outage = quotaOutage ?? workOutage(run);
     if (outage) this.outages.set(opts.wi.id, outage);
     else this.outages.delete(opts.wi.id);
     await this.recordAgentEvent(

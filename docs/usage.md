@@ -2082,7 +2082,7 @@ known is **128 000** tokens — never 260 000/262 144, which came from an admiss
 implementation rather than from any model.
 
 
-### `/room` and context thresholds
+### `/room`
 
 `/room` is a thin client over Herdr's authenticated collaboration API, using only the `herdr:` block above (`url`,
 `api_key_file`, `room_id`; the key is sent as `Authorization: Bearer` and never printed). `/room` shows the compact
@@ -2093,23 +2093,27 @@ Put `--room <id>` first (`/room --room other log`) to select another
 room. The wire contract was verified against a real Herdr control plane; see `docs/integration/herdr-room-wire-contract.md`
 (the key must be a collaboration user token, not an ingest key).
 
-Automatic context handoffs ran only for missions, so these settings have no effect at the moment
-([removal plan](specs/pi-engineering-missionless-fabric-20261028-v1/MISSION-REMOVAL-PLAN.md)).
+### When provider quota runs out
 
-Context handoffs use one threshold triple, default `soft` 0.70 (phase boundary hands off), `preferred` 0.80 (checkpoint
-and a `context` handoff at the next checkpoint or phase boundary) and `emergency` 0.90 (checkpoint and handoff at once).
-Adjust it in the global `engineering.yaml`; a model entry wins over a runtime (provider) entry:
+List fallback models in the global `engineering.yaml` (`~/.pi/agent/engineering.yaml`; a repository cannot set them):
 
 ```yaml
-context_thresholds:
-  preferred: 0.82
-  runtimes:
-    llama.cpp: { soft: 0.6, preferred: 0.7, emergency: 0.85 }
-  models:
-    "glm-*": { emergency: 0.95 }
+quota_fallbacks:
+  roles:
+    implementer: [provider/model-b, provider/model-c]   # order = preference
+  default: [provider/model-z]                           # roles without their own list
 ```
 
-Each handoff record carries its `cause`: `context_pressure` or `quota_exhausted` (provider quota is a separate trigger).
+When a worker of `/engineer`, `/execute <id>` or `/tournament` runs out of provider quota or credits, the same step
+runs again on the next listed model. This does not use up a round, and a model that ran out is not tried again in that
+step. If no listed model is left, or none is configured, the work pauses with the reason and nothing is merged. An
+invalid block (unknown model id, duplicate, wrong shape) switches nothing. `pi-engineering doctor` checks the shape.
+`.pi/engineering.yaml` has a commented example.
+
+Workers compact their own context, and every step of `/engineer` starts a new session, so there are no automatic
+context handoffs any more. A `context_thresholds:` block has no effect and can be deleted.
+
+### Herdr event sequence
 
 Sequence recovery: Herdr orders each source by `source_sequence`. If Pi's sequence file is lost or restored from an
 older copy, Pi lifts the counter above its own outbox, and on a `409` naming a taken sequence it learns the server's

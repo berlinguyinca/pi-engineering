@@ -56,8 +56,10 @@ either connected to `/engineer` and `/execute` or removed with its setting:
   (`src/plan/sessionPlanGate.ts`)
 - the AutoSpec design gate and the decision-reference sweep (#510): **connected** to `/engineer`, `/execute` and
   `/tournament`, checked before the merge (`src/verify/completionChecks.ts`)
-- the automatic context handoff at the soft, preferred and emergency thresholds (`context_thresholds:`)
-- switching to another model when provider quota runs out (`quota_fallbacks:`)
+- the automatic context handoff at the soft, preferred and emergency thresholds (`context_thresholds:`):
+  **removed**. Workers compact their own context and every step starts a new session. The code goes with the engine.
+- switching to another model when provider quota runs out (`quota_fallbacks:`): **connected** to the worker runs of
+  `/engineer`, `/execute <id>` and `/tournament` (`src/runtime/quotaSwitch.ts`)
 
 GitHub links, re-review requests and gate decisions are kept on the Ledger (`src/github/ledgerStore.ts`). The mission
 store only reads the links of old missions.
