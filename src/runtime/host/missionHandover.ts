@@ -15,9 +15,8 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { MissionStore } from "../../orchestration/missionStore.ts";
+import { OldMissions } from "../../missions/OldMissions.ts";
 import type { StoredEvent } from "../../platform/eventstore/backend.ts";
-import { JsonlEventStore } from "../../platform/eventstore/jsonl.ts";
 import { readMergedEvents } from "../isolation/SessionEventStore.ts";
 import { resolveWorktreeIdentity } from "../isolation/WorktreeIdentity.ts";
 import { resolveOrchestrationOverride, resolveStateRoot, worktreeRuntimeDir } from "../isolation/stateDir.ts";
@@ -97,9 +96,7 @@ export async function readOrchestrationEvents(
 export async function readMissionFacts(events: StoredEvent[]): Promise<MissionHandoverFacts> {
   const facts: MissionHandoverFacts = { active: [], pending: [], inferenceWaits: [], statuses: {} };
   if (events.length === 0) return facts;
-  const backend = JsonlEventStore.inMemory();
-  await backend.appendAll(events);
-  const store = MissionStore.open(backend);
+  const store = OldMissions.fromEvents(events);
   for (const mission of store.listMissions()) {
     facts.statuses[mission.mission_id] = mission.status;
     facts.endedAt ??= {};

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { runMissionsCommand } from "../../src/orchestration/missionCancelCli.ts";
+import { runMissionsCommand } from "../../src/missions/cli.ts";
 import { EngineeringRuntime } from "../../src/runtime/EngineeringRuntime.ts";
 import { resolveStateRoot } from "../../src/runtime/isolation/stateDir.ts";
 import { FakeWorkerExecutor } from "../../src/workers/FakeWorkerExecutor.ts";
@@ -43,10 +43,10 @@ test("missions list without --store finds missions of every repository, beside a
         execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: root });
       git("init", "-q");
       git("commit", "--allow-empty", "-qm", "init");
-      await writeOldMissions(root, (store) => {
+      await writeOldMissions(root, (log) => {
         for (const kind of ["open", "ended"])
-          oldMission(store, root, `${kind} ${index}`, { mission_id: `MSN-${kind}-${index}` });
-        store.transitionMission(`MSN-ended-${index}`, "CANCELED");
+          oldMission(log, root, `${kind} ${index}`, { mission_id: `MSN-${kind}-${index}` });
+        log.status(`MSN-ended-${index}`, "CANCELED");
       });
       // Opening imports them into this machine's namespace.
       runtimes.push(

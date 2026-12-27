@@ -55,15 +55,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { disciplineFromEnv } from "../../src/taskDiscipline/config.ts";
 import { TaskDiscipline } from "../../src/taskDiscipline/hook.ts";
-import { panelReader } from "../../src/taskDiscipline/panel.ts";
 import { requestReview } from "../../src/taskDiscipline/review.ts";
-test("panel cache resists caller mutation and notices appended decisions", async (t) => {
+test("the panel is read afresh each time and notices appended decisions", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "summary-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const file = join(root, "contract.json");
   const log = join(root, "audit");
   const env = { PI_TASK_DISCIPLINE: "enforce_all", PI_TASK_CONTRACT_FILE: file, PI_TASK_DISCIPLINE_LOG: log };
-  const read = panelReader(env);
+  const read = () => disciplinePanel(env);
   assert.equal(read(), undefined);
   writeFileSync(
     file,

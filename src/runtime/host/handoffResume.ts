@@ -8,7 +8,7 @@
  * pure data — no I/O, no storage — and never mutates its input.
  */
 
-import type { MissionLease } from "../../orchestration/types.ts";
+import type { MissionLease } from "../../missions/types.ts";
 import type { HandoffRecord } from "./handoffKinds.ts";
 
 /** The kinds of external side effect a handoff may have performed. */

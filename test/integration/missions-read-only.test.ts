@@ -11,13 +11,12 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import extension from "../../extensions/index.ts";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import { MissionObservability } from "../../src/orchestration/observability/MissionObservability.ts";
+import { OldMissions } from "../../src/missions/OldMissions.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 import { MissionsRetiredError, assertWritable, refuseWrites } from "../../src/platform/eventstore/readOnly.ts";
 import { EngineeringRuntime } from "../../src/runtime/EngineeringRuntime.ts";
 import { FakeWorkerExecutor } from "../../src/workers/FakeWorkerExecutor.ts";
-import { oldMission, writeOldMissions } from "../support/oldMissions.ts";
+import { OldMissionLog, oldMission, writeOldMissions } from "../support/oldMissions.ts";
 
 const exec = promisify(execFile);
 type Handler = (event: unknown, ctx: unknown) => unknown;
@@ -39,9 +38,9 @@ function history(eventsDir: string): Record<string, string> {
 
 test("a refused backend rejects every way of appending and still reads", async () => {
   const raw = JsonlEventStore.inMemory();
-  const seed = MissionStore.open(raw);
-  const old = oldMission(seed, "/repo", "kept");
-  await seed.flush();
+  const log = new OldMissionLog();
+  const old = oldMission(log, "/repo", "kept");
+  await raw.appendAll(log.events);
   const count = raw.all().length;
   const backend = refuseWrites(raw);
   const event = raw.all()[0]!;
@@ -50,12 +49,7 @@ test("a refused backend rejects every way of appending and still reads", async (
   assert.throws(() => assertWritable(backend), MissionsRetiredError);
   assert.doesNotThrow(() => assertWritable(raw));
 
-  const store = MissionStore.open(backend);
-  assert.equal(store.getMission(old.mission_id)?.title, "kept");
-  assert.throws(() => oldMission(store, "/repo", "new"), /Missions are retired/);
-  assert.throws(() => store.transitionMission(old.mission_id, "CANCELED"), /Missions are retired/);
-  const observability = MissionObservability.open({ backend, store });
-  assert.throws(() => observability.missionCreated(old.mission_id, "x"), /Missions are retired/);
+  assert.equal(OldMissions.fromEvents(backend.all()).getMission(old.mission_id)?.title, "kept");
   assert.equal(raw.all().length, count, "nothing was appended");
 });
 
@@ -85,10 +79,10 @@ test("a session has no mission command, shows old missions in /work and /summary
     return notices.map((notice) => notice.text).join("\n");
   };
   try {
-    const mission = await writeOldMissions(root, (store) => {
-      const created = oldMission(store, root, "half finished");
+    const mission = await writeOldMissions(root, (log) => {
+      const created = oldMission(log, root, "half finished");
       for (const status of ["CLASSIFYING", "PLANNING", "READY", "EXECUTING"] as const)
-        store.transitionMission(created.mission_id, status);
+        log.status(created.mission_id, status);
       return created;
     });
     const id = mission.mission_id;
@@ -118,7 +112,7 @@ test("a session has no mission command, shows old missions in /work and /summary
     assert.match(await say("summary"), /half finished/);
     assert.doesNotMatch(await say("engineering-status"), new RegExp(id), "no mission line in the status");
 
-    assert.throws(() => oldMission(runtime.missionStore!, root, "new"), /Missions are retired/);
+    assert.equal(runtime.missionStore?.getMission(id)?.status, "EXECUTING");
     await runtime.close();
     for (const handler of handlers.get("session_shutdown") ?? []) await handler({}, ctx);
     assert.deepEqual(history(eventsDir), before, "mission history is untouched");

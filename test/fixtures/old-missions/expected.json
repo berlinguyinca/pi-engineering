@@ -1,0 +1,33 @@
+{
+  "why": "Mission MSN-real-repair [COMPLETE] repair failed gate\nBlocking task: TSK-legacy-integration [FAILED] integrate preserved implementation\nFailure: ORPHANED_EXECUTION - integrated nothing after canceled worker\nRetries: probe 0/0, zero-tool 0/0\nStranded work: /work/checkout, candidate-baseline-real, f81fe66aa95b52fddc55fda6ea5638ae971008d8\nExecution mode: not recorded\nUsage:\n  TSK-current-candidate integrator prompt=0 completion=0 attempts=0 resumes=0 thinking=off wall=0s (queued 0s, admitted 0s, inference 0s, tools 0s, verifier 0s)\n  TSK-failed-gate implementer prompt=0 completion=0 attempts=0 resumes=0 thinking=off wall=0s (queued 0s, admitted 0s, inference 0s, tools 0s, verifier 0s)\n  TSK-legacy-integration integrator prompt=0 completion=0 attempts=0 resumes=0 thinking=off wall=0s (queued 0s, admitted 0s, inference 0s, tools 0s, verifier 0s)\n  RCV-f0ed4b9d408f1682a14e-TSKc4e6d4f9-1 implementer prompt=0 completion=0 attempts=1 resumes=0 thinking=off wall=0s (queued 0s, admitted 0s, inference 0s, tools 0s, verifier 0s)\n  RCV-f0ed4b9d408f1682a14e-TSKfcd1ec2e-1 integrator prompt=0 completion=0 attempts=1 resumes=0 thinking=off wall=0s (queued 0s, admitted 0s, inference 0s, tools 0s, verifier 0s)\n  TSK-2k2AJ0 validator prompt=0 completion=0 attempts=0 resumes=0 thinking=off wall=0s (queued 0s, admitted 0s, inference 0s, tools 0s, verifier 0s)\n  TSK-A7s0ye reviewer prompt=0 completion=0 attempts=0 resumes=0 thinking=off wall=0s (queued 0s, admitted 0s, inference 0s, tools 0s, verifier 0s)\nRemedy:\n  none (mission is terminal)\n",
+  "list": [
+    {
+      "missionId": "MSN-real-repair",
+      "status": "COMPLETE",
+      "createdAt": "2026-12-27T18:22:09.991Z",
+      "repoIds": ["repo-real-repair"],
+      "title": "repair failed gate",
+      "terminal": true,
+      "stopped": false,
+      "resumeCondition": null
+    }
+  ],
+  "tasks": [
+    ["MSN-real-repair", "done", "COMPLETE", 6],
+    ["TSK-current-candidate", "done", "SUCCEEDED", 1],
+    ["TSK-failed-gate", "cancelled", "CANCELED", 1],
+    ["TSK-legacy-integration", "blocked", "FAILED", 0],
+    ["RCV-f0ed4b9d408f1682a14e-TSKc4e6d4f9-1", "done", "SUCCEEDED", 1],
+    ["RCV-f0ed4b9d408f1682a14e-TSKfcd1ec2e-1", "done", "SUCCEEDED", 1],
+    ["TSK-2k2AJ0", "done", "SUCCEEDED", 1],
+    ["TSK-A7s0ye", "done", "SUCCEEDED", 1]
+  ],
+  "runs": [
+    ["EXC-HEHsFN", "TSK-current-candidate", "finished", null, null],
+    ["EXC-TfKhTf", "TSK-failed-gate", "finished", "cancelled", null],
+    ["EXC-y0C6Gq", "RCV-f0ed4b9d408f1682a14e-TSKc4e6d4f9-1", "finished", null, null],
+    ["EXC-9NTEZX", "RCV-f0ed4b9d408f1682a14e-TSKfcd1ec2e-1", "finished", null, null],
+    ["EXC-8akqmh", "TSK-2k2AJ0", "finished", null, null],
+    ["EXC-fzOcAQ", "TSK-A7s0ye", "finished", null, null]
+  ]
+}

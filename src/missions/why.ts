@@ -1,19 +1,19 @@
 /**
- * `/mission why <id>`: one answer to "why did this mission not finish?".
+ * `pi-engineering missions why <id>`: one answer to "why did this mission not finish?".
  *
  * Pure projection over durable store entities (tasks, executions, failure
  * classifications, recovery decisions, leases, stops). Also owns the typed
  * per-task accounting (`TaskUsage`) and per-model error rollups so the same
  * numbers appear in the published snapshot and in `why`.
  */
-import type { MissionStore } from "./missionStore.ts";
+import type { OldMissions } from "./OldMissions.ts";
 import { PLANNER_CLARIFICATION_CATEGORY } from "./types.ts";
 import type {
-  Execution,
+  MissionExecution as Execution,
   FailureClassification,
-  OrchestrationTask,
+  MissionTask as OrchestrationTask,
   RecoveryDecision,
-  ValidationEvidence,
+  MissionValidation as ValidationEvidence,
 } from "./types.ts";
 
 /** Wall time of one task, split by where it was spent. */
@@ -249,7 +249,7 @@ export interface ExplainOptions {
   executionMode?: ExecutionModeRecord | null;
 }
 
-export function explainMission(store: MissionStore, missionId: string, options: ExplainOptions = {}): MissionWhy {
+export function explainMission(store: OldMissions, missionId: string, options: ExplainOptions = {}): MissionWhy {
   const mission = store.getMission(missionId);
   if (!mission) throw new Error(`unknown mission ${missionId}`);
   const now = options.now ?? Date.now();

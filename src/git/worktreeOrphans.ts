@@ -10,7 +10,7 @@
  * cleanup pipeline can make one deterministic decision per worktree.
  */
 
-import type { MissionStatus } from "../orchestration/types.ts";
+import type { MissionStatus } from "../missions/types.ts";
 import type { ResourceRecord } from "../resources/ResourceRegistry.ts";
 import type { LeaseRecord } from "../runtime/isolation/LeaseManager.ts";
 import { parseWorktreeOwner } from "./worktreeJanitor.ts";

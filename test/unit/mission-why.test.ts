@@ -3,90 +3,66 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { runMissionsCommand } from "../../src/orchestration/missionCancelCli.ts";
-import { buildMissionSnapshotFile } from "../../src/orchestration/missionSnapshot.ts";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import {
-  buildVerifierStages,
-  explainMission,
-  formatMissionWhy,
-  inheritedFailuresOf,
-} from "../../src/orchestration/missionWhy.ts";
+import { runMissionsCommand } from "../../src/missions/cli.ts";
+import { buildVerifierStages, explainMission, formatMissionWhy, inheritedFailuresOf } from "../../src/missions/why.ts";
 import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
+import { OldMissionLog, oldMission } from "../support/oldMissions.ts";
 
-function seed(store: MissionStore, missionId = "MSN-why") {
-  store.createMission({
-    mission_id: missionId,
-    title: "why mission",
-    goal: "g",
-    user_request: "g",
-    repository: ".",
-    base_ref: "HEAD",
-    risk_profile: "medium",
-    workflow_class: "engineering",
-  });
-  const task = store.createTask({
-    mission_id: missionId,
-    kind: "agent",
-    role: "implementer",
-    objective: "do the thing",
-  });
-  return { missionId, task };
-}
-
-function failTask(store: MissionStore, taskId: string, reason: string) {
-  store.transitionTask(taskId, "READY");
-  store.transitionTask(taskId, "RUNNING");
-  store.transitionTask(taskId, "FAILED", "system", { failure_reason: reason });
+function seed(log: OldMissionLog, missionId = "MSN-why") {
+  oldMission(log, ".", "why mission", { mission_id: missionId });
+  return { missionId, task: log.task(missionId, "do the thing") };
 }
 
 describe("mission why", () => {
   it("names the custody/lease holder with session and pid", () => {
-    const store = MissionStore.open(JsonlEventStore.inMemory());
-    const { missionId, task } = seed(store);
-    failTask(
-      store,
+    const log = new OldMissionLog();
+    const { missionId, task } = seed(log);
+    log.failTask(
       task.task_id,
       "repository repo-1 is in the custody of another live session (session f4c3cd60 (pid 2893918))",
     );
-    const why = explainMission(store, missionId);
+    const why = explainMission(log.read(), missionId);
     assert.equal(why.blocking.taskId, task.task_id);
     assert.match(why.custody?.holder ?? "", /session f4c3cd60 \(pid 2893918\)/);
     assert.match(formatMissionWhy(why), /f4c3cd60/);
   });
 
   it("shows cooldown scope, remaining time and retry counters on a provider wait", () => {
-    const store = MissionStore.open(JsonlEventStore.inMemory());
-    const { missionId, task } = seed(store);
-    failTask(store, task.task_id, "HTTP 429 from https://llm.example:8081/v1");
+    const log = new OldMissionLog();
+    const { missionId, task } = seed(log);
+    log.failTask(task.task_id, "HTTP 429 from https://llm.example:8081/v1");
     const now = Date.parse("2026-10-15T10:00:00Z");
-    store.classifyFailure({
-      classificationId: "FC-1",
-      missionId,
-      taskId: task.task_id,
-      executionId: null,
-      category: "PROVIDER_TRANSIENT",
-      evidenceRefs: [],
-      fingerprint: "fp",
-      summary: "HTTP 429 from https://llm.example:8081/v1",
-      classifiedAt: new Date(now).toISOString(),
+    log.event("failure.classified", {
+      classification: {
+        classificationId: "FC-1",
+        missionId,
+        taskId: task.task_id,
+        executionId: null,
+        category: "PROVIDER_TRANSIENT",
+        evidenceRefs: [],
+        fingerprint: "fp",
+        summary: "HTTP 429 from https://llm.example:8081/v1",
+        classifiedAt: new Date(now).toISOString(),
+      },
     });
-    store.planRecovery({
-      recoveryId: "RCV-1",
-      missionId,
-      classificationId: "FC-1",
-      action: "PROBE_AND_BACKOFF",
-      expectedMaterialChange: "observe a healthy provider probe",
-      zeroToolWait: { retries: 3, cap: 5, failureClass: "connection error" },
-      operatorGuidance: "Is the gateway down? Release the pin if so.",
-      attempt: 2,
-      maxAttempts: 6,
-      deadline: null,
-      nextActionAt: new Date(now + 90_000).toISOString(),
-      status: "planned",
-      decidedAt: new Date(now).toISOString(),
+    log.event("recovery.planned", {
+      decision: {
+        recoveryId: "RCV-1",
+        missionId,
+        classificationId: "FC-1",
+        action: "PROBE_AND_BACKOFF",
+        expectedMaterialChange: "observe a healthy provider probe",
+        zeroToolWait: { retries: 3, cap: 5, failureClass: "connection error" },
+        operatorGuidance: "Is the gateway down? Release the pin if so.",
+        attempt: 2,
+        maxAttempts: 6,
+        deadline: null,
+        nextActionAt: new Date(now + 90_000).toISOString(),
+        status: "planned",
+        decidedAt: new Date(now).toISOString(),
+      },
     });
-    const why = explainMission(store, missionId, { now });
+    const why = explainMission(log.read(), missionId, { now });
     assert.equal(why.cooldown?.scope, "PROVIDER_TRANSIENT");
     assert.equal(why.cooldown?.remainingMs, 90_000);
     assert.equal(why.cooldown?.nextActionAt, new Date(now + 90_000).toISOString());
@@ -102,21 +78,25 @@ describe("mission why", () => {
   });
 
   it("names the stranded branch from a stop's preserved work", () => {
-    const store = MissionStore.open(JsonlEventStore.inMemory());
-    const { missionId, task } = seed(store);
-    failTask(store, task.task_id, "worker stopped");
-    store.addFinding({
-      mission_id: missionId,
-      task_id: task.task_id,
-      severity: "blocking",
-      category: "stranded_worker_work",
-      file: null,
-      line: null,
-      summary: "Worker committed work that integration refused",
-      evidence: "pi-eng/task-abc",
-      recommended_action: "re-adopt",
+    const log = new OldMissionLog();
+    const { missionId, task } = seed(log);
+    log.failTask(task.task_id, "worker stopped");
+    log.event("finding.created", {
+      finding: {
+        finding_id: "FND-1",
+        status: "open",
+        mission_id: missionId,
+        task_id: task.task_id,
+        severity: "blocking",
+        category: "stranded_worker_work",
+        file: null,
+        line: null,
+        summary: "Worker committed work that integration refused",
+        evidence: "pi-eng/task-abc",
+        recommended_action: "re-adopt",
+      },
     });
-    assert.deepEqual(explainMission(store, missionId).stranded, ["pi-eng/task-abc"]);
+    assert.deepEqual(explainMission(log.read(), missionId).stranded, ["pi-eng/task-abc"]);
   });
 
   it("reads inherited failures and verifier stage timings from evidence summaries", () => {
@@ -136,41 +116,32 @@ describe("mission why", () => {
   });
 
   it("shows the persisted execution mode and reason", () => {
-    const store = MissionStore.open(JsonlEventStore.inMemory());
-    const { missionId } = seed(store);
-    store.updateMission(missionId, {
-      execution_mode: { mode: "single", reason: "auto: question or trivial edit" },
+    const log = new OldMissionLog();
+    const { missionId } = seed(log);
+    log.event("mission.updated", {
+      mission_id: missionId,
+      patch: { execution_mode: { mode: "single", reason: "auto: question or trivial edit" } },
     });
-    const why = explainMission(store, missionId);
+    const why = explainMission(log.read(), missionId);
     assert.deepEqual(why.executionMode, { mode: "single", reason: "auto: question or trivial edit" });
     assert.match(formatMissionWhy(why), /Execution mode: single \(auto: question or trivial edit\)/);
   });
 
-  it("types usage and round-trips it through the snapshot", () => {
-    const store = MissionStore.open(JsonlEventStore.inMemory());
-    const { missionId, task } = seed(store);
-    const ex = store.createExecution({ task_id: task.task_id, mission_id: missionId, backend: "agent", model: "m1" });
-    store.setExecutionStatus(ex.execution_id, "RUNNING");
-    store.setExecutionStatus(ex.execution_id, "SUCCEEDED", {
+  it("adds up tokens and stream resumes per task", () => {
+    const log = new OldMissionLog();
+    const { missionId, task } = seed(log);
+    log.execution(task, {
+      model: "m1",
+      status: "SUCCEEDED",
       usage: { input: 120, output: 30, streamResumes: 2 },
-      exit_status: "succeeded",
     });
-    const file = buildMissionSnapshotFile([
-      {
-        mission: store.getMission(missionId)!,
-        tasks: store.listTasks(missionId),
-        findings: [],
-        executions: store.listExecutions(missionId),
-        classifications: [],
-      },
-    ]);
-    const round = JSON.parse(JSON.stringify(file)) as typeof file;
-    const usage = round.missions[0]?.tasks[0]?.usage;
+    const [usage] = explainMission(log.read(), missionId).usage;
     assert.equal(usage?.promptTokens, 120);
     assert.equal(usage?.completionTokens, 30);
     assert.equal(usage?.streamResumes, 2);
     assert.equal(usage?.thinking, "off");
     assert.equal(usage?.role, "implementer");
+    assert.equal(usage?.model, "m1");
   });
 
   it("works while another process holds the store lock (read-only replay)", async () => {
@@ -178,9 +149,9 @@ describe("mission why", () => {
     try {
       const file = join(dir, "orchestration.jsonl");
       const writer = await JsonlEventStore.open(file);
-      const store = MissionStore.open(writer);
-      const { missionId } = seed(store);
-      await store.flush();
+      const log = new OldMissionLog();
+      const { missionId } = seed(log);
+      await writer.appendAll(log.events);
       let text = "";
       const code = await runMissionsCommand(["why", "--store", dir, missionId], {
         write: (t) => {
@@ -201,10 +172,10 @@ describe("mission why", () => {
     const dir = await mkdtemp(join(tmpdir(), "why-cli-"));
     try {
       const backend = await JsonlEventStore.open(join(dir, "orchestration.jsonl"));
-      const store = MissionStore.open(backend);
-      const { missionId, task } = seed(store);
-      failTask(store, task.task_id, "boom");
-      await store.flush();
+      const log = new OldMissionLog();
+      const { missionId, task } = seed(log);
+      log.failTask(task.task_id, "boom");
+      await backend.appendAll(log.events);
       backend.close();
       let text = "";
       const code = await runMissionsCommand(["why", "--store", dir, missionId], {

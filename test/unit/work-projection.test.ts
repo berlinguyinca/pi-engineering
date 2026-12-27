@@ -5,13 +5,12 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import type { Actor } from "../../src/core/types.ts";
 import { Ledger } from "../../src/ledger/Ledger.ts";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import type { Execution } from "../../src/orchestration/types.ts";
-import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
+import type { MissionExecution as Execution } from "../../src/missions/types.ts";
 import type { HandoffRecord } from "../../src/runtime/host/handoffKinds.ts";
 import { LedgerWorkProjection, workStateOf } from "../../src/work/ledgerProjection.ts";
 import { type MissionReader, missionWorkState, projectLegacyMissions } from "../../src/work/legacyMissionAdapter.ts";
 import { mergeWorkGraphs } from "../../src/work/types.ts";
+import { OldMissionLog, oldMission } from "../support/oldMissions.ts";
 
 const actor: Actor = { type: "agent", run_id: "RUN-a", model: "m1" };
 const user: Actor = { type: "user" };
@@ -146,36 +145,12 @@ describe("LedgerWorkProjection", () => {
 });
 
 describe("legacy Mission adapter", () => {
-  it("projects a real MissionStore without writing to its event log", () => {
-    const backend = JsonlEventStore.inMemory();
-    const store = MissionStore.open(backend);
-    const m = store.createMission({
-      mission_id: "MSN-legacy",
-      title: "old work",
-      goal: "g",
-      user_request: "r",
-      repository: ".",
-      base_ref: "",
-      risk_profile: "low",
-      workflow_class: "engineering",
-    });
-    store.transitionMission(m.mission_id, "CLASSIFYING");
-    store.transitionMission(m.mission_id, "PLANNING");
-    store.createTask({
-      mission_id: m.mission_id,
-      kind: "agent",
-      role: "implementer",
-      objective: "do it",
-      repo_id: ".",
-      mutates_repo: false,
-      write_domains: [],
-      isolation: "none",
-      execution_budget_ms: 60_000,
-      max_attempts: 1,
-    });
-    const before = backend.count();
-    const g = projectLegacyMissions(store);
-    assert.equal(backend.count(), before, "projection appended nothing");
+  it("projects the missions of a recorded history", () => {
+    const log = new OldMissionLog();
+    oldMission(log, ".", "old work", { mission_id: "MSN-legacy" });
+    log.status("MSN-legacy", "PLANNING");
+    log.task("MSN-legacy", "do it");
+    const g = projectLegacyMissions(log.read());
     assert.equal(g.tasks.length, 2);
     assert.equal(g.tasks[0]?.id, "MSN-legacy", "historical ids are kept");
     assert.equal(g.tasks[0]?.state, "open");

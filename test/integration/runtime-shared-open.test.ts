@@ -24,7 +24,7 @@ test("concurrent opens for one repository share a single live runtime", async ()
         cwd: root,
       },
     );
-    const mission = await writeOldMissions(root, (store) => oldMission(store, root, "single flight"));
+    const mission = await writeOldMissions(root, (log) => oldMission(log, root, "single flight"));
     const [fromRoot, fromNested] = await Promise.all([
       EngineeringRuntime.open({ cwd: root, worker: new FakeWorkerExecutor({}) }),
       EngineeringRuntime.open({ cwd: nested, worker: new FakeWorkerExecutor({}) }),
@@ -50,7 +50,7 @@ test("sequential opens for one repository keep sharing the live mission view", a
       ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "init"],
       { cwd: root },
     );
-    const mission = await writeOldMissions(root, (store) => oldMission(store, root, "sequential view"));
+    const mission = await writeOldMissions(root, (log) => oldMission(log, root, "sequential view"));
     const fromRoot = await EngineeringRuntime.open({ cwd: root, worker: new FakeWorkerExecutor({}) });
     const fromNested = await EngineeringRuntime.open({ cwd: nested, worker: new FakeWorkerExecutor({}) });
 

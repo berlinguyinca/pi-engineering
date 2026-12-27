@@ -46,9 +46,8 @@ test("operator approval changes only the requested target on the next call", asy
   assert.equal(missionDecisions(log, "other").length, 0);
 });
 
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import { JsonlEventStore, Platform } from "../../src/platform/index.ts";
-test("operator snapshot limits history, separates missions and omits paths and evidence", async (t) => {
+import { disciplinePanel } from "../../src/taskDiscipline/panel.ts";
+test("the discipline panel limits history and omits paths and evidence", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "contract-panel-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const file = join(root, "contract.json");
@@ -67,28 +66,13 @@ test("operator snapshot limits history, separates missions and omits paths and e
   writeFileSync(file, JSON.stringify(c));
   const env = { PI_TASK_DISCIPLINE: "enforce_all", PI_TASK_CONTRACT_FILE: file };
   const gate = new TaskDiscipline(disciplineFromEnv(env)!);
-  const store = MissionStore.open(JsonlEventStore.inMemory());
-  for (const mission_id of ["match", "other"])
-    store.createMission({
-      mission_id,
-      title: "Panel",
-      goal: "Verify",
-      user_request: "Verify",
-      repository: root,
-      base_ref: "HEAD",
-      workflow_class: "engineering",
-      risk_profile: "low",
-    });
-  const platform = new Platform({ missionStore: store, disciplineEnv: env });
-  const snapshot = () => platform.controlPlane.snapshot().missions;
-  const panel = () => snapshot().find((m) => m.id === "match")?.discipline;
+  const panel = () => disciplinePanel(env);
   for (let i = 0; i < 120; i++)
     gate.check({ toolName: "write", toolCallId: `tc-${i}`, cwd: process.cwd(), input: { path: "private.md" } });
   const summary = panel()!;
   assert.equal(summary.recentDenials.length, 5);
   assert.equal(summary.recentDenials[0]!.toolCallId, "tc-119");
   assert.equal(summary.truncated, true);
-  assert.equal(snapshot().find((m) => m.id === "other")?.discipline, undefined);
   assert.doesNotMatch(JSON.stringify(summary), /private|objective/);
   const req = await requestReview(
     file,
@@ -104,8 +88,4 @@ test("operator snapshot limits history, separates missions and omits paths and e
   writeFileSync(join(root, "decisions.jsonl"), "broken");
   assert.equal(panel()?.historyUnavailable, true);
   assert.equal(panel()?.recentReviews[0]?.type, "ScopeExpansionResolved");
-  assert.equal(
-    new Platform({ missionStore: store }).controlPlane.snapshot().missions.find((m) => m.id === "match")?.discipline,
-    undefined,
-  );
 });

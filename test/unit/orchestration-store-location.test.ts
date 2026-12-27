@@ -79,7 +79,6 @@ describe("orchestration store location (per-worktree namespace, per-session writ
         assert.ok(binding.runtimeDir?.startsWith(process.env.PI_ENGINEERING_STATE_DIR ?? "<unset>"));
         assert.ok(existsSync(binding.eventsDir ?? ""), "events dir exists");
         // Opening may write nothing yet; the first mission event lands in THIS session's stream.
-        await rt.missionStore?.flush();
         const session = RuntimeSession.current();
         const streams = readdirSync(binding.eventsDir ?? "");
         assert.ok(

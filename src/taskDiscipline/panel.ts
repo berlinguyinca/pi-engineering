@@ -1,4 +1,4 @@
-import { constants, closeSync, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import { constants, closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { redactSecrets } from "../platform/redact.ts";
 import { resolveMode } from "./config.ts";
@@ -118,31 +118,4 @@ export function disciplinePanel(env: NodeJS.ProcessEnv) {
   } catch {
     return undefined;
   }
-}
-
-// Per adapter, for display only. Authorization always uses the live provider.
-export function panelReader(env?: NodeJS.ProcessEnv) {
-  let last = "";
-  let cached: ReturnType<typeof disciplinePanel>;
-  return () => {
-    const file = env?.PI_TASK_CONTRACT_FILE;
-    if (!env || !file || resolveMode(env) === "off") return;
-    const paths = [file, env.PI_TASK_DISCIPLINE_LOG ?? join(dirname(file), "decisions.jsonl"), `${file}.reviews.jsonl`];
-    try {
-      const key = JSON.stringify([
-        resolveMode(env),
-        paths.map((path) => {
-          const st = lstatSync(path, { throwIfNoEntry: false });
-          return [path, st?.dev, st?.ino, st?.ctimeMs, st?.mtimeMs, st?.size];
-        }),
-      ]);
-      if (key !== last) {
-        cached = disciplinePanel(env);
-        last = cached && !cached.historyUnavailable ? key : "";
-      }
-      return structuredClone(cached);
-    } catch {
-      return undefined;
-    }
-  };
 }

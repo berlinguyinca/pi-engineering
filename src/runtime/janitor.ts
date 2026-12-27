@@ -38,7 +38,7 @@ import {
   previewUnmarkedWorktrees,
   sweepWorktrees,
 } from "../git/worktreeJanitor.ts";
-import type { MissionStatus } from "../orchestration/types.ts";
+import type { MissionStatus } from "../missions/types.ts";
 import { discoverMissionHandover } from "./host/missionHandover.ts";
 
 /**

@@ -26,7 +26,7 @@ import { blackholeTelemetry, formatBlackholeTelemetry } from "../src/blackhole/t
 import { listSafeGitPins, resetSafeGitPins } from "../src/git/safeGit.ts";
 import { runGithubSyncCli } from "../src/github/syncCli.ts";
 import { Ledger } from "../src/ledger/Ledger.ts";
-import { runMissionsCommand } from "../src/orchestration/missionCancelCli.ts";
+import { runMissionsCommand } from "../src/missions/cli.ts";
 import { runStandalonePlan } from "../src/plan/standalonePlan.ts";
 import { defaultCliPaths, runRoadmapCheck, runRoadmapStatus, runRoadmapStructural } from "../src/roadmap/cli.ts";
 import { runHerdrExternalCli } from "../src/runtime/herdr/externalCli.ts";

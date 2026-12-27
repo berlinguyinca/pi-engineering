@@ -13,6 +13,10 @@ recorded in the past can still be read.
 - Since step 5 nothing starts the engine. `src/runtime/EngineeringRuntime.ts` used 26 engine modules; it now opens the
   mission history read-only and nothing else.
 
+- `src/missions/` is the small reader that stays: `OldMissions` replays the recorded events, `why.ts`, `inventory.ts` and
+  `cli.ts` answer `missions why` and `missions list`. It has no method that writes. `test/unit/old-missions-reader.test.ts`
+  checks it against a real recorded history and what the engine derived from it.
+
 ## The write block
 
 `src/platform/eventstore/readOnly.ts` refuses every append on the mission history a runtime opens
@@ -32,7 +36,7 @@ Each step is its own reviewed PR and leaves `main` working.
 | 4 (done, #856) | Remove `pi-engineering mission submit, observe, cancel`, `openManagedAutoSpec` and the pump that started submitted requests. Nothing called them, and they did not work with a running session: `observe` kept reporting `NEW` and `cancel` reported success without stopping the work. | No external way to create a mission is left |
 | 5 (done) | List the unfinished missions (`pi-engineering missions list`); the operator confirmed them cleared on 2026-12-27. Block writes at the event-store append, take the engine out of the session runtime, and leave `/mission` with `inspect` and `why`. Remove `pi-engineering missions cancel`, the mission strip and the mission dogfood scripts. | Any write to mission history is refused, and `/work` still shows old missions |
 | 6 (done) | Remove `/mission`, `/mission-status`, the mission lines in `/engineering-status` and the mission displays (strip, footer text, panel rows). `/goal` never checked missions: it waits for running commands such as `/engineer`, and now says so. Old missions show in `/work`, `/summary` and `pi-engineering missions list` / `why`. | No command or screen offers missions |
-| 7 | Delete the engine, its tests, scripts and docs. Keep a small reader for old event logs. Clear the per-mission build caches left in `.pi-eng`: only a running mission freed them. | The boundary list is empty and `src/orchestration/` is gone |
+| 7 (in progress; approved 2026-12-27) | Delete the engine, its tests, scripts and docs. Keep a small reader for old event logs. Clear the per-mission build caches left in `.pi-eng`: only a running mission freed them. | The boundary list is empty and `src/orchestration/` is gone |
 
 ## Behaviour that must survive
 

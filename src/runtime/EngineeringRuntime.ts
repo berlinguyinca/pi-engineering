@@ -29,8 +29,8 @@ import { MissionCapacityScheduler } from "../inference/missionCapacityScheduler.
 import { Ledger } from "../ledger/Ledger.ts";
 import { claimAuthorityGeneration } from "../ledger/authority.ts";
 import { DEFAULT_POLICY, loadExecutionConfig } from "../lifecycle/policy.ts";
+import { OldMissions } from "../missions/OldMissions.ts";
 import { acceptsCustomTools, selectOmpWorker } from "../omp/selectWorker.ts";
-import { MissionStore } from "../orchestration/missionStore.ts";
 import type { MissionAttention } from "../orchestration/observability/attention.ts";
 import { ledgerPlanTasks, planReviewBlocker } from "../plan/sessionPlanGate.ts";
 import { tasksConflict, topoSort } from "../plan/taskDag.ts";
@@ -276,7 +276,7 @@ const PHASE_FOR_ROLE: Partial<Record<WorkerRole, RuntimePhaseEvent["phase"]>> = 
  */
 const openedOrchestrationStores = new Map<string, OrchestrationNamespace>();
 /** Live mission state owners shared by sequential runtimes for one work dir. */
-const openedMissionStores = new Map<string, MissionStore>();
+const openedMissionStores = new Map<string, OldMissions>();
 const openedOrchestrationStoreReferences = new Map<string, number>();
 /** Concurrent same-repository initialization is single-flight. */
 const openingRuntimes = new Map<string, Promise<EngineeringRuntime>>();
@@ -468,7 +468,7 @@ export class EngineeringRuntime {
   readonly roadmapComplete: (() => Promise<boolean>) | null;
   blackhole: BlackholeManager | null;
   /** Orchestration mission store (spec 00 §3) — durable, restart-recoverable. */
-  missionStore: MissionStore | null;
+  missionStore: OldMissions | null;
   /** T12: outbound-only steering poller; null unless enabled in the global YAML with a control plane configured. */
   steeringReceiver: SteeringReceiver | null = null;
   forkRuntime: ForkRuntime | null = null;
@@ -682,7 +682,8 @@ export class EngineeringRuntime {
         (openedOrchestrationStoreReferences.get(orchestrationPath) ?? 0) + 1,
       );
       rt.orchestrationPath = orchestrationPath;
-      rt.missionStore = openedMissionStores.get(orchestrationPath) ?? MissionStore.open(orchestrationBackend);
+      rt.missionStore =
+        openedMissionStores.get(orchestrationPath) ?? OldMissions.fromEvents(orchestrationBackend.all());
       openedMissionStores.set(orchestrationPath, rt.missionStore);
       // Register the workspace authority for every mission so the repository
       // binding of an old mission still resolves. A manifest whose bound worktree
