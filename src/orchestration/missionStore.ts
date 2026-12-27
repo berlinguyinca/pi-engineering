@@ -12,6 +12,7 @@
 
 import { id } from "../core/ids.ts";
 import type { EventStoreBackend, StoredEvent } from "../platform/eventstore/backend.ts";
+import { assertWritable } from "../platform/eventstore/readOnly.ts";
 import { type LineageEmitter, lineageNodeId } from "../runtime/herdr/lineage.ts";
 import {
   type CheckpointRefsInput,
@@ -809,6 +810,7 @@ export class MissionStore {
     payload: Record<string, unknown>,
     timestamp = new Date().toISOString(),
   ): OrchestrationEvent {
+    assertWritable(this.backend);
     const durablePayload = structuredClone(payload);
     const event: OrchestrationEvent = {
       event_id: id("oevt"),

@@ -56,34 +56,31 @@ The pipeline runs **asynchronously** with progress notifications:
    and the ledger records it. Material findings spawn a fix round (a child
    candidate) instead.
 
-## Orchestration missions (explicit; no longer automatic)
+## Missions are retired
 
-A Mission starts only when you type `/mission <request>`. The model cannot start
-one: the `mission` tool was removed on 2026-12-07. Ordinary coding prompts run in
-the normal interactive session, and `/work` shows the tasks, runs and
-verification. See [`docs/orchestration.md`](orchestration.md) for the design.
-
-**Missions are being removed.** `/mission` works until its step in the
-[removal plan](specs/pi-engineering-missionless-fabric-20261028-v1/MISSION-REMOVAL-PLAN.md)
-lands. For new work use `/engineer <goal>`, or `/execute <request>`, which plans it and runs
-the plan. `/plan <goal>` shows the plan first; `/execute` then runs it.
+Missions can no longer be started, resumed, paused or cancelled. For new work use
+`/engineer <goal>`, or `/execute <request>`, which plans it and runs the plan.
+`/plan <goal>` shows the plan first; `/execute` then runs it.
 
 A plan runs in one session at a time; a second session is told so and starts
 nothing. If the model or gateway is unavailable, the plan pauses without using
 up attempts. Run `/execute` again to continue: finished tasks are not repeated.
 
-`execution.legacy_auto_invoke` in `engineering.yaml` has no effect since
-2026-12-01. It is still accepted so that existing files load.
+Old missions can still be read:
 
 ```bash
-/mission Add a health endpoint
-/mission Find out why login fails
-/mission-status
+/mission-status                     # the old missions of this repository
+/mission inspect <id> [workerId]    # recorded activity
+/mission why <id>                   # how it ended, and what blocked it
+pi-engineering missions list        # every one on this machine
 ```
 
-The pipeline routes intent, creates a durable **mission**, plans/executes
-workers, runs validation, launches a fresh independent reviewer, and enforces
-the deterministic completion gate — no `/engineer` or `/review` needed.
+`/work` shows them too. An old mission that says `EXECUTING` was never finished;
+nothing is running it. The remaining steps are in the
+[removal plan](specs/pi-engineering-missionless-fabric-20261028-v1/MISSION-REMOVAL-PLAN.md).
+
+`execution.legacy_auto_invoke` in `engineering.yaml` has no effect since
+2026-12-01. It is still accepted so that existing files load.
 
 ### worker_result guard, nudge and wrap-up
 
@@ -208,15 +205,13 @@ When the request does not grant write clearly, the mission is refused with a
 message that names the directive syntax. Adding one `writable:` line is the
 fix.
 
-### Switching the model a mission uses
+### Switching the model planner/worker runs use
 
 An explicit switch with `/model` (or model cycling) becomes the **operator
-pin**. Every mission started from (or resumed in) this Pi process adopts it at
+pin**. Every planner/worker (`PW-`) run started or resumed in this Pi process adopts it at
 its next inference boundary:
 
-- the next worker dispatch, including scout workers;
-- for planner/worker (`PW-`) missions, the next contract dispatch, replan or
-  review;
+- the next contract dispatch, replan or review;
 - a worker that is waiting for gateway capacity.
 
 A stream already in progress is never interrupted. The pin wins over
@@ -224,11 +219,11 @@ A stream already in progress is never interrupted. The pin wins over
 with these exceptions:
 
 - If the router or the gateway catalogue knows the pinned model cannot serve a
-  role, that role is routed as usual and the mission says why. Reasons include a
+  role, that role is routed as usual and the run says why. Reasons include a
   missing capability such as vision, a context window that is too small, no tool
   calling, or an unhealthy model.
 - An independent reviewer never runs on the model that produced the work.
-- In planner/worker missions the planner and the implementer stay on different
+- The planner and the implementer stay on different
   models when another capable model exists. If the pinned model is the only one,
   both use it and the `MODEL_TRANSITION` says why.
 - A reviewer may run on the pinned model when that model did not produce the
@@ -240,26 +235,17 @@ operator marked review-only (`models.review_only`), the
 writes, commits and merges.
 
 **Scope.** The pin belongs to the Pi process, not to one conversation. The
-runtime session id is a single id per process, so every mission that process
+runtime session id is a single id per process, so every run that process
 starts or resumes counts as "this session's". `/new` clears the pin for all of
-them. Missions started by other Pi processes are not affected.
-
-**Persistence.** Each mission that adopts the pin stores it, so the pin survives
-a restart. A stored pin keeps overriding role pins after the restart. It also
-keeps the mission waiting on that model when the model is out of capacity: a
-pinned model is never given up for an alternate. Each adoption is logged as a
-`MODEL_TRANSITION`. `/engineering-status` and mission status show
-`model: X (operator pin)`.
+them. Runs started by other Pi processes are not affected.
+`/engineering-status` shows `model: X (operator pin)`.
 
 **Releasing it.**
 
-- `/engineering-model auto` clears the process pin and releases the pins stored
-  on this process's live missions.
+- `/engineering-model auto` clears the process pin.
 - Switching back to the model the session started on clears the process pin.
-- `/mission resume <id> --model auto` releases one mission, for example a
-  mission from before a restart.
 
-A released mission uses role pins and the router until you switch models again.
+Runs then use role pins and the router until you switch models again.
 
 Automatic fallback of the interactive model (`PI_GATEWAY_MODEL_FALLBACK_ENABLED`)
 is still off by default, and a switch it makes is not an operator pin.
@@ -287,7 +273,7 @@ has no side effects, so it does not consume a task attempt. The mission parks in
 zero-tool-call retries (connection error); next probe at ...", and the task
 re-runs when the recovery probe allows. Unless you pinned a model, the next run
 may use another eligible model. A pinned model is waited on rather than
-switched (see "Switching the model a mission uses" above).
+switched (see "Switching the model planner/worker runs use" above).
 
 `PI_GATEWAY_MAX_ZERO_TOOL_RETRIES` (`max_zero_tool_retries`, default 20) is how
 many such relaunches a task gets at normal pacing. Past it the mission keeps
@@ -320,7 +306,6 @@ For a legacy gateway without suitable admission telemetry, an operator can set
 `PI_GATEWAY_HEALTH_URL` to an explicitly chosen gateway base URL to use the
 existing HTTP readiness probe instead. This override proves only that the
 selected health endpoint responds; it does **not** measure queue headroom.
-Ordinary `/mission resume` is not a guaranteed bypass of the capacity probe.
 
 ### Reviewer tools and the candidate guard
 
@@ -350,8 +335,8 @@ resolve; then it moves to another model with a notice.
 
 `/pie` is the short alias for everything pi-engineering registers: `/pie
 update`, `/pie reload`, `/pie version`, `/pie rollback`, `/pie status`, `/pie
-cancel`, and any pi-engineering command by name (`/pie mission status` is
-`/mission status`; `/pie` alone lists them).
+cancel`, and any pi-engineering command by name (`/pie work` is
+`/work`; `/pie` alone lists them).
 
 When Pi loads pi-engineering from a git checkout, a commit landing on that
 checkout hot-reloads every running session by itself within about 15 seconds:
@@ -393,105 +378,6 @@ keeps its transpiled files under `$TMPDIR/jiti`; the first start after that
 directory was emptied (a reboot, usually) takes several seconds longer.
 `PI_ENGINEERING_BASELINE=0` skips the copy of the checkout made at start, which
 is what a failed reload rolls back to; it saves well under 0.1 s.
-
-### Interrupting and cancelling a mission
-
-Pressing Esc while `/mission` runs **pauses** the mission instead of cancelling
-it. In-flight work stops, interrupted tasks stay resumable, and progress is kept.
-The mission waits until you continue it with `/mission resume <id>`. A resumed
-mission keeps its operator pin. Only an explicit cancel ends a healthy mission:
-`/mission cancel <id>`.
-
-The pause is recorded on the mission the moment Esc lands. Until you resume it,
-nothing automatic resumes it: not the supervisor, not infrastructure
-auto-resume, not repair. The pause shows wherever a mission's state shows:
-mission status, `/mission-status`, `/engineering-status`
-and the footer. It reads `PAUSED by operator at <time> — automatic
-repair is off; resume with /mission resume <id> (add --model auto to release a
-model pin)`, next to the mission's operator pin if it has one. It survives a
-restart and clears on `/mission resume` or `/mission cancel`.
-
-A mission that cannot pause stays in the state it is in and is not cancelled;
-the command reports "interrupt noted". This covers a mission that is
-`NEEDS_ATTENTION`, `BLOCKED` or `WAITING_FOR_USER`. An interrupt that arrives
-before any work was planned still cancels, because there is nothing to keep.
-
-#### Pausing a mission you name: `/mission pause <id>`
-
-Esc pauses the turn you are watching. Dozens of missions can run at once, and the
-one worth stopping is rarely the one on screen, so a mission can also be paused
-by name: `/mission pause <id>`. No live turn is needed. The pause is written to
-the mission first, so automatic recovery is off from that instant and the supervisor leaves the mission alone even after a
-restart; then whatever is live is stopped — a dispatched pipeline parks itself
-with its work, a queued or waiting mission is parked with its resume recorded.
-`/mission resume <id>` continues it.
-
-A mission that has not dispatched yet is paused rather than cancelled. The Esc
-path cancels that state because an interrupt during planning preserves nothing;
-reusing it for a named pause would destroy missions whose operators only asked to
-stop them, and a cancel cannot be resumed.
-
-### What you see while missions run
-
-Two surfaces show mission activity, and they share one arbiter
-(`src/status/surfaceBus.ts`) instead of guarding each other out:
-
-- the native working line, which the foreground agent owns while it runs, and
-  which the mission strip takes back the moment the turn ends;
-- the `engineering-missions` strip, ranked by who needs you first, plus the
-  terminal title and one notification per state change.
-
-Each producer claims a surface with a priority, so a third claimant — a recovery
-notice, a gateway wait — needs to know nothing about the others, and a claim that
-expires cannot keep a surface after its reason has ended.
-
-The strip shows the missions **this window runs**. Durable mission state is shared
-by every pi window on the machine, so backfilling the strip from it is scoped to
-the session that started each mission (`mission.parent_session_id`): a fresh window
-opens with an empty strip instead of mirroring queues it is not driving, and
-mission output stays in the window the mission runs at. Live activity still arrives,
-because a runtime emits it only for missions it is running here. Set
-`PI_MISSION_PRESENCE_SCOPE=all` for one machine-wide dashboard, or
-`PI_MISSION_PRESENCE=0` to drop the strip entirely.
-
-The strip and the working line lead with **evidence**, not with a mission's
-narration about itself. Attention is derived from observability facts in a fixed
-order — you being the next actor, exhausted recovery, failure, blocking review
-findings, failing tests, a loop counter, your own pause, a parked state, a stall,
-a wait past its deadline, progress age, and the one case where neither heartbeat
-nor progress proves the work is alive — and the strongest fact is what you read.
-"repeated tool call ×9" is something you can act on; "working on it" is not. The
-derivation is pure and reads no model text, so two operators looking at the same
-mission see the same reason.
-
-The evidence reaches the row you scan, not just the notification. Markers mean:
-
-| Marker | Meaning                                                            |
-| ------ | ------------------------------------------------------------------ |
-| `!`    | you are the next actor — nothing else ranks above it                |
-| `*`    | worth a look: looping, blocked on a finding, failing tests, stalled |
-| `#`    | parked — its work is kept and it waits for `/mission resume`        |
-| `~`    | waiting (cooldown, gateway, lease)                                  |
-| `>`    | running                                                            |
-| `v` `x`| complete / failed or cancelled                                      |
-
-A row with evidence appends the reason at the end (`· repeated tool call ×12 —
-read src/status/presence.ts`); the full sentence stays on the working line and the
-notification. The header counts the markers the rows show, by the same function, so
-it cannot claim "0 needs you" above two `!` rows, and `running` counts only rows
-that are actually running.
-
-When a mission worker's model runs out of capacity (`queue_deadline_exceeded`,
-`queue_timeout`, `CAPACITY_EXHAUSTED`), the worker first waits out the gateway's
-advertised holds. If the hold is for one model (not the whole account) and the
-router can place the role on a comparable model, the mission switches to it
-automatically after a finite number of holds and carries on; the saturated model
-stays eligible for other work. An account-wide hold (a shared queue, a
-concurrency ceiling) is still waited out, and an operator-pinned model is never
-given up for an alternate. While waiting, the mission shows `model X is out of
-capacity; … switch with /model to continue`, so you can move it without
-cancelling; a switch ends a capacity hold within about a quarter of a second,
-without waiting out the gateway's advertised retry time.
 
 ### Same providers on every machine: `/model-sync`
 
@@ -891,8 +777,8 @@ model logs `thinking: on (model override)` instead of the off notice.
 
 ## Planner/worker execution mode
 
-`/mission` can split a mission across models by cognitive role. A planner turns
-the mission into a validated DAG of bounded task contracts. Implementers then
+`/execute <request>` can split the work across models by cognitive role. A planner turns
+the request into a validated DAG of bounded task contracts. Implementers then
 carry out each contract in its own git worktree, in parallel where the
 contracts are independent, and a reviewer judges every result. Roles resolve
 through gateway aliases and capabilities, never model names. Escalation,
@@ -963,16 +849,14 @@ rather than a branch name that could move after verification.
 
 | Command        | Effect                                                        |
 | -------------- | ------------------------------------------------------------- |
-| `/mission inspect <id> [workerId]` | Inspect current worker/model routing, recent activity (last 20 summaries), changed files, tests, retries, recovery and blockers. Supply a worker ID to filter its activity. |
-| `/mission why <id>` | Explains why a mission is not finishing: blocking task, failure category and reason, who holds the repository lease or custody (session and pid), cooldown scope and `nextActionAt`, retry counters, inherited failures, stranded branches, per-task typed usage (tokens, wall-time split, attempts, stream resumes, thinking), per-model error rollups (429, 404, connect-refused, stream stall, takeover, grammar 400) and the exact remedy command. Offline equivalent: `pi-engineering missions why --store <dir> <id> [--json]`. |
-| `/mission pause <id>` | Pause one named mission (no live turn needed). Esc pauses the turn on screen; this pauses the mission you name. Its work is kept and only `/mission resume <id>` continues it. |
-| `/mission G`   | Orchestration mission pipeline (intent → plan → execute → validate → review → complete). Esc pauses it; `/mission resume <id>` continues it and `/mission cancel <id>` ends it. |
-| `/mission-status` | Show orchestration mission/task/execution status.          |
+| `/mission inspect <id> [workerId]` | Recorded activity of an old mission: worker/model routing, last 20 summaries, changed files, tests, retries and blockers. A worker ID filters it. |
+| `/mission why <id>` | How an old mission ended: blocking task, failure category and reason, retry counters, stranded branches, per-task usage and per-model errors. Offline equivalent: `pi-engineering missions why --store <dir> <id> [--json]`. |
+| `/mission-status` | List the old missions of this repository (read only).      |
 | `/herdr update [--check] [--os] [--host <host>]...` | Update every herdr fabric system (this machine and every enabled `herdr machine list` machine) without interrupting running sessions, by running the herdr-engineering CLI `herdr-eng update --json` (`HERDR_ENG_BIN`, else the fleet install `~/.venvs/herdr-engineering/bin/herdr-eng`, else `herdr-eng` on PATH). Progress goes on the status line; one notification ends it with a per-host table. `--check` changes nothing, `--os` adds OS packages, `--host` narrows (repeatable). See "`/herdr update`" below. |
 | `/room [say <text> \| assign <agent> <text> \| rooms \| log [simple\|activity\|expert] [--after <sequence>]]` | Thin client over Herdr's room API (needs the `herdr:` block): project tree, current agents, attention inbox and a link to the full graph; post a message or assign work; `log` prints the room's events (simple = chat and finished or blocked tasks, activity adds every task change, expert adds sequence and event id) with terminal escapes stripped. No local state; closing Pi cancels nothing. |
 | `/engineering-mode [m]` | Show or set the execution mode (`auto`, `planner-worker`, `single`). |
-| `/engineering-status` / `-plan` / `-workers` | Planner/worker mission status, contract DAG, role/model telemetry. `-status` also shows the session's mission model (`model: X (operator pin)`). |
-| `/engineering-model [auto]` | Show the model this session's missions use; `auto` clears the operator pin set by `/model`. |
+| `/engineering-status` / `-plan` / `-workers` | Planner/worker mission status, contract DAG, role/model telemetry. `-status` also shows the session's model (`model: X (operator pin)`). |
+| `/engineering-model [auto]` | Show the model this session's planner/worker runs use; `auto` clears the operator pin set by `/model`. |
 | `/engineering-tools [lean\|all\|status]` | Show or switch which engineering tools the model sees this session (see "Lean tool set"). |
 | `/engineer G`  | Full adaptive workflow (scout → implement → verify → review). |
 | `/tournament G [n]` | Candidate tournament: n independent implementations, verify+review each, promote the deterministic winner (default 3, `--parallel` opt-in). |
@@ -992,7 +876,7 @@ rather than a branch name that could move after verification.
 ## Goal mode
 
 `/goal` keeps the interactive session working, turn after turn, until a condition
-holds. It adds no planner, workers or worktrees; use `/engineer` or `/mission`
+holds. It adds no planner, workers or worktrees; use `/engineer` or `/execute`
 for those.
 
 ```
@@ -1963,9 +1847,7 @@ same-inode/different-device as the mount generation the record already calls it.
 Substitution stays covered: the lock root must still carry its own domain token, be
 mode `0700` owned by the current user, and match the inode the durable record names.
 
-When the runtime cannot open for a directory, `/mission` (including
-`/mission cancel`) reports why:
-`Orchestrator not initialized for this directory: <reason>`. A refusal that a
+When the runtime cannot open for a directory, commands and tools report why. A refusal that a
 re-stamp can heal (`LOCK_DOMAIN_RESTAMP_CONFLICT`) names
 `pi-engineering doctor --repair` in its own message; one that cannot be healed —
 a substituted inode, a foreign domain token, a group-writable root — says so and
@@ -2164,104 +2046,6 @@ known is **128 000** tokens — never 260 000/262 144, which came from an admiss
 implementation rather than from any model.
 
 
-### Live mission activity
-
-A visible mission footer refreshes every second while the mission is active. It shows health,
-current activity, elapsed activity/wait time, last output, worker heartbeat and last meaningful
-progress. These timestamps stay separate: a heartbeat proves the worker is alive, not that its
-work advanced. Acceptance and workflow counts remain evidence-based; model calls show elapsed
-time instead of a made-up completion percentage. A slow or stalled mission keeps its health
-and current activity visible even on narrow terminals.
-
-The serving model is shown as `route → provider/model` when both are recorded; this identifies
-the backing model without renaming aliases. Missing telemetry reads `not recorded`.
-`/mission-status` lists missions and `/mission inspect <id> [workerId]` opens a bounded readout
-of recorded activity, files, test failures/retries and blockers. Each worker also shows its latest
-captured tool output preview when available: actual tool result/update text with secrets and
-terminal control sequences removed, capped at 1,000 characters. Until a tool emits captured output,
-the inspector says `not recorded`. Model messages and private reasoning are never used as output
-previews. These previews appear in inspection, not compact bars or HerdR attention notifications.
-
-The mission refresh timer stops for completed, failed, canceled or operator-paused missions and
-on runtime shutdown. Local footer refreshes do not create repeated notices. With the `herdr:` block of the global `engineering.yaml` configured (see "Herdr connection" below), HerdR receives one attention event when a mission
-finishes, fails/crashes, or becomes stalled. Routine progress and heartbeats do not notify HerdR;
-a recovered mission can alert again if it stalls again. Reconnecting seeds current state without
-re-alerting about historical terminal or stalled missions.
-
-Stall detection is evaluated on the next live tick once the configured criteria are met. Defaults
-are slow after two minutes and stalled after five minutes without meaningful progress, together
-with the recorded silence/loop evidence; a normal quiet model request is not automatically a crash.
-Planner-worker missions use their configured silence watchdog and display its limit.
-
-Planner-worker missions also update their persistent widget/status once per second. Use
-`/engineering-workers [task]` to inspect a task's bounded recent activity, changed files and
-recorded result/blocker, or `/engineering-status` for the current activity summary. Verified
-contract counts determine percentage; live timers do not advance it.
-
-### Herdr connection (global `engineering.yaml` only, no environment variables)
-
-One block configures every Pi-to-Herdr path (attention events, lineage, steering, forks). It is read from the
-GLOBAL `engineering.yaml` in Pi's agent directory only; a repository file cannot set it, and the old
-`HERDR_INGEST_URL`, `HERDR_INGEST_API_KEY` and `HERDR_HOST_ID` variables are no longer read. If one of them is set,
-Pi prints an error to stderr (once per process) saying so; there is no silent fallback.
-
-```yaml
-herdr:
-  url: https://herdr.example.org       # https, or http only for localhost / 127.0.0.1 / ::1
-  api_key_file: /home/me/.config/herdr/key   # absolute path, mode 0600, owned by you, one line
-  instance_id: pi-laptop-1             # optional: names this Pi when several share one key
-  lineage: true                        # optional (default false): emit typed lineage events
-  visibility: room                     # optional: private | mission | room | org (default private)
-  room_id: room-abc                    # optional: stamped on every lineage event (Herdr lineage_key_scopes)
-  workspace_id: ws-1                   # optional
-  mission_id: m-1                      # optional default mission for events that carry none
-```
-
-Session scope: `session.*` and `mission.started` ingest events carry `room_id`, `workspace_id` and `agent_instance_id`
-(payload and, in envelope mode, the envelope fields of the same names). The YAML `room_id`, `workspace_id` and
-`instance_id` are only the default. A Pi attached to several rooms binds each mission or session to its room on the
-ingest (`ingest.scopes.bindMission(missionId, {roomId})`, `bindSession(sessionId, {roomId, agentInstanceId})`) and every
-event is tagged from the most specific binding: explicit, then session, then mission, then YAML. `agent_instance_id`
-names the agent instance; it is not the pane-link `instance_id` (`pane:<host>:<pane>`), which is unchanged. The ids
-are claims: Herdr validates them against the caller's grants. Malformed ids are dropped, and with nothing configured
-nothing is added.
-
-Absent block means Pi does not talk to Herdr at all. The key is read from the file, never logged, and is not placed
-in the environment of anything Pi starts. Commands whose text a worker can author (the verifier's check commands,
-CAV test runs) run with a scrubbed environment: every `HERDR_*` variable, GitHub tokens, `SSH_AUTH_SOCK` and
-anything named `*_API_KEY`, `*_SECRET` or `*_PASSWORD` are removed.
-
-### `/herdr update`
-
-`/herdr update [--check] [--os] [--host <host>]...` is a thin front end for the herdr-engineering CLI. It runs
-`herdr-eng update ... --json` with an argument list (never a shell); the binary is `HERDR_ENG_BIN` when set, else
-the fleet install `~/.venvs/herdr-engineering/bin/herdr-eng` (the release every fabric update refreshes), else
-`herdr-eng` on PATH (last, because on a developer machine that is often a checkout's own virtualenv). It does not use the `herdr:` block above. The CLI updates this machine and every enabled
-`herdr machine list` machine (ansible over SSH, so it can take several minutes; Pi stops it after 30 minutes) and
-never kills a running session: on a busy host it stages the new code and leaves the disruptive steps for later.
-`--check` is a dry run that changes nothing, `--os` also updates OS packages, and `--host <host>` limits the run to
-the named hosts (repeat it for several). Unknown flags are refused with the usage line before anything runs.
-Keep Pi open until the notification arrives: Pi reads the CLI's output, so quitting Pi can cut an update off.
-That leaves nothing broken (the update is idempotent and a later run finishes a partly updated host); run
-`/herdr update` again. `/pie herdr update` is the same command.
-
-While it runs, the CLI's progress lines appear on the status line as `herdr update · <line>`; the status is cleared
-at the end, and one notification reports the revision and a table of host, status, pending restarts and detail. It is
-`info` when the CLI reports `ok`, `warning` when it does not (exit 1), and `error` when the CLI is missing, timed out
-or printed no valid JSON (the message quotes the first stderr lines). Host statuses:
-
-| Status | Meaning |
-| --- | --- |
-| `updated` | The host was updated. |
-| `staged` | The host was busy: the new code is staged and the disruptive steps wait until it is idle. |
-| `deferred` | The update for this host was put off; nothing was changed yet. |
-| `unreachable` | The host could not be reached (SSH). |
-| `failed` | The update on this host failed; the detail says where. |
-| `unchanged` | The host was already current. |
-| `planned` | Check mode: what would happen; nothing was changed. |
-
-The `pending` column marks `restart` (a host restart is pending) and `herdr` (a herdr restart is pending).
-
 ### `/room` and context thresholds
 
 `/room` is a thin client over Herdr's authenticated collaboration API, using only the `herdr:` block above (`url`,
@@ -2271,7 +2055,10 @@ Use AGAR for chat. The old `/room say` command only displays local guidance. It 
 `/room assign <agent> <text>` uses an idempotency key to prevent duplicate tasks on retry.
 Put `--room <id>` first (`/room --room other log`) to select another
 room. The wire contract was verified against a real Herdr control plane; see `docs/integration/herdr-room-wire-contract.md`
-(the key must be a collaboration user token, not an ingest key). `/mission attach` is not provided: `/mission` takes a free-form request.
+(the key must be a collaboration user token, not an ingest key).
+
+Automatic context handoffs ran only for missions, so these settings have no effect at the moment
+([removal plan](specs/pi-engineering-missionless-fabric-20261028-v1/MISSION-REMOVAL-PLAN.md)).
 
 Context handoffs use one threshold triple, default `soft` 0.70 (phase boundary hands off), `preferred` 0.80 (checkpoint
 and a `context` handoff at the next checkpoint or phase boundary) and `emergency` 0.90 (checkpoint and handoff at once).

@@ -44,7 +44,6 @@ import {
   missionToolReportedUnavailable,
 } from "../src/execution/autoInvoke.ts";
 import { delegationAdvice } from "../src/execution/delegation.ts";
-import { assertRootMissionAllowed, chooseMode, readAutospecFlags } from "../src/execution/missionMode.ts";
 import { gatewayWaitLabel } from "../src/gateway/admissionNotice.ts";
 import { AdvisedModelSwitch } from "../src/gateway/advisedSwitch.ts";
 import { AfterOutputRetry } from "../src/gateway/afterOutputRetry.ts";
@@ -109,8 +108,6 @@ import {
   readCheckOnStart,
   readSyncSourceSetting,
 } from "../src/models/syncSource.ts";
-import { MISSION_FLAGS_USAGE, parseMissionFlags } from "../src/orchestration/missionFlags.ts";
-import { MissionRefusedError, missionRefusalText } from "../src/orchestration/missionRefusal.ts";
 import {
   buildModelErrorRollups,
   explainMission,
@@ -122,6 +119,7 @@ import { LedgerFeeder } from "../src/panel/feeders/LedgerFeeder.ts";
 import { DEFAULT_WORKSPACE_TTL_MS, WorkspaceFeeder } from "../src/panel/feeders/WorkspaceFeeder.ts";
 import { PanelRefreshLoop } from "../src/panel/refreshLoop.ts";
 import { registerPlannerWorker } from "../src/plannerWorker/extension.ts";
+import { MISSIONS_RETIRED } from "../src/platform/eventstore/readOnly.ts";
 import { defaultPriorartPaths, ensurePriorart } from "../src/platform/priorartDependency.ts";
 import { redactSecrets } from "../src/platform/redact.ts";
 import { registerRemoteDockerGuidance } from "../src/remoteDocker/guidance.ts";
@@ -133,7 +131,7 @@ import {
 } from "../src/request/thinkingPolicy.ts";
 import { CatalogRecoveryProbe, resolveCatalogProbeTarget } from "../src/resilience/probe.ts";
 import { RoadmapEngine } from "../src/roadmap/RoadmapEngine.ts";
-import { EngineeringRuntime, type RuntimeMissionActivityEvent } from "../src/runtime/EngineeringRuntime.ts";
+import { EngineeringRuntime } from "../src/runtime/EngineeringRuntime.ts";
 import { RealHerdrCli } from "../src/runtime/herdr/HerdrCli.ts";
 import { attachInspectorWhenReady, createInspectorSlot } from "../src/runtime/herdr/attachInspector.ts";
 import type { LineageEmitter } from "../src/runtime/herdr/lineage.ts";
@@ -145,7 +143,6 @@ import { RuntimeSession } from "../src/runtime/isolation/RuntimeSession.ts";
 import { effectiveWorkspace, workspaceForPath } from "../src/runtime/isolation/WorkspaceResolver.ts";
 import { formatDoctorReport, runDoctor } from "../src/runtime/isolation/doctor.ts";
 import { emitRuntimeEvent } from "../src/runtime/isolation/runtimeEvents.ts";
-import { resolveStateRoot } from "../src/runtime/isolation/stateDir.ts";
 import { formatRuntimeStatus, runtimeStatus } from "../src/runtime/isolation/status.ts";
 import {
   describeAdoptPreview,
@@ -165,24 +162,18 @@ import {
   resetSessionModelChoice,
   sessionModelChoice,
 } from "../src/runtime/operatorModelPin.ts";
-import {
-  type MissionBrief,
-  type SessionControlServer,
-  startSessionControl,
-} from "../src/sessionControl/SessionControl.ts";
+import { type SessionControlServer, startSessionControl } from "../src/sessionControl/SessionControl.ts";
 import { maintenanceHandler } from "../src/sessionControl/runtimeMaintenance.ts";
-import { MissionPresenceController, presenceOptionsFromEnv } from "../src/status/MissionPresenceController.ts";
 import { resolveStatusBarConfig } from "../src/status/config.ts";
 import { FooterController } from "../src/status/footer.ts";
 import { renderStatus } from "../src/status/layout.ts";
-import { type PresenceSeedScope, seedPresence } from "../src/status/presenceSeed.ts";
 import { StatusSurfaceBus } from "../src/status/surfaceBus.ts";
 import { WorkingStatusController } from "../src/status/working.ts";
 import { disciplineFromEnv } from "../src/taskDiscipline/config.ts";
 import { registerTaskDiscipline } from "../src/taskDiscipline/hook.ts";
 import { type TelemetryNotice, emitTelemetry, setTelemetrySink } from "../src/telemetry/sink.ts";
 import { createRepeatThrottle } from "../src/telemetry/throttle.ts";
-import { type CoreServices, buildCoreTools, notInitializedText } from "../src/tools/coreTools.ts";
+import { type CoreServices, buildCoreTools } from "../src/tools/coreTools.ts";
 import {
   ENGINEERING_MODEL_TOOLS,
   applyToolProfile,
@@ -340,12 +331,11 @@ async function getRuntime(ctx: ExtensionCommandContext, worker?: EngineeringRunt
 class AmbiguousMissionOwnerError extends Error {}
 
 /**
- * The runtime that owns a mission. A session launched in a parent directory
- * rebinds to a nested worktree, so the runtime of the CURRENT binding is not
- * necessarily the one that created the mission. Custody wins; a runtime whose
- * store merely holds the mission is the fallback; otherwise the current
- * binding answers (and reports the id unknown itself). Two owners is refused:
- * guessing would act on the wrong mission.
+ * The runtime whose history holds an old mission. A session launched in a parent
+ * directory rebinds to a nested worktree, so that is not necessarily the runtime
+ * of the CURRENT binding. When none holds it, the current binding answers (and
+ * reports the id unknown itself). Two holders is refused: guessing would show
+ * the wrong mission.
  */
 async function runtimeForMission(
   missionId: string | undefined,
@@ -357,12 +347,6 @@ async function runtimeForMission(
       `mission ${missionId} is held by ${owners.length} open runtimes (${owners.map((r) => r.cwd).join(", ")}); refusing to guess which one to act on`,
     );
   };
-  const owners: EngineeringRuntime[] = [];
-  for (const { runtime } of runtimes.values()) {
-    if ((await runtime.maintenanceOwnedMissionIds()).includes(missionId)) owners.push(runtime);
-  }
-  if (owners.length > 1) return refuse(owners);
-  if (owners[0]) return owners[0];
   const holders = [...runtimes.values()].map((e) => e.runtime).filter((r) => r.missionStore?.getMission(missionId));
   if (holders.length === 0) return current();
   const active = await current().catch(() => null);
@@ -412,14 +396,6 @@ function observeWorkspaceActivity(cwd: string, args: unknown): Promise<void> {
     const rebind = (async () => {
       // Destination first: resolved, registered, migrated and open.
       const runtime = await getRuntimeByCwd(target.worktreeRoot);
-      // Flush the current binding's pending writes so nothing is in flight
-      // across the switch.
-      const previous = session.binding?.worktreeId;
-      for (const entry of runtimes.values()) {
-        if (previous && entry.runtime.runtimeBinding?.identity.worktreeId === previous) {
-          await entry.runtime.missionStore?.flush();
-        }
-      }
       if (runtime.runtimeBinding) session.bindTo(sessionBindingInfo(runtime.runtimeBinding));
     })().finally(() => workspaceRebinds.delete(target.worktreeId));
     workspaceRebinds.set(target.worktreeId, rebind);
@@ -494,12 +470,8 @@ async function getRuntimeByCwd(cwd: string, model?: Model<any>): Promise<Enginee
   // second caller (the panel start and a session-control request both run at session start) saw no open in flight and
   // started a duplicate runtime for the same repository, and in which a session shutdown found nothing to wait for so
   // the open ran on after it and was never closed.
-  let attention: MissionAttentionReporter | null = null;
-  let attentionReady = false;
   const opening = (async () => {
     const lineage = await lineageEmitter();
-    const attentionIngest = await resolveAttentionIngest(process.env, getAgentDir());
-    attention = attentionIngest ? new MissionAttentionReporter(attentionIngest) : null;
     return EngineeringRuntime.open({
       cwd,
       verifier: new CommandVerifier(),
@@ -510,28 +482,6 @@ async function getRuntimeByCwd(cwd: string, model?: Model<any>): Promise<Enginee
       // from the roadmap engine (completion is never declared). If the repo has no
       // roadmap, the gate is open.
       roadmapComplete: roadmapCompleteFor(key),
-      onMissionSnapshotError: (message) => {
-        const notice: TelemetryNotice = {
-          level: "warning",
-          text: message,
-          key: `mission-snapshot-write:${key}`,
-        };
-        if (allowRuntimeDiagnostic(notice)) emitTelemetry(notice);
-      },
-      onMissionActivity: (event, meta) => {
-        publishMissionActivity(key, event);
-        // The runtime's open-time re-emission of stored missions sets presence's
-        // baseline instead of notifying; real transitions during open still do.
-        presence?.update(event, undefined, meta?.replay ? "replay" : "activity");
-        if (attentionReady) void attention?.update(event).catch(() => {});
-      },
-      // The quiet heartbeat: observability composes a human-readable sentence when
-      // nothing has changed for a while, and presence is the only surface that can
-      // carry it. Without this wiring a mission that goes silent looks identical to
-      // a mission that has stopped.
-      onMissionObservabilityUpdate: (missionId, message) => {
-        presence?.noteSentence(missionId, message);
-      },
       // Pipeline progress -> status footer. Best-effort and read-only: the
       // runtime swallows anything thrown here, and the footer is the only
       // consumer today (the panel will subscribe to the same events).
@@ -556,13 +506,6 @@ async function getRuntimeByCwd(cwd: string, model?: Model<any>): Promise<Enginee
       ...(blackhole ? { blackhole } : {}),
     });
   })().then((runtime) => {
-    // Reconnect establishes a baseline; old terminal/stalled missions must not alert again.
-    for (const mission of runtime.missionStore?.listMissions() ?? []) {
-      const summary = runtime.missionObservability?.summary(mission.mission_id);
-      if (summary) attention?.seed({ ...summary, operatorPausedAt: mission.operator_paused_at });
-    }
-    seedPresenceFrom(runtime);
-    attentionReady = true;
     return { runtime, memoryIdentity };
   });
   const openKey = `${key}\0${memoryIdentity}`;
@@ -583,44 +526,8 @@ async function getRuntimeByCwd(cwd: string, model?: Model<any>): Promise<Enginee
   }
 }
 
-// The activity vocabulary is shared with mission presence and the panel; it lives in src/status.
+// The activity vocabulary is shared with the panel; it lives in src/status.
 export { formatMissionActivity };
-
-/**
- * The session's mission strip and working line. One controller per session (a
- * process hosts one interactive session); missions from every repository this
- * session touches share the strip, which is the point — dozens of legs running
- * at once should read as one queue, not as one hidden surface each.
- *
- * What shares the strip is bounded by the same window boundary: durable rows are
- * seeded only for missions this session started (`presenceScope`/`presenceSessionId`
- * below), so a fresh window opens empty instead of mirroring the missions other
- * windows are running. Live activity still reaches the strip, because a runtime
- * only emits for missions it is actually running here.
- */
-let presence: MissionPresenceController | undefined;
-let presencePoll: ReturnType<typeof setInterval> | undefined;
-let presenceScope: PresenceSeedScope = "session";
-let presenceSessionId: string | null = null;
-
-/**
- * Draw rows for missions this process never saw emit anything — started earlier
- * in this session, or (under `scope: "all"`) by another process. Only ever runs
- * against a runtime that is already open: drawing a strip must never be the
- * reason a runtime opens.
- */
-function seedPresenceFrom(runtime: EngineeringRuntime): void {
-  if (!presence) return;
-  seedPresence(presence, {
-    missions: runtime.missionStore?.listMissions() ?? [],
-    summary: (missionId) => runtime.missionObservability?.summary(missionId) ?? null,
-    scope: presenceScope,
-    sessionId: presenceSessionId,
-  });
-  // Draw now. Waiting for the next clock tick would leave a session that opens
-  // a runtime and immediately sits idle showing nothing at all.
-  presence.tick();
-}
 
 /**
  * Compact work status row (one line). Reads only an already-open runtime, never opens one, and writes only when
@@ -653,64 +560,6 @@ async function refreshWorkStatus(
     });
   }
   await workRefresher.refresh();
-}
-
-async function refreshPresence(cwd: string): Promise<void> {
-  if (!presence) return;
-  // The poll runs every few seconds for the whole session: the remembered key answers without git; a miss re-resolves.
-  const open = await repoKeys.lookup(cwd, runtimes).catch(() => undefined);
-  if (!open) return;
-  seedPresenceFrom(open.runtime);
-}
-
-/** Feed live mission detail into persistent surfaces without creating notices. */
-function publishMissionActivity(key: string, event: RuntimeMissionActivityEvent): void {
-  const rendered = formatMissionActivity(event);
-  const detail = rendered.detail.slice(0, 640);
-  const plumbing = panels.get(key);
-  if (plumbing) {
-    const previous = plumbing.state.snapshot.run;
-    const sameMission = previous?.workItemId === event.missionId;
-    // Skip a redraw for output identical to what the panel already shows.
-    if (
-      sameMission &&
-      previous.goal === detail &&
-      previous.phase === rendered.phase &&
-      JSON.stringify(previous.missionStatus) === JSON.stringify(rendered.missionStatus)
-    ) {
-      publishMissionActivityFooter(key, event, rendered, detail);
-      return;
-    }
-    plumbing.state.set({
-      run: {
-        workItemId: event.missionId,
-        goal: detail,
-        phase: rendered.phase,
-        risk: "mission",
-        files: sameMission ? previous.files : [],
-        findings: sameMission ? previous.findings : [],
-        spend: sameMission ? previous.spend : [],
-        missionStatus: rendered.missionStatus,
-      },
-      updatedAt: Date.now(),
-    });
-  }
-  publishMissionActivityFooter(key, event, rendered, detail);
-}
-
-function publishMissionActivityFooter(
-  key: string,
-  event: RuntimeMissionActivityEvent,
-  rendered: ReturnType<typeof formatMissionActivity>,
-  detail: string,
-): void {
-  if (ambientPanel?.key !== key) return;
-  activeFooter?.setTask({
-    workItemId: event.missionId,
-    phase: rendered.phase,
-    label: detail,
-    missionStatus: rendered.missionStatus,
-  });
 }
 
 function shutdownCachedRuntimes(): Promise<void> {
@@ -796,7 +645,7 @@ function cachedRepoKey(cwd: string): string | undefined {
   return repoKeys.cached(cwd);
 }
 
-/** Always asks git: runtime opening and workspace rebinding decide from it. Only the presence poll uses the cache. */
+/** Always asks git: runtime opening and workspace rebinding decide from it. Only the status row uses the cache. */
 function repoCacheKey(cwd: string): Promise<string> {
   return repoKeys.resolve(cwd, { fresh: true });
 }
@@ -834,7 +683,6 @@ async function resolveServices(cwd: string, missionId?: string): Promise<CoreSer
     ledger: rt.ledger,
     artifacts: rt.artifacts,
     broker: rt.broker,
-    orchestrator: rt.orchestrator,
     baseRef: () => rt.git?.headCommit().catch(() => "") ?? "",
     currentWorkItemId: () => {
       const w = rt.ledger.listWorkItems().at(-1);
@@ -1034,71 +882,12 @@ export function registerEngineering(pi: ExtensionAPI) {
       const sessionId = ctx.sessionManager?.getSessionId?.();
       if (!sessionId) return;
       try {
-        const ownedMissions = async (): Promise<MissionBrief[]> => {
-          await getRuntimeByCwd(runtimeCwd(ctx.cwd)).catch(() => null);
-          return (
-            await Promise.all(
-              [...runtimes.values()].map(async ({ runtime }) => {
-                const store = runtime.missionStore;
-                if (!store) return [];
-                store.syncExternal();
-                const owned = new Set(await runtime.maintenanceOwnedMissionIds());
-                return store
-                  .listMissions((mission) => owned.has(mission.mission_id))
-                  .map((mission) => {
-                    const summary = runtime.missionObservability?.summary(mission.mission_id);
-                    const generation = store.listMissionResumptions(mission.mission_id).at(-1)?.generation ?? 0;
-                    const wait = store
-                      .listRecoveryDecisions(mission.mission_id)
-                      .filter(
-                        (decision) =>
-                          (decision.resumptionGeneration ?? 0) === generation &&
-                          ["WAIT_FOR_REQUIREMENT", "PROBE_AND_BACKOFF", "PAUSE_FOR_PERSISTENCE"].includes(
-                            decision.action,
-                          ) &&
-                          (decision.status === "planned" || decision.status === "started"),
-                      )
-                      .at(-1);
-                    const humanWait = wait?.action === "WAIT_FOR_REQUIREMENT";
-                    const operatorPaused = !!mission.operator_paused_at;
-                    return {
-                      id: mission.mission_id,
-                      status: mission.status,
-                      revision: mission.revision,
-                      resumptionGeneration: generation,
-                      operatorPaused,
-                      resumeEligible:
-                        !operatorPaused &&
-                        !humanWait &&
-                        ["BLOCKED", "PAUSED_INFRASTRUCTURE", "REPAIRING"].includes(mission.status),
-                      health: summary?.health ?? null,
-                      lastHeartbeatAt: summary?.lastHeartbeatAt ?? null,
-                      lastMeaningfulProgressAt: summary?.lastMeaningfulProgressAt ?? null,
-                      tasks: store
-                        .listTasks(mission.mission_id)
-                        .slice(-40)
-                        .map((task) => ({ id: task.task_id, status: task.status })),
-                      lastError: mission.failure_reason ? redactSecrets(mission.failure_reason).slice(0, 200) : null,
-                      ...(wait
-                        ? {
-                            namedWait: {
-                              action: wait.action,
-                              nextActionAt: wait.nextActionAt,
-                              deadline: wait.deadline,
-                            },
-                          }
-                        : {}),
-                    };
-                  });
-              }),
-            )
-          ).flat();
-        };
         const isInteractiveIdle = () => !maintenanceCompacting && ctx.isIdle() && !ctx.hasPendingMessages?.();
         activeControl = await startSessionControl({
           cwd: ctx.cwd,
           sessionId,
-          getOwnedMissions: ownedMissions,
+          // Sessions run no missions any more, so none is ever owned here.
+          getOwnedMissions: async () => [],
           getRuntime: async () => {
             const host = getHostMaintenance();
             if (!host) return undefined;
@@ -1110,6 +899,7 @@ export function registerEngineering(pi: ExtensionAPI) {
                 ...new Set([
                   ...description.capabilities,
                   "runtime.prepare",
+                  // Still named for fleet coordinators that require them; there is no mission left to resume.
                   "mission.resumeAfterMaintenance",
                   "mission.resume.selected-model.v1",
                 ]),
@@ -1119,55 +909,14 @@ export function registerEngineering(pi: ExtensionAPI) {
           onMaintenance: maintenanceHandler({
             isInteractiveIdle,
             getHost: getHostMaintenance,
-            getRuntime: async (missionId) => {
+            getRuntime: async () => {
               const active = await getRuntimeByCwd(runtimeCwd(ctx.cwd)).catch(() => null);
-              if (missionId) {
-                const matches: EngineeringRuntime[] = [];
-                for (const { runtime } of runtimes.values()) {
-                  if ((await runtime.maintenanceOwnedMissionIds()).includes(missionId)) matches.push(runtime);
-                }
-                return matches.length === 1 ? matches[0]! : null;
-              }
-              if (!active) return null;
-              return {
-                endMaintenance: () => {
-                  for (const { runtime } of runtimes.values()) runtime.endMaintenance();
-                },
-                prepareForMaintenance: async (options) => {
-                  for (const { runtime } of runtimes.values()) {
-                    const result = await runtime.prepareForMaintenance(options);
-                    if (result.status !== "ready") return result;
-                  }
-                  return { status: "ready" };
-                },
-              };
+              // Nothing to drain: only missions had background workers.
+              return active ? { prepareForMaintenance: async () => ({ status: "ready" }) } : null;
             },
-            ownedMissionIds: async () => (await ownedMissions()).map((mission) => mission.id),
+            ownedMissionIds: async () => [],
           }),
           onNote: ctx.hasUI ? (note) => ctx.ui.notify(`[PI session note] ${redactSecrets(note)}`, "info") : undefined,
-          getMissions: async (missionIds) => {
-            const runtime = await getRuntimeByCwd(runtimeCwd(ctx.cwd)).catch(() => null);
-            if (!runtime?.missionStore) return null;
-            return missionIds.flatMap((id): MissionBrief[] => {
-              const mission = runtime.missionStore?.getMission(id);
-              if (!mission) return [];
-              const tasks = runtime.missionStore!.listTasks(id);
-              const summary = runtime.missionObservability?.summary(id);
-              const failedTask = tasks.filter((task) => task.status === "FAILED").at(-1);
-              const reason = failedTask?.failure_reason ?? mission.failure_reason;
-              return [
-                {
-                  id,
-                  status: mission.status,
-                  health: summary?.health ?? null,
-                  lastHeartbeatAt: summary?.lastHeartbeatAt ?? null,
-                  lastMeaningfulProgressAt: summary?.lastMeaningfulProgressAt ?? null,
-                  tasks: tasks.slice(-40).map((task) => ({ id: task.task_id, status: task.status })),
-                  lastError: reason ? redactSecrets(reason).slice(0, 200) : null,
-                },
-              ];
-            });
-          },
         });
       } catch (error) {
         ctx.ui.notify(
@@ -1283,34 +1032,33 @@ export function registerEngineering(pi: ExtensionAPI) {
       });
       if (outcome.action === "pinned") {
         ctx.ui.notify(
-          `Missions from this session now use ${outcome.pin.provider}/${outcome.pin.id} (operator pin) from their next worker dispatch. /engineering-model auto returns them to automatic routing.`,
+          `Planner/worker runs from this session now use ${outcome.pin.provider}/${outcome.pin.id} (operator pin). /engineering-model auto returns them to automatic routing.`,
           "info",
         );
       } else if (outcome.action === "cleared") {
-        ctx.ui.notify(`Operator model pin cleared (${outcome.reason}); missions return to automatic routing.`, "info");
+        ctx.ui.notify(
+          `Operator model pin cleared (${outcome.reason}); planner/worker runs return to automatic routing.`,
+          "info",
+        );
       }
     });
   }
   pi.registerCommand("engineering-model", {
-    description: "Show the model this session's missions use, or `auto` to clear the operator pin set by /model.",
+    description:
+      "Show the model this session's planner/worker runs use, or `auto` to clear the operator pin set by /model.",
     handler: async (args, ctx) => {
       const sessionId = RuntimeSession.current().sessionId;
       const want = (args ?? "").trim();
       if (want === "auto") {
         clearOperatorModelPin(sessionId);
-        // Also release the pins already stored on this session's missions.
-        const released: string[] = [];
-        for (const entry of runtimes.values()) {
-          released.push(...(await entry.runtime.releaseSessionMissionPins().catch(() => [])));
-        }
-        ctx.ui.notify(
-          `Operator model pin cleared; missions return to automatic routing at their next dispatch${released.length > 0 ? ` (released: ${released.join(", ")})` : ""}.`,
-          "info",
-        );
+        ctx.ui.notify("Operator model pin cleared; planner/worker runs return to automatic routing.", "info");
         return;
       }
       if (want) {
-        ctx.ui.notify("/engineering-model [auto] — pin a model for missions by switching with /model", "error");
+        ctx.ui.notify(
+          "/engineering-model [auto] — pin a model for planner/worker runs by switching with /model",
+          "error",
+        );
         return;
       }
       ctx.ui.notify(describeModelChoice(sessionModelChoice(sessionId)), "info");
@@ -2591,46 +2339,14 @@ ${RECOVERY_PROMPT}`;
     pi.on("session_start", (_event, ctx) => {
       workingSignal = undefined;
       working?.dispose();
-      // One arbiter for both surfaces (src/status/surfaceBus.ts). The agent's
-      // line and the mission strip used to guard each other out with private
-      // flags; now each holds a priority claim and the arbiter decides.
       const surfaces = new StatusSurfaceBus(ctx.ui);
       working = ctx.hasUI ? new WorkingStatusController(ctx.ui, Date.now, { bus: surfaces }) : undefined;
       working?.onModelSelect(ctx.model);
-      // Presence yields the working line to the agent but never yields the
-      // strip: an operator who cannot see the queue cannot steer it.
-      if (presencePoll) clearInterval(presencePoll);
-      presencePoll = undefined;
-      presence?.dispose();
-      const presenceEnv = presenceOptionsFromEnv(process.env);
-      // The strip is scoped to the session that owns the missions, and ownership
-      // is stamped with the runtime session id, so that is the id to compare.
-      presenceScope = presenceEnv.scope;
-      presenceSessionId = RuntimeSession.current().sessionId;
-      presence =
-        ctx.hasUI && presenceEnv.enabled
-          ? new MissionPresenceController(ctx.ui, {
-              bus: surfaces,
-              notifiedLedgerFile: join(resolveStateRoot(), "presence-notified.json"),
-              rows: presenceEnv.rows,
-              title: presenceEnv.title,
-              quiet: (missionId) => {
-                void getRuntimeByCwd(ctx.cwd)
-                  .then((runtime) => runtime.missionObservability?.maybeEmitQuietUpdate(missionId))
-                  .catch(() => {});
-              },
-            })
-          : undefined;
-      if (presence && presenceEnv.pollMs > 0) {
-        presencePoll = setInterval(() => void refreshPresence(ctx.cwd).catch(() => {}), presenceEnv.pollMs);
-        presencePoll.unref?.();
-      }
     });
     pi.on("agent_start", (_event, ctx) => {
       if (ctx.hasUI) void refreshWorkStatus(ctx.ui, ctx.cwd).catch(() => {});
       workingSignal = ctx.signal;
       working?.onAgentStart();
-      presence?.onAgentStart();
     });
     pi.on("message_update", (event) => working?.onMessageUpdate(event));
     pi.on("tool_execution_start", (event) => working?.onToolEvent(event));
@@ -2641,16 +2357,11 @@ ${RECOVERY_PROMPT}`;
       if (ctx?.hasUI) void refreshWorkStatus(ctx.ui, ctx.cwd).catch(() => {});
       workingSignal = undefined;
       working?.onAgentEnd();
-      presence?.onAgentEnd();
     });
     pi.on("session_shutdown", () => {
       workingSignal = undefined;
       working?.dispose();
       working = undefined;
-      if (presencePoll) clearInterval(presencePoll);
-      presencePoll = undefined;
-      presence?.dispose();
-      presence = undefined;
       workRefresher?.dispose();
       workRefresher = undefined;
       workProjection = undefined;
@@ -2932,12 +2643,8 @@ ${RECOVERY_PROMPT}`;
     });
   }
 
-  // ─── Mission orchestration (spec pi-engineering-orchestration) ─────────
-  // Normal-language intent auto-invokes the engineering workflow through the
-  // Orchestrator. `/mission` is an optional power-user control; correctness
-  // never depends on it (the semantic tool + runtime gate enforce policy).
   // Planner/worker execution mode (docs/specs/planner-worker-hot-model-routing.md):
-  // /engineering-* commands, and the mode `/execute` and `/mission` consult first.
+  // /engineering-* commands, and the mode `/execute` consults first.
   // the global engineering.yaml `herdr:` block only (no environment variables); resolved lazily because this site is synchronous
   const plannerAttention = resolveAttentionIngest(process.env, getAgentDir()).then((i) =>
     i ? new MissionAttentionReporter(i) : null,
@@ -2991,248 +2698,45 @@ ${RECOVERY_PROMPT}`;
 
   pi.registerCommand("mission", {
     description:
-      "Run an orchestration mission (optional leading --mode/--backend/--budget/--max-workers); /mission inspect <missionId> [workerId] shows recent activity; /mission why <missionId> explains what blocks one; /mission pause <missionId> stops one named mission (Esc pauses the turn on screen; this pauses the one you name); /mission resume <missionId> [--model auto] continues a stopped or paused one (optionally releasing its operator model pin), /mission cancel <missionId> ends one.",
-    handler: whileIdle(async (args, ctx) => {
+      "Read old missions: /mission inspect <missionId> [workerId] shows recorded activity, /mission why <missionId> explains how one ended. Missions are retired; use /engineer or /execute for new work.",
+    handler: async (args, ctx) => {
       const request = args.trim();
-      if (!request) {
-        ctx.ui.notify("/mission <normal-language request> | /mission resume <missionId>", "error");
+      const planned = /^resume\s+(PW-\S+)/i.exec(request);
+      if (planned) {
+        ctx.ui.notify(`Resume planner/worker runs with /execute ${planned[1]}`, "warning");
         return;
       }
-      // A runtime that did not open (e.g. an ArtifactStore integrity refusal)
-      // is reported with its reason instead of escaping the handler.
-      const openRuntime = async (missionId?: string): Promise<EngineeringRuntime | null> => {
-        try {
-          return await runtimeForMission(missionId, () => getRuntime(ctx));
-        } catch (error) {
-          if (error instanceof AmbiguousMissionOwnerError) {
-            ctx.ui.notify(error.message, "error");
-            return null;
-          }
-          ctx.ui.notify(
-            notInitializedText("Orchestrator", error instanceof Error ? error.message : String(error)),
-            "error",
-          );
-          return null;
-        }
-      };
-      // #629: `/mission scope MSN-abc writable: /path/to/repo` — the recovery door
-      // for a mission that blocked because its workspace could not be resolved.
-      // Plain resume cannot help it: the same wording blocks again.
-      const scope = /^scope\s+(MSN-\S+)\s+(\S[\s\S]*)$/i.exec(request);
-      if (scope?.[1] && scope[2]) {
-        // The id is passed on purpose (#711): a session launched in a workspace
-        // parent — the exact case that produces a scope block — rebinds to a
-        // nested worktree, so the current binding is often NOT the runtime that
-        // owns this mission.
-        const rt = await openRuntime(scope[1]);
-        if (!rt) return;
-        try {
-          const resumed = await rt.supplementMissionScope(scope[1], scope[2]);
-          ctx.ui.notify(
-            `Mission ${resumed.mission_id} — scope recorded, request resolves, status ${resumed.status}`,
-            "info",
-          );
-        } catch (error) {
-          ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
-        }
-        return;
-      }
-      const cancel = /^cancel\s+(MSN-\S+)\s*$/i.exec(request);
-      if (cancel?.[1]) {
-        const rt = await openRuntime(cancel[1]);
-        if (!rt) return;
-        try {
-          const canceled = await rt.cancelMission(cancel[1]);
-          ctx.ui.notify(`Mission ${canceled.mission_id} — ${canceled.title} [${canceled.status}]`, "info");
-        } catch (error) {
-          ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
-        }
-        return;
-      }
-      // Pause one named mission. Esc cannot express this: it pauses the turn the
-      // operator is watching, and with dozens of missions the one worth stopping
-      // is rarely the one on screen.
-      const pause = /^pause\s+(MSN-\S+)\s*$/i.exec(request);
-      if (pause?.[1]) {
-        const rt = await openRuntime(pause[1]);
-        if (!rt) return;
-        try {
-          const paused = await rt.pauseMission(pause[1]);
-          ctx.ui.notify(
-            `Mission ${paused.mission_id} — ${paused.title} [${paused.status}] · resume with /mission resume ${paused.mission_id}`,
-            "info",
-          );
-        } catch (error) {
-          ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
-        }
-        return;
-      }
-      const inspect = /^inspect\s+(\S+)(?:\s+(\S+))?\s*$/i.exec(request);
-      if (/^inspect(?:\b|[:=])/i.test(request) && !inspect) {
-        ctx.ui.notify("/mission inspect <missionId> [workerId]", "error");
-        return;
-      }
-      if (inspect?.[1]) {
-        const rt = await openRuntime(inspect[1]);
-        if (!rt) return;
-        const projection = rt.missionObservability?.projection(inspect[1]);
+      const read = /^(inspect|why)\s+(\S+)(?:\s+(\S+))?$/i.exec(request);
+      if (!read?.[1] || !read[2]) {
         ctx.ui.notify(
-          projection
-            ? formatMissionInspection(projection, inspect[2])
-            : `No recorded telemetry for mission ${inspect[1]}.`,
-          projection ? "info" : "warning",
+          `${MISSIONS_RETIRED}\n/mission inspect <missionId> [workerId] | /mission why <missionId>`,
+          "warning",
         );
         return;
       }
-      const why = /^why\s+(\S+)\s*$/i.exec(request);
-      if (why?.[1]) {
-        const rt = await openRuntime(why[1]);
-        if (!rt?.missionStore) return;
-        try {
-          ctx.ui.notify(formatMissionWhy(explainMission(rt.missionStore, why[1])), "info");
-        } catch (error) {
-          ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
-        }
-        return;
-      }
-      const resumePrefix = /^resume(?:\b|[:=])/i.test(request);
-      // `--model auto` releases the mission from a persisted operator pin first.
-      const resume = /^resume\s+(\S+)(\s+--model\s+auto)?\s*$/i.exec(request);
-      if (resumePrefix && !resume) {
-        ctx.ui.notify("/mission resume <missionId>", "error");
-        return;
-      }
-      // A new mission (not a resume) must be a root mission, and may carry
-      // leading flags. Both are settled before the runtime opens, so a refusal
-      // or a usage error creates nothing.
-      let newRequest = request;
-      if (!resume) {
-        try {
-          assertRootMissionAllowed(process.env);
-        } catch (error) {
-          ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
-          return;
-        }
-        const autospecFlags = readAutospecFlags(process.env);
-        const parsed = parseMissionFlags(request, autospecFlags, {
-          maxWorkersCap: gatewayConfig.maxConcurrency,
-        });
-        if (parsed.error) {
-          ctx.ui.notify(`${parsed.error}\n${MISSION_FLAGS_USAGE}`, "error");
-          return;
-        }
-        newRequest = parsed.rest;
-        for (const warning of parsed.warnings) ctx.ui.notify(warning, "warning");
-        const mode = chooseMode(newRequest, autospecFlags, parsed.mode);
-        const options = [
-          parsed.mode ? `mode=${parsed.mode}` : "",
-          parsed.backend ? `backend=${parsed.backend}` : "",
-          parsed.budgetBytes !== undefined ? `budget=${parsed.budgetBytes}B` : "",
-          parsed.maxWorkers !== undefined ? `max-workers=${parsed.maxWorkers}` : "",
-        ].filter(Boolean);
-        // No autospec adapter executes a mission yet: say so rather than imply it did.
-        if (options.length > 0 || mode !== "local") {
-          ctx.ui.notify(
-            `[mission] options ${options.join(" ") || "(none)"} accepted; execution mode ${mode} runs as the local orchestrator (no autospec backend is wired yet)`,
-            "info",
-          );
-        }
-      }
-      const rt = await openRuntime(resume?.[1]);
-      if (!rt) return;
-      if (!rt.orchestrator) {
-        ctx.ui.notify(notInitializedText("Orchestrator", undefined), "error");
-        return;
-      }
-      // The user reached an initialized orchestrator: the mission surface can
-      // serve this session again, so auto-invoke advice may use it.
-      missionToolUnavailable = false;
-      if (resume) {
-        const missionId = resume[1];
-        if (!missionId) {
-          ctx.ui.notify("/mission resume <missionId>", "error");
-          return;
-        }
-        if (await plannerWorker.resumeIfOwned(missionId, ctx)) return;
-        try {
-          if (resume[2]) {
-            await rt.clearMissionModelPin(missionId);
-            ctx.ui.notify(
-              `[mission ${missionId}] operator pin released; automatic routing from its next dispatch`,
-              "info",
-            );
-          }
-          activeControl?.missionProgress(`[mission ${missionId}] resuming`);
-          await rt.resumeBlockedMission(missionId, ctx.signal);
-          const mission = rt.missionStore?.getMission(missionId);
-          if (!mission) throw new Error(`unknown mission ${missionId}`);
-          inspector.associate({ mission_id: mission.mission_id });
-          ctx.ui.notify(`Recovery ${mission.mission_id} — ${mission.title} [${mission.status}]`, "info");
-        } catch (error) {
-          ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
-        }
-        return;
-      }
-      if (await plannerWorker.runIfSelected(newRequest, ctx)) return;
-      const baseRef = (await rt.git?.headCommit().catch(() => "")) ?? "";
-      ctx.ui.notify("Routing intent and running orchestration mission...", "info");
-      // Persistent mission surfaces receive live activity separately. Keep the
-      // session guard informed without creating a notice for each timer tick.
-      let lastLine = "";
-      let result: Awaited<ReturnType<NonNullable<typeof rt.orchestrator>["orchestrate"]>>;
+      const [, verb, missionId, workerId] = read;
       try {
-        result = await rt.orchestrator.orchestrate(newRequest, {
-          repository: rt.cwd,
-          baseRef,
-          mutationRequested: true,
-          signal: ctx.signal,
-          // Esc pauses the mission (resumable); only /mission cancel ends it.
-          interrupt: "pause",
-          ...(plannerWorker.lastDecision() ? { executionMode: plannerWorker.lastDecision()! } : {}),
-          onProgress: (line) => {
-            // De-duplicate the trailing completion lines (phase transitions and
-            // task settlements can fire within the same tick).
-            if (line === lastLine) return;
-            lastLine = line;
-            activeControl?.missionProgress(line);
-          },
-        });
-      } catch (error) {
-        // #511: a refusal is not a failed mission — no mission exists to report.
-        // Say what was blocked and when to ask again instead of an unlabelled error.
-        if (error instanceof MissionRefusedError) {
-          ctx.ui.notify(missionRefusalText(error), "warning");
+        const rt = await runtimeForMission(missionId, () => getRuntime(ctx));
+        if (verb.toLowerCase() === "why") {
+          if (!rt.missionStore) throw new Error("No mission history could be opened here.");
+          ctx.ui.notify(formatMissionWhy(explainMission(rt.missionStore, missionId)), "info");
           return;
         }
-        throw error;
+        const projection = rt.missionObservability?.projection(missionId);
+        ctx.ui.notify(
+          projection
+            ? formatMissionInspection(projection, workerId)
+            : `No recorded telemetry for mission ${missionId}.`,
+          projection ? "info" : "warning",
+        );
+      } catch (error) {
+        ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
       }
-      const m = result.mission;
-      inspector.associate({ mission_id: m.mission_id });
-      const completion =
-        result.pausedBy === "operator" && result.mission.status !== "PAUSED_INFRASTRUCTURE"
-          ? `interrupt noted — mission left ${result.mission.status} (not canceled); /mission resume ${result.mission.mission_id} continues it`
-          : result.pausedBy === "operator"
-            ? `PAUSED by interrupt — progress preserved; /mission resume ${result.mission.mission_id} continues it, /mission cancel ${result.mission.mission_id} ends it`
-            : result.paused
-              ? "PAUSED — infrastructure retry window exhausted (auto-resumes on recovery; not a failure)"
-              : result.completed
-                ? "PASSED"
-                : `BLOCKED — ${result.failureReason ?? ""}`;
-      const lines = [
-        `Mission ${m.mission_id} [${m.status}] workflow=${m.workflow_class} risk=${m.risk_profile}`,
-        `Intent: ${result.intent.intent.join(", ")} (confidence ${result.intent.confidence.toFixed(2)})`,
-        ...(m.execution_mode ? [`Execution mode: ${m.execution_mode.mode} — ${m.execution_mode.reason}`] : []),
-        `Required gates: ${m.required_gates.join(", ") || "none"}`,
-        `Tasks: ${rt.missionStore?.listTasks(m.mission_id).length ?? 0}`,
-        `Completion: ${completion}`,
-      ];
-      // A paused mission is not a failure: notify as info, not error.
-      ctx.ui.notify(lines.join("\n"), result.completed || result.paused ? "info" : "error");
-    }),
+    },
   });
 
   // Thin client over Herdr's authenticated room API (src/runtime/herdr/roomClient.ts): no local state, closing the
-  // terminal cancels nothing. `/mission attach` is deliberately NOT added: /mission takes a free-form request.
+  // terminal cancels nothing.
   pi.registerCommand("room", {
     description:
       "Herdr room: /room shows the project tree, agents and attention inbox with a link to the full graph; /room log shows history. Use AGAR for chat. /room assign <agent> <text>; /room rooms. Needs the herdr: block in engineering.yaml.",
@@ -3335,7 +2839,7 @@ ${RECOVERY_PROMPT}`;
       }
       const missions = store.listMissions();
       if (missions.length === 0) {
-        ctx.ui.notify("No missions yet. Run /mission <request>.", "info");
+        ctx.ui.notify("No old missions in this repository.", "info");
         return;
       }
       const lines = missions.slice(-10).map((m) => {
@@ -3384,7 +2888,7 @@ ${RECOVERY_PROMPT}`;
           ...describeMissionControl(m).map((line) => `  ${line}`),
         ].join("\n");
       });
-      ctx.ui.notify(lines.join("\n"), "info");
+      ctx.ui.notify(["Old missions (read only, none is running):", ...lines].join("\n"), "info");
     },
   });
 

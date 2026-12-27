@@ -20,6 +20,7 @@
 import { stripVTControlCharacters } from "node:util";
 import { id } from "../../core/ids.ts";
 import type { EventStoreBackend, StoredEvent } from "../../platform/eventstore/backend.ts";
+import { assertWritable } from "../../platform/eventstore/readOnly.ts";
 import { redactSecrets } from "../../security/SecurityPolicy.ts";
 import { latestTaskCheckpoints } from "../checkpoints.ts";
 import { hashCandidateEvidenceIdentity } from "../evidence.ts";
@@ -213,6 +214,7 @@ export class MissionObservability {
 
   /** Persist an observability event (append + apply). Returns the event id. */
   private persist(ev: MissionObservabilityEvent): void {
+    assertWritable(this.backend);
     const stored = toStoredEvent(ev, storedTypeForEventType(ev.type));
     this.pendingWrites.push({ event: ev, stored });
     this.scheduleDrain();

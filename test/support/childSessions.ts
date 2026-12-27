@@ -44,7 +44,7 @@ export interface RunningChild {
 }
 
 export function startChild(
-  action: "open" | "hold" | "adopt" | "tear" | "admit",
+  action: "open" | "hold" | "adopt" | "tear",
   cwd: string,
   stateDir: string,
   options: { startAt?: number; env?: NodeJS.ProcessEnv } = {},

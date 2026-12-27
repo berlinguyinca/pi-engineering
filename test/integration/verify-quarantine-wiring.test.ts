@@ -11,7 +11,7 @@
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
@@ -23,7 +23,6 @@ import { CommandVerifier, type VerificationProfile } from "../../src/verify/Veri
 import { type FailureBaseline, hashProfile } from "../../src/verify/failureBaseline.ts";
 import { type QuarantineEvidence, TestQuarantine } from "../../src/verify/testQuarantine.ts";
 import { FakeWorkerExecutor } from "../../src/workers/FakeWorkerExecutor.ts";
-import type { WorkerExecutor } from "../../src/workers/WorkerExecutor.ts";
 import { makeFixtureRepo } from "../fixtures/make-fixture.ts";
 
 const run = promisify(execFile);
@@ -126,87 +125,6 @@ describe("CommandVerifier.run (issue #260)", () => {
       assert.equal(outcome.stages[0]?.summary.tests, undefined);
     } finally {
       await rm(dir, { recursive: true, force: true });
-    }
-  });
-});
-
-describe("a mission through the real EngineeringRuntime (issue #260)", () => {
-  const worker: WorkerExecutor = {
-    async run(req) {
-      if (req.role === "implementer") {
-        await mkdir(`${req.cwd}/src`, { recursive: true });
-        await writeFile(`${req.cwd}/src/change.ts`, "export const n = 1;\n", "utf8");
-      }
-      const reviewed = req.resultTool === "review_result";
-      return {
-        result: {
-          status: "completed",
-          summary: `${req.role} done`,
-          claims: [],
-          evidence_refs: [],
-          new_hypotheses: [],
-          proposed_tasks: [],
-          details: {},
-        },
-        usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 1, turns: 1, model: "fake" },
-        toolCalls: 1,
-        structured: reviewed
-          ? {
-              verdict: "approve",
-              findings: [],
-              missingTests: [],
-              specGaps: [],
-              acceptanceResults: [...req.task.matchAll(/Acceptance criterion ([^:]+):/g)].map((m) => ({
-                acceptanceId: m[1]!,
-                status: "passed" as const,
-                detail: "checked",
-              })),
-              summary: "approved",
-            }
-          : undefined,
-      };
-    },
-  };
-
-  async function greenFixture() {
-    const fx = await makeFixtureRepo();
-    await writeFile(join(fx.root, "src", "add.js"), "export function add(a, b) {\n  return a + b;\n}\n", "utf8");
-    await run("git", ["-C", fx.root, "add", "-A"]);
-    await run("git", ["-C", fx.root, "commit", "-q", "-m", "green baseline"]);
-    return fx;
-  }
-
-  async function mission(root: string, seed?: (q: TestQuarantine) => Promise<void>) {
-    const rt = await EngineeringRuntime.open({
-      cwd: root,
-      worker,
-      verifier: new CommandVerifier(),
-      roleRouter: { route: async () => ({ provider: "fake", id: "fake-reviewer" }) },
-    });
-    try {
-      if (seed) await seed(rt.testQuarantine);
-      return await rt.orchestrator!.orchestrate("Add a change", {
-        repository: rt.cwd,
-        baseRef: await rt.git!.headCommit(),
-        mutationRequested: true,
-      });
-    } finally {
-      await rt.close();
-    }
-  }
-
-  it("completes when nothing is quarantined and does NOT complete when the test stage is quarantined", async () => {
-    const control = await greenFixture();
-    const blocked = await greenFixture();
-    try {
-      const ok = await mission(control.root);
-      assert.equal(ok.completed, true, ok.failureReason ?? undefined);
-
-      const result = await mission(blocked.root, quarantineTestStage);
-      assert.equal(result.completed, false, "a quarantined test stage must not read as green");
-    } finally {
-      await control.cleanup();
-      await blocked.cleanup();
     }
   });
 });

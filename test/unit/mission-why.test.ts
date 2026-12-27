@@ -52,8 +52,6 @@ describe("mission why", () => {
     const why = explainMission(store, missionId);
     assert.equal(why.blocking.taskId, task.task_id);
     assert.match(why.custody?.holder ?? "", /session f4c3cd60 \(pid 2893918\)/);
-    assert.ok(!why.remedies.some((r) => r === `/mission resume ${missionId}`), "a custody wait is not resumable");
-    assert.ok(why.remedies.some((r) => /waiting on custody held by session f4c3cd60/.test(r)));
     assert.match(formatMissionWhy(why), /f4c3cd60/);
   });
 
@@ -97,12 +95,7 @@ describe("mission why", () => {
       [2, 6, 3, 5],
     );
     assert.equal(why.counters.zeroToolClass, "connection error");
-    assert.ok(!why.remedies.includes(`/mission resume ${missionId}`), "no bare resume before nextActionAt");
-    assert.ok(why.remedies.some((r) => r.includes(`after that: /mission resume ${missionId}`)));
-    const later = explainMission(store, missionId, { now: now + 120_000 });
-    assert.ok(later.remedies.includes(`/mission resume ${missionId}`), "resume once nextActionAt passed");
     assert.ok(why.remedies.some((r) => r.startsWith("operator question: Is the gateway down")));
-    assert.ok(!why.remedies.some((r) => r.includes("--model auto")), "no pin, no --model auto remedy");
     assert.equal(why.modelErrors[0]?.endpoint, "llm.example:8081");
     assert.equal(why.modelErrors[0]?.counts["429"], 1);
     assert.match(formatMissionWhy(why), /1m30s remaining/);
@@ -142,24 +135,15 @@ describe("mission why", () => {
     ]);
   });
 
-  it("shows the persisted execution mode and reason, and releases a pin only when named", () => {
+  it("shows the persisted execution mode and reason", () => {
     const store = MissionStore.open(JsonlEventStore.inMemory());
     const { missionId } = seed(store);
     store.updateMission(missionId, {
       execution_mode: { mode: "single", reason: "auto: question or trivial edit" },
-      operator_model_pin: { provider: "p", id: "m", set_at: new Date().toISOString() },
     });
     const why = explainMission(store, missionId);
     assert.deepEqual(why.executionMode, { mode: "single", reason: "auto: question or trivial edit" });
     assert.match(formatMissionWhy(why), /Execution mode: single \(auto: question or trivial edit\)/);
-    assert.ok(!why.remedies.some((r) => r.includes("--model auto")));
-    store.stopMission(missionId, {
-      reason: "pinned model unreachable",
-      preservedWork: [],
-      attemptedRecoveries: [],
-      resumeCondition: "release the operator pin with --model auto or restore the pinned model",
-    });
-    assert.ok(explainMission(store, missionId).remedies.includes(`/mission resume ${missionId} --model auto`));
   });
 
   it("types usage and round-trips it through the snapshot", () => {
@@ -242,7 +226,7 @@ describe("mission why", () => {
       const parsed = JSON.parse(jsonText) as { missionId: string; blocking: { reason: string }; remedies: string[] };
       assert.equal(parsed.missionId, missionId);
       assert.equal(parsed.blocking.reason, "boom");
-      assert.deepEqual(parsed.remedies, [`/mission resume ${missionId}`, `/mission cancel ${missionId}`]);
+      assert.deepEqual(parsed.remedies, ["missions can only be read now; start the work again with /engineer <goal>"]);
       const normalized = text.replace(/TSK-\w+/g, "TSK-x");
       assert.equal(
         normalized,
@@ -255,8 +239,7 @@ describe("mission why", () => {
           "Usage:",
           "  TSK-x implementer prompt=0 completion=0 attempts=0 resumes=0 thinking=off wall=0s (queued 0s, admitted 0s, inference 0s, tools 0s, verifier 0s)",
           "Remedy:",
-          "  /mission resume MSN-why",
-          "  /mission cancel MSN-why",
+          "  missions can only be read now; start the work again with /engineer <goal>",
           "",
         ].join("\n"),
       );

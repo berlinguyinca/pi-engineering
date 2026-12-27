@@ -128,13 +128,10 @@ export function describeModelChoice(choice: SessionModelChoice | undefined): str
   return "model: auto (role pins / capability router)";
 }
 
-/**
- * Status line for a mission the operator paused (Esc). Automatic repair is
- * off until `/mission resume`, so the mission must never look merely stuck.
- */
+/** Status line for a mission the operator paused (Esc). */
 export function describeOperatorPause(mission: Pick<Mission, "mission_id" | "operator_paused_at">): string | null {
   if (!mission.operator_paused_at) return null;
-  return `PAUSED by operator at ${mission.operator_paused_at} — automatic repair is off; resume with /mission resume ${mission.mission_id} (add --model auto to release a model pin)`;
+  return `PAUSED by operator at ${mission.operator_paused_at}`;
 }
 
 /** Operator-control lines for a mission: the pause, then the model pin. */

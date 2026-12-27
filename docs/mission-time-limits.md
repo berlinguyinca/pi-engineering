@@ -1,5 +1,8 @@
 # Mission time limits
 
+> Missions are retired and can no longer run. The worker limits below still apply to `/engineer`, `/execute` and
+> planner/worker runs; the mission ceiling and `mission` commands no longer do anything.
+
 Owner requirement: a mission is not bound by a fixed wall-clock window. "If it
 takes 8h, then it takes 8h." Evidence from session review: 185 task executions
 were killed at exactly 30 minutes (~92 worker-hours lost), and a time-budget

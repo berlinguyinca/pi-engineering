@@ -2,7 +2,9 @@
  * A real Pi Engineering session in a child process, for multi-process
  * concurrency, crash and recovery tests. No mocks: it opens the real
  * EngineeringRuntime against a real git repository with the state dir it is
- * given, and reports what it saw as one JSON line on stdout.
+ * given, and reports what it saw as one JSON line on stdout. The runtime no
+ * longer writes missions, so the child appends to its own session stream
+ * directly, as a session of an earlier version did.
  *
  *   node test/support/runtimeChild.ts <action> <cwd> [startAtEpochMs]
  *
@@ -14,13 +16,17 @@
  *          report the acquired lease generation, close
  *   tear   like hold, but then start writing one more record and stop halfway
  *          through it (a writer killed mid-record)
- *   admit  open (the supervisor admits every mission whose custody it can
- *          take), report the leases this session then holds, close
  */
+import { randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
+import { MissionStore } from "../../src/orchestration/missionStore.ts";
+import { MissionOwnership } from "../../src/orchestration/ownership.ts";
 import { EngineeringRuntime } from "../../src/runtime/EngineeringRuntime.ts";
+import { LeaseMissionCustody } from "../../src/runtime/isolation/MissionCustody.ts";
 import { RuntimeSession } from "../../src/runtime/isolation/RuntimeSession.ts";
+import { SessionEventStore } from "../../src/runtime/isolation/SessionEventStore.ts";
+import { namespaceKey } from "../../src/runtime/isolation/orchestrationNamespace.ts";
 import { CommandVerifier } from "../../src/verify/Verifier.ts";
 import type { WorkerExecutor } from "../../src/workers/WorkerExecutor.ts";
 
@@ -56,31 +62,35 @@ function report(value: Record<string, unknown>): void {
 async function main(): Promise<void> {
   // Never touch the developer's real ~/.local/state/pi-engineering.
   if (!process.env.PI_ENGINEERING_STATE_DIR) throw new Error("runtimeChild requires PI_ENGINEERING_STATE_DIR");
-  if (!action || !cwd) throw new Error("usage: runtimeChild <open|hold|adopt|tear|admit> <cwd> [startAt]");
+  if (!action || !cwd) throw new Error("usage: runtimeChild <open|hold|adopt|tear> <cwd> [startAt]");
   if (startAt) await waitUntil(Number(startAt));
   const openedAt = Date.now();
   const rt = await EngineeringRuntime.open({ cwd, worker, verifier: new CommandVerifier() });
-  const store = rt.missionStore;
-  if (!store || !rt.orchestrator) throw new Error("orchestrator not initialized");
-  if (action === "admit") {
-    const session = RuntimeSession.current();
-    report({
-      ok: true,
-      action,
-      pid: process.pid,
-      sessionId: session.sessionId,
-      heldLeases:
-        session
-          .registry()
-          ?.leases.list({ sessionId: session.sessionId })
-          .map((l) => l.resourceId) ?? [],
-    });
-    await rt.close();
-    return;
-  }
+  const binding = rt.runtimeBinding;
+  if (!rt.missionStore || !binding?.eventsDir) throw new Error("mission history not opened");
+  const own = RuntimeSession.current();
+  const store = MissionStore.open(
+    SessionEventStore.open({
+      eventsDir: binding.eventsDir,
+      sessionId: own.sessionId,
+      worktreeId: binding.identity.worktreeId,
+    }),
+  );
+  const ownership = new MissionOwnership(store, {
+    ownerId: `session-${own.sessionId}-${randomUUID()}`,
+    custody: new LeaseMissionCustody(
+      () => own.registry()?.leases ?? null,
+      namespaceKey(binding),
+      () => own.leaseOwner(),
+    ),
+    isOwnerGone: (ownerId) => {
+      const session = /^session-([0-9a-f-]{36})-/.exec(ownerId)?.[1];
+      return !!session && own.registry()?.isSessionLive(session) === false;
+    },
+  });
   if (action === "adopt") {
     const target = process.env.PI_TEST_ADOPT_MISSION ?? "";
-    const lease = await rt.missionOwnership!.acquire(target);
+    const lease = await ownership.acquire(target);
     const session = RuntimeSession.current();
     report({
       ok: true,
@@ -112,7 +122,7 @@ async function main(): Promise<void> {
   });
   if (action === "open") store.failMission(mission.mission_id, "probe complete");
   // A holder takes real custody + an in-store lease, like a dispatching mission.
-  if (action === "hold" || action === "tear") await rt.missionOwnership?.acquire(mission.mission_id);
+  if (action === "hold" || action === "tear") await ownership.acquire(mission.mission_id);
   await store.flush();
   if (action === "tear" && rt.runtimeBinding?.eventsDir) {
     const stream = join(rt.runtimeBinding.eventsDir, `${RuntimeSession.current().sessionId}.jsonl`);

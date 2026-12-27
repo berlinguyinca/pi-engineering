@@ -1,24 +1,14 @@
 /**
- * `pi-engineering missions list|cancel` — offline operator control over a
- * durable orchestration store whose controller is gone.
+ * `pi-engineering missions list|why|compact-leases` — read the missions kept on this machine. Missions are retired, so
+ * nothing here starts, resumes or cancels one.
  *
  *   missions list   [--repo-id ID] [--created-after ISO] [--all] [--json]
- *     (no --store: every mission on this machine, across all runtime namespaces; read-only)
+ *     (no --store: every mission on this machine, across all runtime namespaces)
  *   missions list   --store <dir|orchestration.jsonl> [--repo-id ID] [--created-after ISO] [--all] [--json]
- *   missions cancel --store <dir|orchestration.jsonl> (--mission ID ... | --repo-id ID --created-after ISO)
- *                   [--yes] [--json]
+ *   missions why    --store <dir|orchestration.jsonl> [--json] <missionId>
  *
- * `cancel` is a dry run unless `--yes` is given. The store is opened under its
- * single-writer lock, so this refuses to run while a live `pi` session of a
- * version that still writes this store owns it; no supervisor is started and
- * no Git state is touched.
- *
- * Current runtimes no longer write `orchestration.jsonl`: they import it once
- * into a machine-local runtime namespace (per-session event streams, no
- * cross-process writer lock) and keep every later mission there. Once a store
- * has been imported, this command is neither guarded nor effective (missions
- * created since are not in the file, and the file's lock no longer excludes a
- * live session), so `cancel` refuses and points at `/mission cancel <id>`.
+ * Current runtimes import `orchestration.jsonl` once into a machine-local namespace, so a legacy file can lack later
+ * missions; the command says so when that happened.
  */
 import { readFile, readdir, realpath, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -26,7 +16,7 @@ import { JsonlEventStore } from "../platform/eventstore/jsonl.ts";
 import { MIGRATIONS_FILE } from "../runtime/isolation/legacyMigration.ts";
 import { resolveOrchestrationOverride, resolveStateRoot } from "../runtime/isolation/stateDir.ts";
 import { compactLeaseEvents } from "./leaseCompaction.ts";
-import { type MissionCancellation, type MissionSelector, cancelStaleMission, listMissions } from "./missionCancel.ts";
+import { type MissionSelector, listMissions } from "./missionCancel.ts";
 import { type MachineInventory, listMachineMissions } from "./missionInventory.ts";
 import { MissionStore } from "./missionStore.ts";
 import { explainMission, formatMissionWhy } from "./missionWhy.ts";
@@ -43,8 +33,7 @@ const USAGE =
   "usage: pi-engineering missions list [--repo-id ID] [--created-after ISO] [--all] [--json]   (this machine)\n" +
   "       pi-engineering missions list --store <dir|orchestration.jsonl> [--repo-id ID] [--created-after ISO] [--all] [--json]\n" +
   "       pi-engineering missions why --store <dir|orchestration.jsonl> [--json] <missionId>\n" +
-  "       pi-engineering missions compact-leases --file <events/*.jsonl> [--apply] [--json]\n" +
-  "       pi-engineering missions cancel --store <dir|orchestration.jsonl> (--mission ID ... | --repo-id ID --created-after ISO) [--yes] [--json]\n";
+  "       pi-engineering missions compact-leases --file <events/*.jsonl> [--apply] [--json]\n";
 
 function values(args: string[], flag: string): string[] {
   const out: string[] = [];
@@ -114,8 +103,7 @@ function formatInventory({ missions, namespaces }: MachineInventory): string {
       `  ${row.missionId}  ${row.status}${row.stopped ? " (stopped)" : ""}  created ${row.createdAt}  ${row.title}`,
     );
   }
-  lines.push(`${missions.length} mission(s) in ${namespaces} store(s). To cancel one, open pi in its folder and run:`);
-  lines.push("  /mission cancel <id>");
+  lines.push(`${missions.length} mission(s) in ${namespaces} store(s). Missions are retired and can only be read.`);
   return `${lines.join("\n")}\n`;
 }
 
@@ -162,7 +150,7 @@ export async function runMissionsCommand(args: string[], options: MissionsCliOpt
   let selector: MissionSelector;
   let storePath: string;
   try {
-    if (sub !== "list" && sub !== "cancel" && sub !== "why") throw new Error("unknown subcommand");
+    if (sub !== "list" && sub !== "why") throw new Error("unknown subcommand");
     const [store] = values(rest, "--store");
     if (!store) throw new Error("--store is required");
     storePath = await storeFile(store);
@@ -170,11 +158,8 @@ export async function runMissionsCommand(args: string[], options: MissionsCliOpt
       repoId: values(rest, "--repo-id")[0],
       createdAfter: values(rest, "--created-after")[0],
       missionIds: values(rest, "--mission"),
-      includeTerminal: sub === "list" && rest.includes("--all"),
+      includeTerminal: rest.includes("--all"),
     };
-    if (sub === "cancel" && !selector.missionIds?.length && !(selector.repoId && selector.createdAfter)) {
-      throw new Error("cancel requires --mission IDs, or both --repo-id and --created-after");
-    }
   } catch (error) {
     err(`${error instanceof Error ? error.message : String(error)}\n${USAGE}`);
     return 2;
@@ -185,20 +170,13 @@ export async function runMissionsCommand(args: string[], options: MissionsCliOpt
     err(`why requires a mission id\n${USAGE}`);
     return 2;
   }
-  const apply = rest.includes("--yes");
   const imported = await importedInto(storePath, options.env ?? process.env);
-  if (imported && sub === "cancel") {
-    err(
-      `${storePath} is a legacy store that was imported into the runtime namespace ${imported}; missions now live there, so canceling here would neither reach them nor be guarded against a live session. Cancel from a pi session in that repository with /mission cancel <id>.\n`,
-    );
-    return 1;
-  }
   if (imported) err(`note: ${storePath} is a legacy snapshot imported into ${imported}; it lacks later missions.\n`);
 
   let backend: JsonlEventStore;
   try {
-    // `why` only reads: it must work while a live session holds the writer lock.
-    backend = await (sub === "why" ? JsonlEventStore.openReadOnly(storePath) : JsonlEventStore.open(storePath));
+    // Works while a session of an older version still holds the writer lock.
+    backend = await JsonlEventStore.openReadOnly(storePath);
   } catch (error) {
     err(`cannot open ${storePath}: ${error instanceof Error ? error.message : String(error)}\n`);
     return 3;
@@ -211,59 +189,19 @@ export async function runMissionsCommand(args: string[], options: MissionsCliOpt
       return 0;
     }
     const listed = listMissions(store, selector);
-    if (sub === "list") {
-      out(
-        json
-          ? `${JSON.stringify(listed, null, 2)}\n`
-          : listed.length === 0
-            ? "No matching missions.\n"
-            : `${listed
-                .map(
-                  (row) =>
-                    `${row.missionId}  ${row.status}${row.stopped ? " (stopped)" : ""}  created ${row.createdAt}  repo ${row.repoIds.join(",") || "unbound"}  ${row.title}`,
-                )
-                .join("\n")}\n`,
-      );
-      return 0;
-    }
-    if (selector.missionIds?.length) {
-      const found = new Set(listed.map((row) => row.missionId));
-      const missing = selector.missionIds.filter((missionId) => !found.has(missionId));
-      if (missing.length > 0) {
-        err(`not cancelable (unknown, terminal, or outside the filters): ${missing.join(", ")}\n`);
-        return 1;
-      }
-    }
-    if (!apply) {
-      out(
-        json
-          ? `${JSON.stringify({ dryRun: true, missions: listed }, null, 2)}\n`
-          : `${listed.length === 0 ? "No matching missions." : `Would cancel:\n${listed.map((row) => `  ${row.missionId}  ${row.status}  ${row.createdAt}`).join("\n")}`}\nRe-run with --yes to cancel.\n`,
-      );
-      return 0;
-    }
-    const results: MissionCancellation[] = [];
-    const failures: string[] = [];
-    for (const row of listed) {
-      try {
-        results.push(cancelStaleMission(store, row.missionId, { now: options.now }));
-      } catch (error) {
-        failures.push(`${row.missionId}: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    }
-    await store.flush();
-    if (failures.length > 0) err(`not canceled:\n  ${failures.join("\n  ")}\n`);
     out(
       json
-        ? `${JSON.stringify({ dryRun: false, canceled: results }, null, 2)}\n`
-        : `${results
-            .map(
-              (result) =>
-                `${result.missionId}  ${result.fromStatus} -> ${result.status}  tasks ${result.canceledTasks.length}  recoveries ${result.settledRecoveries.length}  preserved: ${result.preservedWork.join(", ") || "none"}`,
-            )
-            .join("\n")}\n`,
+        ? `${JSON.stringify(listed, null, 2)}\n`
+        : listed.length === 0
+          ? "No matching missions.\n"
+          : `${listed
+              .map(
+                (row) =>
+                  `${row.missionId}  ${row.status}${row.stopped ? " (stopped)" : ""}  created ${row.createdAt}  repo ${row.repoIds.join(",") || "unbound"}  ${row.title}`,
+              )
+              .join("\n")}\n`,
     );
-    return failures.length > 0 ? 1 : 0;
+    return 0;
   } catch (error) {
     err(`${error instanceof Error ? error.message : String(error)}\n`);
     return 1;

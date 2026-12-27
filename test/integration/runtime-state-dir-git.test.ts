@@ -32,7 +32,7 @@ test("runtime state survives `git stash -u` + `git stash pop` in its checkout an
     await git(root, "commit", "--allow-empty", "-qm", "init");
 
     const first = await EngineeringRuntime.open({ cwd: root, worker: new FakeWorkerExecutor({}) });
-    assert.ok(first.orchestrator, "fresh runtime opens with an orchestrator");
+    assert.ok(first.artifacts, "a fresh runtime opens");
     await first.close();
 
     // A worker's own untracked change, so the stash is never empty.
@@ -42,7 +42,7 @@ test("runtime state survives `git stash -u` + `git stash pop` in its checkout an
 
     const reopened = await EngineeringRuntime.open({ cwd: root, worker: new FakeWorkerExecutor({}) });
     try {
-      assert.ok(reopened.orchestrator, "runtime reopens after the stash round-trip");
+      assert.ok(reopened.artifacts, "runtime reopens after the stash round-trip");
     } finally {
       await reopened.close();
     }

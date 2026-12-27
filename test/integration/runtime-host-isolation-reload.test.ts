@@ -17,12 +17,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { EngineeringRuntime } from "../../src/runtime/EngineeringRuntime.ts";
 import { RuntimeSession } from "../../src/runtime/isolation/RuntimeSession.ts";
-import { listStreamFiles } from "../../src/runtime/isolation/SessionEventStore.ts";
-import { worktreeRuntimeDir } from "../../src/runtime/isolation/stateDir.ts";
 import { runtimeStatus } from "../../src/runtime/isolation/status.ts";
-import { FakeWorkerExecutor } from "../../src/workers/FakeWorkerExecutor.ts";
 import { makeGitRepo } from "../support/childSessions.ts";
 import { startPiSession } from "../support/piSession.ts";
 
@@ -74,15 +70,14 @@ const MERGED_COMMANDS = [
   "engineering-status",
   "engineering-plan",
   "engineering-workers",
-  // existing feature commands (mission also carries `/mission resume PW-…`)
+  // existing feature commands
   "mission",
   "engineer",
 ];
 
-test("a Host reload keeps the session id, registry generation, leases and single event writer; merged commands forward once", async () => {
+test("a Host reload keeps the session id, registry generation, and leases; merged commands forward once", async () => {
   const repo = await makeGitRepo(join(root, "repo"));
   const pi = await startPiSession({ extensionPaths: [hostEntry], cwd: repo });
-  let runtime: EngineeringRuntime | undefined;
   try {
     const commands = pi.piCommands();
     for (const name of MERGED_COMMANDS) {
@@ -99,19 +94,7 @@ test("a Host reload keeps the session id, registry generation, leases and single
     const sessionId = session.sessionId;
     const registryGeneration = session.generationId;
 
-    // A second runtime in this process writes through the same session (the
-    // writer check below), and the session holds a registry lease of its own.
-    runtime = await EngineeringRuntime.open({ cwd: repo, worker: new FakeWorkerExecutor({}) });
-    const mission = runtime.missionStore!.createMission({
-      title: "survives a host reload",
-      goal: "keep the session's state across /engineering reload",
-      user_request: "keep the session's state across /engineering reload",
-      repository: repo,
-      base_ref: "",
-      risk_profile: "low",
-      workflow_class: "conversation",
-    });
-    await runtime.missionStore!.flush();
+    // The session holds a registry lease of its own.
     const probe = "test:host-reload-probe";
     const acquired = session.registry()!.leases.acquire(probe, session.leaseOwner());
     assert.ok(acquired.ok, "the session takes a registry lease");
@@ -140,36 +123,6 @@ test("a Host reload keeps the session id, registry generation, leases and single
     const reentrant = leases.acquire(probe, afterSession.leaseOwner());
     assert.ok(reentrant.ok && reentrant.reentrant, "the session still owns it after the reload");
     assert.equal(reentrant.ok && reentrant.lease.generationId, leaseGeneration);
-    // Mission custody may move from the retired generation to the new one,
-    // but it never leaves this session.
-    for (const lease of leases.list()) {
-      if (lease.resourceId.endsWith(`#mission:${mission.mission_id}`)) assert.equal(lease.sessionId, sessionId);
-    }
-
-    // One writer: the session appends through one stream, before and after.
-    runtime.missionStore!.createMission({
-      title: "after reload",
-      goal: "write through the same stream",
-      user_request: "x",
-      repository: repo,
-      base_ref: "",
-      risk_profile: "low",
-      workflow_class: "conversation",
-    });
-    await runtime.missionStore!.flush();
-    const eventsDir = join(worktreeRuntimeDir(process.env.PI_ENGINEERING_STATE_DIR!, before.worktreeId!), "events");
-    const streams = listStreamFiles(eventsDir).filter((name) => !name.startsWith("legacy-"));
-    assert.deepEqual(streams, [`${sessionId}.jsonl`], "exactly one writer stream for the session");
-    const sequences = readFileSync(join(eventsDir, streams[0]!), "utf8")
-      .trim()
-      .split("\n")
-      .map((line) => (JSON.parse(line) as { sequence: number }).sequence);
-    assert.deepEqual(
-      sequences,
-      sequences.map((_, index) => index + 1),
-      "one writer: sequence numbers are contiguous with no duplicates",
-    );
-
     // Forwarded commands route to the new generation, which reads the same state.
     const afterCommands = pi.piCommands();
     assert.equal(afterCommands.length, new Set(afterCommands).size, "no duplicated command registrations");
@@ -185,7 +138,6 @@ test("a Host reload keeps the session id, registry generation, leases and single
       .map((l) => JSON.parse(l) as { event: string });
     assert.equal(events.filter((e) => e.event === "runtime.reload.completed").length, 1, "the reload completed");
   } finally {
-    await runtime?.close();
     await pi.close();
   }
 });

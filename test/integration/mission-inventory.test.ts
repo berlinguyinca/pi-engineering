@@ -8,6 +8,7 @@ import { runMissionsCommand } from "../../src/orchestration/missionCancelCli.ts"
 import { EngineeringRuntime } from "../../src/runtime/EngineeringRuntime.ts";
 import { resolveStateRoot } from "../../src/runtime/isolation/stateDir.ts";
 import { FakeWorkerExecutor } from "../../src/workers/FakeWorkerExecutor.ts";
+import { oldMission, writeOldMissions } from "../support/oldMissions.ts";
 
 async function list(...args: string[]) {
   let out = "";
@@ -40,27 +41,19 @@ test("missions list without --store finds missions of every repository, beside a
         execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: root });
       git("init", "-q");
       git("commit", "--allow-empty", "-qm", "init");
-      const rt = await EngineeringRuntime.open({
-        cwd: root,
-        workDir: join(root, ".pi-eng"),
-        worker: new FakeWorkerExecutor({}),
+      await writeOldMissions(root, (store) => {
+        for (const kind of ["open", "ended"])
+          oldMission(store, root, `${kind} ${index}`, { mission_id: `MSN-${kind}-${index}` });
+        store.transitionMission(`MSN-ended-${index}`, "CANCELED");
       });
-      runtimes.push(rt);
-      rt.missionSupervisor!.stop();
-      for (const kind of ["open", "ended"]) {
-        rt.missionStore!.createMission({
-          mission_id: `MSN-${kind}-${index}`,
-          title: `${kind} ${index}`,
-          goal: "g",
-          user_request: "g",
-          repository: root,
-          base_ref: "",
-          risk_profile: "low",
-          workflow_class: "engineering",
-        });
-      }
-      rt.missionStore!.transitionMission(`MSN-ended-${index}`, "CANCELED");
-      await rt.missionStore!.flush();
+      // Opening imports them into this machine's namespace.
+      runtimes.push(
+        await EngineeringRuntime.open({
+          cwd: root,
+          workDir: join(root, ".pi-eng"),
+          worker: new FakeWorkerExecutor({}),
+        }),
+      );
     }
     // The second repository is gone; its mission must still be reported.
     await runtimes.pop()!.close();

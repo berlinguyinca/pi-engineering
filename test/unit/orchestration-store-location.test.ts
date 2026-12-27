@@ -120,7 +120,6 @@ describe("orchestration store location (per-worktree namespace, per-session writ
       await writeFile(join(fx.root, ".pi-eng", "orchestration.jsonl.lock"), "");
       const rt = await EngineeringRuntime.open({ cwd: fx.root, worker: noopWorker(), verifier: new CommandVerifier() });
       try {
-        assert.ok(rt.orchestrator, "orchestrator is initialized");
         assert.ok(rt.missionStore, "mission store is initialized");
       } finally {
         await rt.close();

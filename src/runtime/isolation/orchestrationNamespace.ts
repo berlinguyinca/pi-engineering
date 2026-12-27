@@ -1,6 +1,6 @@
 /**
  * Open the orchestration namespace a runtime binds to: legacy migration, the
- * session's own event writer over the merged stream, and mission custody.
+ * merged mission history (read-only, missions are retired), and custody of plans.
  *
  * Only a namespace that cannot be written at all falls back further (to a
  * session-local one, then to memory); contention never fails an open, because
@@ -9,6 +9,7 @@
 import { join } from "node:path";
 import type { EventStoreBackend } from "../../platform/eventstore/backend.ts";
 import { JsonlEventStore } from "../../platform/eventstore/jsonl.ts";
+import { refuseWrites } from "../../platform/eventstore/readOnly.ts";
 import type { LeaseManager, LeaseOwner } from "./LeaseManager.ts";
 import {
   FileLockMissionCustody,
@@ -82,7 +83,7 @@ export async function openOrchestrationNamespace(options: {
     return {
       key: namespaceKey(binding),
       binding,
-      backend,
+      backend: refuseWrites(backend),
       custody:
         options.registry && options.leaseOwner
           ? new LeaseMissionCustody(
@@ -101,5 +102,11 @@ export async function openOrchestrationNamespace(options: {
     const { events } = readJsonlFrom(legacyFile, 0);
     if (events.length > 0) await backend.appendAll(events);
   }
-  return { key: namespaceKey(binding), binding, backend, custody: new LocalMissionCustody(), migrations };
+  return {
+    key: namespaceKey(binding),
+    binding,
+    backend: refuseWrites(backend),
+    custody: new LocalMissionCustody(),
+    migrations,
+  };
 }

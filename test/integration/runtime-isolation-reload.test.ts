@@ -8,8 +8,7 @@
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
-import { cp, mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
+import { cp, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, describe, it } from "node:test";
@@ -18,6 +17,7 @@ import { EngineeringRuntime } from "../../src/runtime/EngineeringRuntime.ts";
 import { RuntimeSession } from "../../src/runtime/isolation/RuntimeSession.ts";
 import { FakeWorkerExecutor } from "../../src/workers/FakeWorkerExecutor.ts";
 import { makeGitRepo } from "../support/childSessions.ts";
+import { oldMission, writeOldMissions } from "../support/oldMissions.ts";
 
 const REPO_ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 
@@ -47,27 +47,17 @@ describe("in-process reload of Pi Engineering", () => {
     for (const dir of cleanup) await rm(dir, { recursive: true, force: true }).catch(() => undefined);
   });
 
-  it("keeps the session, its single writer and its ownership across a reload while work is active", async () => {
+  it("keeps the session and its registration across a reload", async () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), "pi-eng-reload-repo-")));
     cleanup.push(root);
     const repo = await makeGitRepo(join(root, `repo-${randomUUID().slice(0, 8)}`));
-    await mkdir(join(repo, ".pi-eng"), { recursive: true });
+
+    const mission = await writeOldMissions(repo, (store) => oldMission(store, repo, "old work"));
 
     const before = await EngineeringRuntime.open({ cwd: repo, worker: new FakeWorkerExecutor({}) });
     const sessionBefore = RuntimeSession.current();
     const generationBefore = sessionBefore.generationId;
     assert.ok(generationBefore, "registered before the reload");
-    const mission = before.missionStore!.createMission({
-      title: "active work",
-      goal: "survive a reload",
-      user_request: "survive a reload",
-      repository: repo,
-      base_ref: "",
-      risk_profile: "low",
-      workflow_class: "conversation",
-    });
-    const lease = await before.missionOwnership!.acquire(mission.mission_id);
-    await before.missionStore!.flush();
 
     // ── reload: a fresh module graph in the same process ──
     const reloaded = await reloadedModules();
@@ -79,35 +69,10 @@ describe("in-process reload of Pi Engineering", () => {
 
     // The reloaded runtime opens while the old one is still active.
     const after = await reloaded.EngineeringRuntime.open({ cwd: repo, worker: new FakeWorkerExecutor({}) });
-    assert.ok(after.missionStore?.getMission(mission.mission_id), "the session's mission is visible after reload");
+    assert.ok(after.missionStore?.getMission(mission.mission_id), "old missions are still readable after the reload");
 
     // The old instance finishes shutting down (as session_shutdown does on reload).
     await before.close();
-    const adopted = await after.missionOwnership!.acquire(mission.mission_id);
-    assert.equal(adopted.generation, lease.generation + 1, "ownership continues at once, without waiting for expiry");
-
-    after.missionStore!.createMission({
-      title: "after reload",
-      goal: "write through the same stream",
-      user_request: "x",
-      repository: repo,
-      base_ref: "",
-      risk_profile: "low",
-      workflow_class: "conversation",
-    });
-    await after.missionStore!.flush();
-    const eventsDir = after.runtimeBinding!.eventsDir!;
-    const streams = readdirSync(eventsDir).filter((name) => !name.startsWith("legacy-"));
-    assert.deepEqual(streams, [`${sessionAfter.sessionId}.jsonl`], "exactly one writer stream for the session");
-    const sequences = readFileSync(join(eventsDir, streams[0]!), "utf8")
-      .trim()
-      .split("\n")
-      .map((line) => (JSON.parse(line) as { sequence: number }).sequence);
-    assert.deepEqual(
-      sequences,
-      sequences.map((_, index) => index + 1),
-      "one writer: sequence numbers are contiguous with no duplicates",
-    );
     assert.equal(sessionAfter.heartbeat(), true, "the session keeps heartbeating after the reload");
     assert.equal(reloaded.RuntimeSession.current().generationId, generationBefore);
     await after.close();

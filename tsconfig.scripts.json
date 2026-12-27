@@ -1,7 +1,6 @@
 {
   "extends": "./tsconfig.json",
   "include": [
-    "scripts/dogfood-mission-recovery.ts",
     "scripts/nightly-worker.ts",
     "scripts/supervised-web.ts",
     "scripts/nightly-watchdog.ts",

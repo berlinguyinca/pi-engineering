@@ -1,5 +1,9 @@
 # Fleet runtime maintenance
 
+> Missions are retired. A session owns none, so `status` lists none, `prepare` has nothing to drain, `resume` is refused
+> with `mission_not_owned_by_session`. The `mission.*` capabilities are still advertised, because a fleet coordinator may
+> require them before it upgrades a session. `describe`, `reload` and `status` work as described below. The mission parts of this page go with the engine.
+
 HerdR Engineering coordinates fleet upgrades. Pi Engineering executes local,
 typed maintenance operations in the live process that owns a mission. Installing
 files, displaying a note, and accepting a command are distinct from completing
