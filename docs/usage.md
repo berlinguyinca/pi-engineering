@@ -1183,7 +1183,9 @@ autospec:
   `autospec-managed` executors, started work, odd task ids, and surfaces that are wildcards, `~`,
   control characters or under `.git/`, `.pi/`, `.autospec/`. The plan then goes through the same T03
   plan-review gate and policy as any other plan. Like the standalone plan it stops before any worker
-  starts; Pi stays the execution authority.
+  starts; Pi stays the execution authority. Both plan commands keep their records in
+  `<dir>/ledger.jsonl`. Records from before 2026-12-27 are in `<dir>/orchestration.jsonl` and are not
+  read any more, so a plan that needed approval then needs it again.
 - **Design gate evidence**: Pi never runs the design gates. It reads the report AutoSpec's
   `autospec-design-gates.sh` wrote, **from the commit under evaluation** (`git show <sha>:<report>`);
   an untracked or edited worktree copy is ignored. It recomputes the verdict from `gates[]`

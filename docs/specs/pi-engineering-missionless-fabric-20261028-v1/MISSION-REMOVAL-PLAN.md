@@ -11,8 +11,7 @@ recorded in the past can still be read.
 - `test/unit/mission-retirement-boundary.test.ts` lists every file outside the engine that still imports it. A new
   dependency fails the test, and so does a stale entry, so the list can only shrink. It is the progress measure.
 - `src/runtime/EngineeringRuntime.ts` is the hub: it uses 26 engine modules. The next largest user has 5.
-- Four places create missions: the `/mission` orchestrator, `pi-engineering plan`, its AutoSpec variant
-  (`planCli.ts`), and `pi-engineering mission submit`.
+- Two places still create missions: the `/mission` orchestrator and `pi-engineering mission submit`.
 
 ## The write gate is not ready to switch on
 
@@ -30,8 +29,8 @@ Each step is its own reviewed PR and leaves `main` working.
 | # | Step | Done when |
 |---|------|-----------|
 | 1 (done, #854) | Move code that is not mission-specific out of the engine: the execution-mode flags, forks and steering, worker time limits, the worker recovery types, and the AutoSpec envelope reader. Add the boundary test. Correct `docs/usage.md`. | These modules live with their users |
-| 2 (done) | Move the remaining shared pieces: write-domain rules, model-route types, plan digests and plan review, risk and pin types, workspace resolution. | Only mission features still import the engine |
-| 3 | `pi-engineering plan` and its AutoSpec variant record work items, tasks and the plan on the Ledger. | Neither opens a `MissionStore` |
+| 2 (done, #855) | Move the remaining shared pieces: write-domain rules, model-route types, plan digests and plan review, risk and pin types, workspace resolution. | Only mission features still import the engine |
+| 3 (done) | `pi-engineering plan` and its AutoSpec variant record the request, plan revisions, policy and decisions on the Ledger (`src/plan/ledgerPlanStore.ts`). As before, no worker task is created. | Neither opens a `MissionStore` |
 | 4 | `pi-engineering mission submit, observe, cancel` run on the Ledger. The JSON contract AutoSpec uses stays the same, including the owner and fencing-token checks. Scheduling and recovery go through `LedgerRunExecutor`. | An AutoSpec request completes without a mission, including after a restart |
 | 5 | Block writes at the event-store append. Old missions stay readable through `projectLegacyMissions`. | Any write to a mission store is refused, and `/work` still shows old missions |
 | 6 | Remove `/mission`, `/mission-status` and the mission displays. `/goal` stops checking for running missions. | No command or screen offers missions |

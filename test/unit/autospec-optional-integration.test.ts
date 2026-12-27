@@ -190,7 +190,7 @@ describe("standalone: nothing loads or touches disk without autospec config", ()
     }
     assert.deepEqual(offenders, []);
     // Every production caller loads it dynamically, behind its own switch.
-    const entry = readFileSync(join(SRC, "orchestration/standaloneEntry.ts"), "utf8");
+    const entry = readFileSync(join(SRC, "plan/standalonePlan.ts"), "utf8");
     assert.match(
       entry,
       /if \(argv\.includes\("--from-autospec"\)\)[\s\S]*await import\("\.\.\/integrations\/autospec\/planCli\.ts"\)/,

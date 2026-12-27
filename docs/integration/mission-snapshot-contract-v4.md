@@ -56,7 +56,7 @@ is not small or safe in this change:
   `github` settings block (`loadGithubSettings`); neither is constructed by `EngineeringRuntime`
   today (only `src/github/syncCli.ts` builds them).
 - Missions are created at several sites (`orchestrator.ts`, `externalEntry.ts`,
-  `standaloneEntry.ts`); each would need the hook, plus decisions on when to run
+  `standalonePlan.ts`); each would need the hook, plus decisions on when to run
   (create vs. each task), rate limits / `gh` auth failures, and idempotent retry.
 - Its `suggested` output (weak branch/keyword matches) needs an operator confirm UI path.
 - Discovery spawning `gh` on the mission-creation path risks stalling mission start.

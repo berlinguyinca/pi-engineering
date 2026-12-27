@@ -20,7 +20,6 @@ const REMAINING_DEPENDANTS = [
   "src/git/worktreeOrphans.ts",
   "src/github/syncCli.ts",
   "src/index.ts",
-  "src/integrations/autospec/planCli.ts",
   "src/platform/ControlPlane.ts",
   "src/platform/index.ts",
   "src/runtime/EngineeringRuntime.ts",
