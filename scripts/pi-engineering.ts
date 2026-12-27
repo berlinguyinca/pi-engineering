@@ -6,7 +6,6 @@ import { mkdir, writeFile } from "node:fs/promises";
  *   node scripts/pi-engineering.ts roadmap check [--json] [--no-refresh] [--structural]
  *   node scripts/pi-engineering.ts roadmap status [--json]
  *   node scripts/pi-engineering.ts missions list|why|cancel --store <dir> ...  (legacy orchestration.jsonl only; see docs/orchestration.md)
- *   node scripts/pi-engineering.ts mission submit|observe|cancel --store <dir>  (JSON on stdin; needs PI_AUTOSPEC_ENABLED; see src/orchestration/externalEntry.ts)
  *   node scripts/pi-engineering.ts doctor [--repair] [--json] [--cwd <dir>]
  *   node scripts/pi-engineering.ts git-pins list | reset [<path>]   (what safeGit remembers about repositories)
  *
@@ -26,7 +25,6 @@ import { blackholeTelemetry, formatBlackholeTelemetry } from "../src/blackhole/t
 import { listSafeGitPins, resetSafeGitPins } from "../src/git/safeGit.ts";
 import { runGithubSyncCli } from "../src/github/syncCli.ts";
 import { Ledger } from "../src/ledger/Ledger.ts";
-import { runExternalEntry } from "../src/orchestration/externalEntry.ts";
 import { runMissionsCommand } from "../src/orchestration/missionCancelCli.ts";
 import { runStandalonePlan } from "../src/plan/standalonePlan.ts";
 import { defaultCliPaths, runRoadmapCheck, runRoadmapStatus, runRoadmapStructural } from "../src/roadmap/cli.ts";
@@ -70,7 +68,6 @@ async function main(): Promise<number> {
   const rest = args.slice(1);
   if (cmd === "sessions") return runSessionsCommand(rest);
   if (cmd === "missions") return runMissionsCommand(rest);
-  if (cmd === "mission") return runExternalEntry(rest, await readStdin(), process.env);
   if (cmd === "plan") return runStandalonePlan(rest, await readStdin(), process.env);
   if (cmd === "herdr") return runHerdrExternalCli(rest, process.env, readStdin);
   if (cmd === "github") return runGithubSyncCli(rest, process.env);

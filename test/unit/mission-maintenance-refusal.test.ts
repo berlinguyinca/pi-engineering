@@ -3,8 +3,7 @@
  * caller says so (issue #511).
  *
  * `orchestrate()` used to throw `new Error("runtime maintenance is draining
- * missions")` while `runSubmittedMission` returned
- * `{ started: false, reason: "runtime_maintenance" }`. A caller catching errors
+ * missions")`. A caller catching errors
  * generically absorbed the refused delegation as an unlabelled failure — three
  * times in one session — with no retry hint and nothing saying "delegation
  * blocked". Every throw site now raises `MissionRefusedError` carrying the
@@ -113,15 +112,6 @@ test("endMaintenance() clears the refusal", async () => {
   }
   // The refused attempts created nothing; only the post-maintenance attempt may have.
   assert.ok(store.listMissions().length <= 1, "a refused orchestrate never creates a mission");
-});
-
-test("the sibling return-shaped entry point keeps its structured reason", async () => {
-  const { orchestrator } = harness();
-  assert.equal((await orchestrator.prepareForMaintenance({ timeoutMs: 10 })).status, "ready");
-  assert.deepEqual(await orchestrator.runSubmittedMission("MSN-1"), {
-    started: false,
-    reason: "runtime_maintenance",
-  });
 });
 
 test("a refused delegation stays structured for any caller, not a bare failure", async () => {

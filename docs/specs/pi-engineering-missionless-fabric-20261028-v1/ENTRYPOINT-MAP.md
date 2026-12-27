@@ -10,7 +10,7 @@ Audited at `origin/main` 6082fb9 (2026-10-28). Phase 1 changes **only** the row 
 | 4 | `/mission-status` | `extensions/index.ts:2660` | No (read) | Unchanged (spec: keep as read alias) |
 | 5 | `/engineer <goal>` | `extensions/index.ts:2724` → `rt.engineer()` | **No** — Ledger `work_item` path | Unchanged; Phase 2 reuse candidate |
 | 6 | `/plan`, `/execute` | `extensions/index.ts:2778,2806` → `rt.plan()/executePlan()` | **No** — Ledger task DAG | Unchanged; Phase 2/3 reuse candidate |
-| 7 | External AutoSpec entry | `src/orchestration/externalEntry.ts:280` | Yes, explicit external call | Unchanged |
+| 7 | External AutoSpec entry | removed (MISSION-REMOVAL-PLAN.md, step 4) | No | Removed: nothing called it |
 | 8 | Standalone entry | `src/orchestration/standaloneEntry.ts:227` | Yes, explicit CLI | Unchanged |
 | 9 | AutoSpec plan CLI | `src/integrations/autospec/planCli.ts:111` | Yes, explicit | Unchanged |
 | 10 | Orchestrator internal | `src/orchestration/orchestrator.ts:2230` | Yes, behind 2/3 | Unchanged |

@@ -4,8 +4,14 @@ import { test } from "node:test";
 import * as api from "../../src/index.ts";
 
 // Value exports of src/index.ts on origin/main@67bf054c, minus the deliberately
-// removed BudgetManager. Adding exports is fine; losing one must be deliberate.
-const REMOVED = new Set(["BudgetManager", "DEFAULT_BUDGETS"]);
+// removed BudgetManager and the mission-submitting AutoSpec adapter. Adding exports is fine; losing one must be deliberate.
+const REMOVED = new Set([
+  "BudgetManager",
+  "DEFAULT_BUDGETS",
+  "ConcreteAutoSpecAdapter",
+  "createConcreteAutoSpecAdapter",
+  "openManagedAutoSpec",
+]);
 
 test("src/index.ts keeps every public value export (except the deliberately removed ones)", () => {
   const expected = readFileSync(new URL("../fixtures/public-exports.txt", import.meta.url), "utf8")

@@ -16,7 +16,6 @@ const REMAINING_DEPENDANTS = [
   "scripts/dogfood-real-mission.ts",
   "scripts/pi-engineering.ts",
   "scripts/retirement-baseline-legacy.ts",
-  "src/adapters/managedAutoSpec.ts",
   "src/git/worktreeOrphans.ts",
   "src/github/syncCli.ts",
   "src/index.ts",
