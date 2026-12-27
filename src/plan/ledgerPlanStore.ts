@@ -59,6 +59,11 @@ export class LedgerPlanStore implements PlanLedger {
     return new LedgerPlanStore(await Ledger.create(join(dir, "ledger.jsonl")));
   }
 
+  /** The plan records of a Ledger that is already open, such as the session's. */
+  static over(ledger: Ledger): LedgerPlanStore {
+    return new LedgerPlanStore(ledger);
+  }
+
   /**
    * Register a request. `conflict` means the id is already taken: by a different
    * request, or by a work item that is not a plan request.

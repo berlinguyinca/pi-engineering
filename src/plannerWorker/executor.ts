@@ -130,6 +130,8 @@ export interface PlannerWorkerOptions {
   routeEvents?: RouteEventFollower;
   onEvent?: (e: PlannerWorkerEvent) => void;
   signal?: AbortSignal;
+  /** Asked before contracts are dispatched, and again for a replan. Returns why the plan may not run, or null. */
+  reviewPlan?: (goal: string, contracts: readonly TaskContract[]) => Promise<string | null>;
 }
 
 interface RetiredWorktree extends WorktreeInfo {
@@ -292,6 +294,8 @@ export class PlannerWorkerExecutor {
   private readonly unharvested = new Set<string>();
   private status: PlannerWorkerReport["status"] | "running" = "running";
   private failureReason: string | null = null;
+  /** The plan was refused before any worker ran, so there is no work to protect and a resume may ask again. */
+  private awaitingApproval = false;
   private started = 0;
 
   constructor(opts: PlannerWorkerOptions) {
@@ -360,6 +364,12 @@ export class PlannerWorkerExecutor {
 
   /** Execute the DAG, review the whole, apply. Shared by `run` and `resume`. */
   private async proceed(): Promise<PlannerWorkerReport> {
+    const refused = await this.opts.reviewPlan?.(this.brief.summary, this.plan.contracts);
+    if (refused) {
+      this.awaitingApproval = true;
+      this.failureReason = refused;
+      return await this.finish("rejected");
+    }
     await this.executeDag();
     if (this.status === "running") await this.finalReview();
     if (this.status === "running") {
@@ -1458,6 +1468,15 @@ export class PlannerWorkerExecutor {
       this.forceFail(rt, `replanning failed: ${result.errors.join("; ")}`);
       return true;
     }
+    const contracts = [
+      ...passed.map((id) => this.plan.contracts.find((c) => c.task_id === id)!).filter(Boolean),
+      ...result.plan.contracts,
+    ];
+    const refused = await this.opts.reviewPlan?.(this.brief.summary, contracts);
+    if (refused) {
+      this.forceFail(rt, refused);
+      return true;
+    }
     for (const old of remaining) {
       if (old.worktree) {
         this.retired.push({ ...old.worktree, base_commit: old.baseCommit });
@@ -1469,10 +1488,7 @@ export class PlannerWorkerExecutor {
     await this.persist(true);
     for (const old of remaining) this.contracts.delete(old.state.contract.task_id);
     this.plan = {
-      contracts: [
-        ...passed.map((id) => this.plan.contracts.find((c) => c.task_id === id)!).filter(Boolean),
-        ...result.plan.contracts,
-      ],
+      contracts,
       decisions: [...this.plan.decisions, ...result.plan.decisions],
       architectural_context: [...this.plan.architectural_context, ...result.plan.architectural_context],
     };
@@ -1762,7 +1778,7 @@ export class PlannerWorkerExecutor {
     }
     // The integration branch is the result when it was not applied to the checkout.
     if (this.integration) {
-      if (this.status !== "completed") this.unharvested.add(this.integration.path);
+      if (this.status !== "completed" && !this.awaitingApproval) this.unharvested.add(this.integration.path);
       await this.dropWorktree(this.integration, !this.applied);
     }
     if (this.unharvested.size > 0) await this.persist();

@@ -2655,6 +2655,7 @@ ${RECOVERY_PROMPT}`;
       return {
         repoRoot: rt.git?.root ?? rt.cwd,
         worker: rt.worker,
+        reviewPlan: (id, goal, tasks) => rt.reviewPlan(id, goal, tasks),
         reportAttention: (snapshot: Parameters<MissionAttentionReporter["update"]>[0]) => {
           void plannerAttention.then((r) => r?.update(snapshot)).catch(() => {});
         },
