@@ -1,6 +1,8 @@
 # Phase 6 — shadow comparison, canary and Mission retirement
 
-Status: **all six epic children merged (2026-12-07/08). Criteria 1-2 waived by operator directive 2026-12-08 (#767 closed with the waiver recorded on it). Retirement is NOT complete: criterion 3 has a harness (#773, rebuilt after #770) but no measured live run yet — it needs the operator's `PI_BENCH_GATEWAY_*` env, which no agent session may provision. Phase 5.5 audit: 2026-12-07, addendum same day. 2026-12-08: main restored to lint/typecheck green and the superseded #770 benchmark test dropped (#775).**
+Status: **complete (2026-12-27).** The mission engine is deleted (#867) and old missions stay readable. Steps and PRs: [`MISSION-REMOVAL-PLAN.md`](./MISSION-REMOVAL-PLAN.md). The operator approved the removal knowing that criterion 3 was never measured on large or high-risk tasks.
+
+Status recorded on 2026-12-08, kept as history: **all six epic children merged (2026-12-07/08). Criteria 1-2 waived by operator directive 2026-12-08 (#767 closed with the waiver recorded on it). Retirement is NOT complete: criterion 3 has a harness (#773, rebuilt after #770) but no measured live run yet — it needs the operator's `PI_BENCH_GATEWAY_*` env, which no agent session may provision. Phase 5.5 audit: 2026-12-07, addendum same day. 2026-12-08: main restored to lint/typecheck green and the superseded #770 benchmark test dropped (#775).**
 
 > **2026-12-26, operator directive (epic #749, reopened):** Missions are removed completely, including `/mission` and
 > `MissionStore`. This supersedes removal step 4 below ("MissionStore is **not** retired by this plan"). The operator
