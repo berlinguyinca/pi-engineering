@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { buildDependencyGraph } from "../../src/github/dependencies.ts";
 import { discoverGithubLinks } from "../../src/github/discovery.ts";
+import { LedgerGithubStore } from "../../src/github/ledgerStore.ts";
 import {
   type GithubLineageSink,
   emitCiValidation,
@@ -14,9 +15,8 @@ import { reconcileGithubLinks } from "../../src/github/reconcile.ts";
 import { type GithubRef, parseGithubRef } from "../../src/github/refs.ts";
 import { normalizeCheckRuns } from "../../src/merge/checkRunIngest.ts";
 import type { CheckRun } from "../../src/merge/mergeGate.ts";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 import { FakeGithubClient } from "../support/fakeGithubClient.ts";
+import { githubWorld } from "../support/githubStore.ts";
 
 const cfg = { defaultRepo: "acme/widgets" };
 const NOW = () => "2026-10-23T00:00:00.000Z";
@@ -49,17 +49,7 @@ class RecordingSink implements GithubLineageSink {
 }
 
 async function world() {
-  const backend = JsonlEventStore.inMemory();
-  const store = MissionStore.open(backend);
-  const mission = store.createMission({
-    title: "m",
-    goal: "g",
-    user_request: "g",
-    repository: ".",
-    base_ref: "b",
-    risk_profile: "low",
-    workflow_class: "engineering",
-  });
+  const { ledger, store, workId } = githubWorld();
   const client = new FakeGithubClient();
   client.put("github.com/acme/widgets#12", { title: "Issue", state: "open" });
   client.put("github.com/acme/widgets#30", {
@@ -71,11 +61,11 @@ async function world() {
     { kind: "task" as const, id: "t1" },
     { kind: "attempt" as const, id: "a1" },
   ];
-  await discoverGithubLinks(client, store, cfg, { missionId: mission.mission_id, goal: "work on #12" }, NOW);
+  await discoverGithubLinks(client, store, cfg, { missionId: workId, goal: "work on #12" }, NOW);
   await linkPullRequest(
     client,
     store,
-    { missionId: mission.mission_id, prRef: ref("https://github.com/acme/widgets/pull/30"), subjects },
+    { missionId: workId, prRef: ref("https://github.com/acme/widgets/pull/30"), subjects },
     NOW,
   );
   await linkClosingIssues(
@@ -83,7 +73,7 @@ async function world() {
     store,
     cfg,
     {
-      missionId: mission.mission_id,
+      missionId: workId,
       prRef: ref("https://github.com/acme/widgets/pull/30"),
       prBody: "Fixes #12",
       subjects: [{ kind: "task", id: "t1" }],
@@ -91,19 +81,21 @@ async function world() {
     NOW,
   );
   await store.flush();
-  return { backend, store, mission, client };
+  await store.flush();
+  return { ledger, store, workId, client };
 }
 
 describe("reconciler", () => {
   it("makes no change and emits nothing when GitHub matches the record", async () => {
-    const { store, backend, client } = await world();
-    const before = backend.count();
+    const { store, ledger, client } = await world();
+    const before = ledger.count();
     const result = await reconcileGithubLinks(client, store, cfg, { now: NOW });
     await store.flush();
     assert.equal(result.status, "ok");
     assert.deepEqual([result.corrections.length, result.staleSignals.length, result.errors.length], [0, 0, 0]);
     assert.ok(result.checked >= 4);
-    assert.equal(backend.count(), before);
+    await store.flush();
+    assert.equal(ledger.count(), before);
   });
 
   it("issue closed then reopened: corrects once each, and a second pass is a no-op", async () => {
@@ -145,7 +137,7 @@ describe("reconciler", () => {
   });
 
   it("head SHA change emits one stale signal per link, exactly once, bound to the old and new SHA", async () => {
-    const { store, client, mission } = await world();
+    const { store, client, workId } = await world();
     const pr = client.items.get("github.com/acme/widgets#30");
     assert.ok(pr?.pr);
     pr.pr.headSha = SHA2;
@@ -155,7 +147,7 @@ describe("reconciler", () => {
     assert.ok(
       r.staleSignals.every((s) => s.previousHeadSha === SHA1 && s.headSha === SHA2 && s.reason === "pr_head_changed"),
     );
-    assert.equal(store.listGithubStaleSignals(mission.mission_id).length, 2);
+    assert.equal(store.listGithubStaleSignals(workId).length, 2);
     assert.ok(
       sink.events.some(
         (e) => e[0] === "nodeUpsert" && (e[2] as { attrs?: { head_sha?: string } }).attrs?.head_sha === SHA2,
@@ -293,10 +285,10 @@ describe("reconciler", () => {
   });
 
   it("transient/auth errors change nothing and are visible; healing resumes normally", async () => {
-    const { store, client, backend } = await world();
+    const { store, client, ledger } = await world();
     client.items.get("github.com/acme/widgets#12")!.state = "closed";
     await store.flush();
-    const before = backend.count();
+    const before = ledger.count();
     const snapshot = JSON.stringify(store.listGithubLinks());
     client.fail("*", "transient");
     const r = await reconcileGithubLinks(client, store, cfg, { now: NOW });
@@ -304,7 +296,8 @@ describe("reconciler", () => {
     assert.equal(r.corrections.length, 0);
     assert.ok(r.errors.length >= 1 && r.errors.every((e) => e.kind === "transient"));
     assert.equal(JSON.stringify(store.listGithubLinks()), snapshot);
-    assert.equal(backend.count(), before);
+    await store.flush();
+    assert.equal(ledger.count(), before);
     client.heal("*");
     assert.ok((await reconcileGithubLinks(client, store, cfg, { now: NOW })).corrections.length >= 1);
   });
@@ -347,20 +340,21 @@ describe("reconciler", () => {
   });
 
   it("GitHub absent: inert, touches nothing", async () => {
-    const { store, backend } = await world();
-    const before = backend.count();
+    const { store, ledger } = await world();
+    const before = ledger.count();
     const r = await reconcileGithubLinks(null, store, cfg, { now: NOW });
     assert.deepEqual([r.status, r.checked, r.corrections.length], ["disabled", 0, 0]);
-    assert.equal(backend.count(), before);
+    await store.flush();
+    assert.equal(ledger.count(), before);
   });
 
   it("replay reproduces corrected state", async () => {
-    const { store, backend, client } = await world();
+    const { store, ledger, client } = await world();
     client.items.get("github.com/acme/widgets#12")!.state = "closed";
     client.items.get("github.com/acme/widgets#30")!.pr!.headSha = SHA2;
     await reconcileGithubLinks(client, store, cfg, { now: NOW });
     await store.flush();
-    const replayed = MissionStore.open(backend);
+    const replayed = new LedgerGithubStore(ledger);
     assert.deepEqual(replayed.listGithubLinks(), store.listGithubLinks());
     assert.deepEqual(replayed.listGithubStaleSignals(), store.listGithubStaleSignals());
   });

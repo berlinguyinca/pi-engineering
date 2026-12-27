@@ -17,7 +17,6 @@ const REMAINING_DEPENDANTS = [
   "scripts/pi-engineering.ts",
   "scripts/retirement-baseline-legacy.ts",
   "src/git/worktreeOrphans.ts",
-  "src/github/syncCli.ts",
   "src/index.ts",
   "src/platform/ControlPlane.ts",
   "src/platform/index.ts",

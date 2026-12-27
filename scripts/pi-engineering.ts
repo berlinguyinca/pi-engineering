@@ -89,7 +89,7 @@ async function main(): Promise<number> {
   }
   if (cmd !== "roadmap") {
     console.error(
-      "usage: pi-engineering <plan --store <dir>|github sync --store <dir>|doctor [--repair] [--json]|roadmap check|roadmap status|missions list|missions why|missions cancel|blackhole ...|benchmark|cav status|...> [flags]",
+      "usage: pi-engineering <plan --store <dir>|github sync [--store <dir>]|doctor [--repair] [--json]|roadmap check|roadmap status|missions list|missions why|missions cancel|blackhole ...|benchmark|cav status|...> [flags]",
     );
     return 2;
   }

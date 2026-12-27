@@ -1,17 +1,20 @@
 /**
- * `pi-engineering github sync --store <dir> [--mission <id>]`: one {@link githubSync} tick over a store.
+ * `pi-engineering github sync [--store <dir>] [--work <id>]`: one {@link githubSync} tick over a repository's ledger.
+ * `--store` is the directory that holds `ledger.jsonl`; the default is `.pi-eng` in the current directory.
+ * `--mission` is the old name of `--work`.
  *
  * Everything comes from the GLOBAL engineering.yaml: the `github:` block turns the layer on, the `herdr:` block (with
  * `lineage: true`) says where to project. Neither block, nothing happens (no `gh`, no network). The Herdr key is read
  * from its 0600 file and sent only as a header; it never reaches argv, stdout or an error.
  */
-import { mkdir } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { MissionStore } from "../orchestration/missionStore.ts";
-import { JsonlEventStore } from "../platform/eventstore/jsonl.ts";
+import { Ledger } from "../ledger/Ledger.ts";
+import { type FileLock, LedgerLockTimeoutError, acquireFileLock } from "../ledger/fileLock.ts";
 import { loadHerdrConnection } from "../runtime/herdr/herdrConnection.ts";
 import { loadPlanCliLineage } from "../runtime/herdr/missionLineage.ts";
 import { type GithubClient, createGithubClient, refConfigOf } from "./client.ts";
+import { LedgerGithubStore } from "./ledgerStore.ts";
 import {
   type QuorumReader,
   type RereviewRequester,
@@ -30,7 +33,10 @@ export interface GithubSyncCliDeps {
   lineageDir?: string;
 }
 
-const USAGE = "usage: pi-engineering github sync --store <dir> [--mission <id>]\n";
+/** Longer than any sync: only a lock whose process hangs or ran on another host is reclaimed by age. */
+const SYNC_LOCK_STALE_MS = 60 * 60_000;
+
+const USAGE = "usage: pi-engineering github sync [--store <dir>] [--work <id>]\n";
 
 export async function runGithubSyncCli(
   args: readonly string[],
@@ -45,11 +51,11 @@ export async function runGithubSyncCli(
     io.err(USAGE);
     return 2;
   }
-  let store: string | undefined;
-  let mission: string | undefined;
+  let store: string | undefined = ".pi-eng";
+  let work: string | undefined;
   for (let i = 1; i < args.length; i++) {
     if (args[i] === "--store") store = args[++i];
-    else if (args[i] === "--mission") mission = args[++i];
+    else if (args[i] === "--work" || args[i] === "--mission") work = args[++i];
     else {
       io.err(USAGE);
       return 2;
@@ -67,34 +73,47 @@ export async function runGithubSyncCli(
     return 0;
   }
   const dir = resolve(store);
-  await mkdir(dir, { recursive: true });
-  const backend = await JsonlEventStore.open(join(dir, "orchestration.jsonl"));
-  const missions = MissionStore.open(backend);
-  const lineage = await loadPlanCliLineage(env, {
-    ...(deps.lineageDir ? { lineageDir: deps.lineageDir } : {}),
-    ...(deps.fetch ? { fetch: deps.fetch } : {}),
-  });
-  const { connection } = await loadHerdrConnection(agentDir);
-  const quorum =
-    deps.quorum !== undefined
-      ? deps.quorum
-      : connection?.apiKey
-        ? createHerdrQuorumReader(connection, deps.fetch ?? globalThis.fetch)
-        : null;
-  const rereview =
-    deps.rereview !== undefined
-      ? deps.rereview
-      : connection?.apiKey
-        ? createHerdrRereviewRequester(connection, deps.fetch ?? globalThis.fetch)
-        : null;
-  const client = deps.client !== undefined ? deps.client : createGithubClient(settings?.config);
+  const ledgerFile = join(dir, "ledger.jsonl");
+  if (!existsSync(ledgerFile)) {
+    io.err(`no ledger.jsonl in ${dir}; --store is a repository's .pi-eng directory\n`);
+    return 1;
+  }
+  // One sync at a time: two would both run the re-review command. A lock whose process died is taken over.
+  let lock: FileLock;
   try {
+    lock = await acquireFileLock(join(dir, "github-sync.lock"), { waitMs: 0, staleMs: SYNC_LOCK_STALE_MS });
+  } catch (error) {
+    if (!(error instanceof LedgerLockTimeoutError)) throw error;
+    io.out(`${JSON.stringify({ result: "busy" })}\n`);
+    return 0;
+  }
+  let lineage: Awaited<ReturnType<typeof loadPlanCliLineage>> | undefined;
+  try {
+    const records = new LedgerGithubStore(await Ledger.create(ledgerFile));
+    lineage = await loadPlanCliLineage(env, {
+      ...(deps.lineageDir ? { lineageDir: deps.lineageDir } : {}),
+      ...(deps.fetch ? { fetch: deps.fetch } : {}),
+    });
+    const { connection } = await loadHerdrConnection(agentDir);
+    const quorum =
+      deps.quorum !== undefined
+        ? deps.quorum
+        : connection?.apiKey
+          ? createHerdrQuorumReader(connection, deps.fetch ?? globalThis.fetch)
+          : null;
+    const rereview =
+      deps.rereview !== undefined
+        ? deps.rereview
+        : connection?.apiKey
+          ? createHerdrRereviewRequester(connection, deps.fetch ?? globalThis.fetch)
+          : null;
+    const client = deps.client !== undefined ? deps.client : createGithubClient(settings?.config);
     const report = await githubSync({
       client,
-      store: missions,
+      store: records,
       cfg: refConfigOf(settings?.config),
-      lineage,
-      ...(mission ? { missionId: mission } : {}),
+      lineage: lineage ?? null,
+      ...(work ? { missionId: work } : {}),
       ...(settings?.requiredChecks.length ? { requiredChecks: settings.requiredChecks } : {}),
       ...(settings?.rereviewCommand.length ? { rereviewCommand: settings.rereviewCommand } : {}),
       ...(settings?.rereviewEnv.length ? { rereviewEnv: settings.rereviewEnv } : {}),
@@ -102,7 +121,7 @@ export async function runGithubSyncCli(
       rereview,
       ...(deps.run ? { run: deps.run } : {}),
     });
-    await missions.flush();
+    await records.flush();
     await lineage?.idle();
     io.out(
       `${JSON.stringify({
@@ -124,5 +143,6 @@ export async function runGithubSyncCli(
     return 0;
   } finally {
     await lineage?.idle().catch(() => undefined);
+    lock.release();
   }
 }

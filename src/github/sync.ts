@@ -138,7 +138,7 @@ export async function githubSync(deps: GithubSyncDeps): Promise<GithubSyncReport
 
   // 2. the stale reaction: every signal gets one durable request, written BEFORE the command runs (at-least-once on a
   // crash), retried with backoff while the command fails, and never run twice by two overlapping ticks in this process
-  // (a second PROCESS cannot open the same store: the journal's writer lock).
+  // (the CLI takes a lock, so two processes never sync one repository at the same time).
   const run = deps.run ?? ((argv: string[]) => runRereviewCommand(argv, deps.rereviewEnv ?? []));
   const hasCommand = Boolean(deps.rereviewCommand?.length);
   const askHerdr = deps.rereview ?? null;
@@ -188,6 +188,7 @@ export async function githubSync(deps: GithubSyncDeps): Promise<GithubSyncReport
     if (!existing) {
       if (!store.recordGithubRereview(base)) continue;
     } else if (commandDue) store.updateGithubRereview(base); // the in-flight marker; an ask-only retry has nothing to persist yet
+    await store.flush?.(); // never run the command without a durable marker
     let final = base;
     let changed = false;
     if (askDue && askHerdr) {

@@ -6,9 +6,8 @@ import type { QuorumView } from "../../src/github/quorum.ts";
 import { type GithubRef, parseGithubRef } from "../../src/github/refs.ts";
 import { githubSync } from "../../src/github/sync.ts";
 import type { RestCheckRun, RestCommitStatus } from "../../src/merge/checkRunIngest.ts";
-import { MissionStore } from "../../src/orchestration/missionStore.ts";
-import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 import { FakeGithubClient } from "../support/fakeGithubClient.ts";
+import { githubWorld } from "../support/githubStore.ts";
 
 const cfg = { defaultRepo: "acme/widgets" };
 const NOW = () => "2026-10-23T00:00:00.000Z";
@@ -59,16 +58,7 @@ class Recorder {
 }
 
 async function world() {
-  const store = MissionStore.open(JsonlEventStore.inMemory());
-  const mission = store.createMission({
-    title: "m",
-    goal: "work on #12",
-    user_request: "g",
-    repository: ".",
-    base_ref: "b",
-    risk_profile: "low",
-    workflow_class: "engineering",
-  });
+  const { store, workId } = githubWorld();
   const client = new ChecksClient();
   client.put("github.com/acme/widgets#12", {
     title: "Issue",
@@ -81,18 +71,18 @@ async function world() {
     state: "open",
     pr: { state: "open", headSha: SHA1, body: "x" },
   });
-  await discoverGithubLinks(client, store, cfg, { missionId: mission.mission_id, goal: "work on #12" }, NOW);
+  await discoverGithubLinks(client, store, cfg, { missionId: workId, goal: "work on #12" }, NOW);
   await linkPullRequest(
     client,
     store,
     {
-      missionId: mission.mission_id,
+      missionId: workId,
       prRef: ref("https://github.com/acme/widgets/pull/30"),
       subjects: [{ kind: "task", id: "t1" }],
     },
     NOW,
   );
-  return { store, mission, client, rec: new Recorder() };
+  return { store, workId, client, rec: new Recorder() };
 }
 
 const quorum = (q: Partial<QuorumView>) => async () => ({
@@ -273,7 +263,7 @@ describe("githubSync: the gate edge follows Pi's decision", () => {
       ["edgeAdd", "edgeAdd", "edgeRemove", "edgeAdd"],
     );
     // the revision is durable: a fresh run over the same store continues, it does not restart at 1
-    assert.equal(w.store.recordGithubGate(w.mission.mission_id, PR, SHA1, "merge").gate.revision, 3);
+    assert.equal(w.store.recordGithubGate(w.workId, PR, SHA1, "merge").gate.revision, 3);
   });
 
   it("ids are deterministic across identical runs (no randomness)", async () => {

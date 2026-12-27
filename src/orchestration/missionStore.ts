@@ -81,15 +81,7 @@ export interface DagProjection {
   issueLinks: Array<[string, string]>;
 }
 
-import {
-  type GithubGateDecision,
-  type GithubLinkPatch,
-  type GithubLinkRecord,
-  type GithubLinkSuggestion,
-  type GithubRereviewRequest,
-  type GithubStaleSignal,
-  linkIdFor,
-} from "../github/types.ts";
+import type { GithubLinkPatch, GithubLinkRecord } from "../github/types.ts";
 
 function applyGithubLinkPatch(link: GithubLinkRecord, patch: GithubLinkPatch): GithubLinkRecord {
   return {
@@ -526,12 +518,8 @@ export class MissionStore {
   private readonly recoveryDecisions = new Map<string, RecoveryDecision>();
   private readonly taskSupersessions = new Map<string, TaskSupersession>();
   private readonly evidenceInvalidations = new Map<string, EvidenceInvalidation>();
-  /** Optional GitHub linkage (T05): inert unless something records into it. */
+  /** GitHub links of old missions (read only). */
   private readonly githubLinks = new Map<string, GithubLinkRecord>();
-  private readonly githubSuggestions = new Map<string, GithubLinkSuggestion>();
-  private readonly githubStaleSignals = new Map<string, GithubStaleSignal>();
-  private readonly githubRereviews = new Map<string, GithubRereviewRequest>();
-  private readonly githubGates = new Map<string, GithubGateDecision>();
   private readonly dagProjections = new Map<string, DagProjection>();
   private readonly candidates = new Map<string, CandidateRevision>();
   private readonly validationEvidence = new Map<string, ValidationEvidence>();
@@ -1144,43 +1132,15 @@ export class MissionStore {
         if (link?.linkId) this.githubLinks.set(link.linkId, structuredClone(link));
         break;
       }
-      case "github.link_suggested": {
-        const suggestion = e.payload.suggestion as GithubLinkSuggestion | undefined;
-        if (suggestion?.suggestionId && !this.githubSuggestions.has(suggestion.suggestionId)) {
-          this.githubSuggestions.set(suggestion.suggestionId, structuredClone(suggestion));
-        }
-        break;
-      }
-      case "github.suggestion_resolved": {
-        const existing = this.githubSuggestions.get(String(e.payload.suggestionId));
-        const resolution = e.payload.resolution;
-        if (existing && (resolution === "confirmed" || resolution === "dismissed")) existing.state = resolution;
-        break;
-      }
       case "github.link_corrected": {
         const existing = this.githubLinks.get(String(e.payload.linkId));
         const patch = e.payload.patch as GithubLinkPatch | undefined;
         if (existing && patch) this.githubLinks.set(existing.linkId, applyGithubLinkPatch(existing, patch));
         break;
       }
-      case "github.evidence_stale": {
-        const signal = e.payload.signal as GithubStaleSignal | undefined;
-        if (signal?.signalId) this.githubStaleSignals.set(signal.signalId, structuredClone(signal));
-        break;
-      }
-      case "github.gate_decided": {
-        const g = e.payload.gate as GithubGateDecision | undefined;
-        if (g?.target) this.githubGates.set(g.target, structuredClone(g));
-        break;
-      }
       case "dag.projected": {
         const d = e.payload.projection as DagProjection | undefined;
         if (d?.missionId) this.dagProjections.set(d.missionId, structuredClone(d));
-        break;
-      }
-      case "github.rereview_requested": {
-        const request = e.payload.request as GithubRereviewRequest | undefined;
-        if (request?.signalId) this.githubRereviews.set(request.signalId, structuredClone(request));
         break;
       }
       case "candidate.changed": {
@@ -3735,68 +3695,7 @@ export class MissionStore {
     return invalidation ? copyEvidenceInvalidation(invalidation) : undefined;
   }
 
-  // ── Optional GitHub linkage (T05) ────────────────────────────────────────────
-
-  /** Record (or re-record) an explicit link. Idempotent: an identical active link emits nothing. */
-  recordGithubLink(record: GithubLinkRecord): GithubLinkRecord {
-    if (!this.missions.has(record.missionId)) throw new Error(`unknown mission ${record.missionId}`);
-    const existing = this.githubLinks.get(record.linkId);
-    if (existing && existing.status === "active" && record.status === "active") return structuredClone(existing);
-    const copy = structuredClone(record);
-    this.githubLinks.set(copy.linkId, copy);
-    this.emit("github.link_recorded", copy.missionId, { actor: "system", link: copy });
-    return structuredClone(copy);
-  }
-
-  /** Record a SUGGESTION (never a link). Idempotent per (mission, subject, target); skipped when already linked. */
-  suggestGithubLink(suggestion: GithubLinkSuggestion): GithubLinkSuggestion | undefined {
-    if (!this.missions.has(suggestion.missionId)) throw new Error(`unknown mission ${suggestion.missionId}`);
-    if (this.githubSuggestions.has(suggestion.suggestionId)) return undefined;
-    const linked = this.githubLinks.get(linkIdFor(suggestion.missionId, suggestion.subject, suggestion.target));
-    if (linked && linked.status === "active") return undefined;
-    const copy = structuredClone({ ...suggestion, state: "pending" as const });
-    this.githubSuggestions.set(copy.suggestionId, copy);
-    this.emit("github.link_suggested", copy.missionId, { actor: "system", suggestion: copy });
-    return structuredClone(copy);
-  }
-
-  resolveGithubSuggestion(
-    suggestionId: string,
-    resolution: "confirmed" | "dismissed",
-    actor: "user" | "system" = "user",
-  ): boolean {
-    const existing = this.githubSuggestions.get(suggestionId);
-    if (!existing || existing.state !== "pending") return false;
-    existing.state = resolution;
-    this.emit("github.suggestion_resolved", existing.missionId, { actor, suggestionId, resolution });
-    return true;
-  }
-
-  /** Apply a reconciliation correction. Returns false (and emits nothing) when it would change nothing. */
-  correctGithubLink(linkId: string, patch: GithubLinkPatch, reason: string): boolean {
-    const existing = this.githubLinks.get(linkId);
-    if (!existing) return false;
-    const next = applyGithubLinkPatch(existing, patch);
-    if (JSON.stringify(next) === JSON.stringify(existing)) return false;
-    this.githubLinks.set(linkId, next);
-    this.emit("github.link_corrected", existing.missionId, {
-      actor: "system",
-      linkId,
-      patch: structuredClone(patch),
-      reason,
-    });
-    return true;
-  }
-
-  /** Signal that a PR head moved so evidence bound to the old SHA is stale (consumed by T06). Idempotent. */
-  recordGithubStale(signal: GithubStaleSignal): boolean {
-    if (!this.missions.has(signal.missionId)) throw new Error(`unknown mission ${signal.missionId}`);
-    if (this.githubStaleSignals.has(signal.signalId)) return false;
-    const copy = structuredClone(signal);
-    this.githubStaleSignals.set(copy.signalId, copy);
-    this.emit("github.evidence_stale", copy.missionId, { actor: "system", signal: copy });
-    return true;
-  }
+  // ── GitHub links of old missions: read only, new records go to the ledger (src/github/ledgerStore.ts) ────────────────────────────────────────────
 
   listGithubLinks(missionId?: string): GithubLinkRecord[] {
     return [...this.githubLinks.values()]
@@ -3809,68 +3708,6 @@ export class MissionStore {
     return link ? structuredClone(link) : undefined;
   }
 
-  listGithubSuggestions(missionId?: string): GithubLinkSuggestion[] {
-    return [...this.githubSuggestions.values()]
-      .filter((s) => !missionId || s.missionId === missionId)
-      .map((s) => structuredClone(s));
-  }
-
-  getGithubSuggestion(suggestionId: string): GithubLinkSuggestion | undefined {
-    const s = this.githubSuggestions.get(suggestionId);
-    return s ? structuredClone(s) : undefined;
-  }
-
-  /**
-   * The durable reaction to a stale-evidence signal: a re-review of the new head was requested. Idempotent on the
-   * signal id, so a repeated reconcile tick never requests twice. Returns false when already recorded.
-   */
-  recordGithubRereview(request: GithubRereviewRequest): boolean {
-    if (!this.missions.has(request.missionId)) throw new Error(`unknown mission ${request.missionId}`);
-    if (this.githubRereviews.has(request.signalId)) return false;
-    return this.writeGithubRereview(request);
-  }
-
-  /** Replace the record of a request (an in-flight marker, a retry outcome). Replay keeps the last write. */
-  updateGithubRereview(request: GithubRereviewRequest): boolean {
-    if (!this.githubRereviews.has(request.signalId)) return false;
-    return this.writeGithubRereview(request);
-  }
-
-  getGithubRereview(signalId: string): GithubRereviewRequest | undefined {
-    const r = this.githubRereviews.get(signalId);
-    return r ? structuredClone(r) : undefined;
-  }
-
-  private writeGithubRereview(request: GithubRereviewRequest): boolean {
-    const copy = structuredClone(request);
-    this.githubRereviews.set(copy.signalId, copy);
-    this.emit("github.rereview_requested", copy.missionId, { actor: "system", request: copy });
-    return true;
-  }
-
-  /**
-   * The merge-gate decision for a PR, with a revision that moves only when (head, decision) CHANGES. The revision
-   * goes into the lineage event ids: a replay of the same decision dedupes, a flip (merge -> wait -> merge) is a new
-   * event, so Herdr's final state follows Pi's. Returns the current record and what it replaced.
-   */
-  recordGithubGate(
-    missionId: string,
-    target: string,
-    head: string,
-    decision: string,
-  ): {
-    gate: GithubGateDecision;
-    previous: GithubGateDecision | undefined;
-  } {
-    const previous = this.githubGates.get(target);
-    if (previous && previous.head === head && previous.decision === decision)
-      return { gate: structuredClone(previous), previous: structuredClone(previous) };
-    const gate: GithubGateDecision = { missionId, target, head, decision, revision: (previous?.revision ?? 0) + 1 };
-    this.githubGates.set(target, gate);
-    this.emit("github.gate_decided", missionId, { actor: "system", gate: structuredClone(gate) });
-    return { gate: structuredClone(gate), previous: previous ? structuredClone(previous) : undefined };
-  }
-
   /** What the plan CLI last projected for a mission (so a re-plan can withdraw what the new plan dropped). */
   getDagProjection(missionId: string): DagProjection | undefined {
     const d = this.dagProjections.get(missionId);
@@ -3880,18 +3717,6 @@ export class MissionStore {
   recordDagProjection(projection: DagProjection): void {
     this.dagProjections.set(projection.missionId, structuredClone(projection));
     this.emit("dag.projected", projection.missionId, { actor: "system", projection: structuredClone(projection) });
-  }
-
-  listGithubRereviews(missionId?: string): GithubRereviewRequest[] {
-    return [...this.githubRereviews.values()]
-      .filter((r) => !missionId || r.missionId === missionId)
-      .map((r) => structuredClone(r));
-  }
-
-  listGithubStaleSignals(missionId?: string): GithubStaleSignal[] {
-    return [...this.githubStaleSignals.values()]
-      .filter((s) => !missionId || s.missionId === missionId)
-      .map((s) => structuredClone(s));
   }
 
   transitionMissionLease(transition: LeaseTransition, lease: MissionLease): MissionLease {

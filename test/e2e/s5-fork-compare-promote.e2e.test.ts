@@ -36,6 +36,7 @@ import {
 import { forkIdFor } from "../../src/runtime/herdr/forks.ts";
 import type { SteeringPorts } from "../../src/runtime/herdr/steering.ts";
 import { FakeGithubClient } from "../support/fakeGithubClient.ts";
+import { githubWorld } from "../support/githubStore.ts";
 import { type PiHost, startPiHost } from "./support/piHost.ts";
 import { Plane, eventually } from "./support/plane.ts";
 import { scratch } from "./support/scratch.ts";
@@ -69,6 +70,8 @@ describe("scenario 5: comment on a failed review, fork from history, compare, pr
   let rxOtherKey: SteeringReceiver;
   let rxOtherInstance: SteeringReceiver;
   let store: MissionStore;
+  const { store: records } = githubWorld();
+  let downstream: () => Parameters<typeof downstreamPrNodes>[0];
   let executionId = "";
   let attemptNode = "";
   let repo = "";
@@ -376,11 +379,15 @@ describe("scenario 5: comment on a failed review, fork from history, compare, pr
     await rawEdge("rev", "reviewed", "review:r1", attemptNode, { commit: sha.C1, verdict: "changes_requested" });
 
     // Pi's runtime pieces, wired the way EngineeringRuntime wires them
+    downstream = () => ({
+      listTasks: () => store.listTasks(),
+      listGithubLinks: () => records.listGithubLinks(),
+    });
     const sources = missionForkSources(store, {
       boundRoot: (_repoId: string) => repo,
       openRoot: async (path: string) => (await GitRepo.open(path))?.root ?? null,
-      links: store,
-      downstreamPrs: (taskId: string) => downstreamPrNodes(store, taskId),
+      links: records,
+      downstreamPrs: (taskId: string) => downstreamPrNodes(downstream(), taskId),
     });
     const rt = await createForkRuntime({
       agentDir: host.agentDir,
@@ -738,7 +745,7 @@ describe("scenario 5: comment on a failed review, fork from history, compare, pr
       pr: { state: "open", headSha: sha.C1, body: "builds on the retry loop" },
     });
     const prRef = { host: "github.com", owner: "acme", repo: "widgets", number: 21, kind: "pr" as const };
-    const links = await linkPullRequest(client, store, {
+    const links = await linkPullRequest(client, records, {
       missionId: "MSN-s5",
       prRef,
       subjects: [{ kind: "task", id: "task-down" }],
@@ -746,11 +753,15 @@ describe("scenario 5: comment on a failed review, fork from history, compare, pr
       provenance: "pr_create_output",
     });
     for (const l of links) emitLinkRecorded(host.emitter, l);
-    assert.deepEqual(downstreamPrNodes(store, "task-a"), ["pr:github.com/acme/widgets#21"]);
-    assert.deepEqual(downstreamPrNodes(store, "task-down"), [], "control: nothing depends on the downstream task");
+    assert.deepEqual(downstreamPrNodes(downstream(), "task-a"), ["pr:github.com/acme/widgets#21"]);
+    assert.deepEqual(
+      downstreamPrNodes(downstream(), "task-down"),
+      [],
+      "control: nothing depends on the downstream task",
+    );
     await githubSync({
       client,
-      store,
+      store: records,
       cfg: {},
       lineage: host.emitter,
       quorum: async () => ({ status: "satisfied", head: sha.C1, counted: [], rereviewRequired: false }),
