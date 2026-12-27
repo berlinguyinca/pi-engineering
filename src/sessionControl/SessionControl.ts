@@ -54,11 +54,6 @@ export interface SessionStatus {
   toolStartedAt: string | null;
   lastToolProgressAt: string | null;
   lastToolProgress: string | null;
-  /** Missions are gone, but fleet coordinators refuse a status without these fields. Always empty. */
-  snapshotAt: null;
-  missionSource: "runtime";
-  missionIds: never[];
-  missions: never[];
   nonce?: string;
   delivered?: boolean;
   runtime?: RuntimeDescription;
@@ -358,10 +353,6 @@ export class SessionControlServer {
       toolStartedAt: this.toolStartedAt,
       lastToolProgressAt: this.lastToolProgressAt,
       lastToolProgress: this.lastToolProgress,
-      snapshotAt: null,
-      missionSource: "runtime",
-      missionIds: [],
-      missions: [],
       ...(runtimeDescription ? { runtime: runtimeDescription } : {}),
     };
   }

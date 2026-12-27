@@ -216,11 +216,10 @@ test("invalid maintenance requests never claim an operation or invoke a handler"
   });
   const request = {
     operationId: "invalid",
-    action: "resume" as const,
+    action: "reload" as const,
     expectedInstanceId: "instance",
-    expectedCommit: "a".repeat(40),
   };
-  await assert.rejects(operations.submit(request), /mission_fence_required/);
+  await assert.rejects(operations.submit(request), /expected_commit_required/);
   await assert.rejects(operations.submit({ ...request, operationId: "../escape" }), /invalid_operation_id/);
   assert.equal(calls, 0);
   assert.equal(await operations.get("invalid"), null);

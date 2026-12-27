@@ -113,15 +113,9 @@ test("extension publishes one live session, tool progress, UI-only note and life
     const status = await statusWhenReady(sessions[0]!);
     assert.equal(status.ok, true);
     if (status.ok) {
-      assert.ok(
-        status.data.runtime?.capabilities.includes("mission.resumeAfterMaintenance"),
-        "Herdr's fleet rollout upgrades only sessions that name this",
-      );
-      assert.deepEqual(
-        [status.data.missionSource, status.data.missionIds, status.data.missions],
-        ["runtime", [], []],
-        "fleet coordinators refuse a status without a mission list",
-      );
+      assert.ok(status.data.runtime?.capabilities.includes("runtime.prepare"));
+      assert.ok(!status.data.runtime?.capabilities.some((name) => name.startsWith("mission.")));
+      assert.ok(!("missions" in status.data));
       assert.equal(status.data.runtime?.interactiveIdle, true);
       assert.equal(status.data.currentTool, "bash");
       assert.equal(status.data.lastToolProgress, null, "tool output is not published");
