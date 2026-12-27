@@ -225,6 +225,11 @@ when repairable, repaired) by the supervisor of every later runtime over the
 same namespace. End it from any `pi` session in that repository with
 `/mission cancel <id>`; that is the supported path.
 
+To see every unfinished mission on this machine, whichever repository or worktree
+it belongs to, run `pi-engineering missions list` without `--store`. It only
+reads, so it is safe while sessions are running. Add `--all` for finished
+missions too, or `--json` for scripts. It exits 1 if a store could not be read.
+
 `pi-engineering missions list|cancel --store <repo>/.pi-eng ...` works only on a
 legacy single-writer `orchestration.jsonl` that no current runtime has imported
 yet (that is, a repository only older Pi Engineering versions have used):
