@@ -4,10 +4,10 @@
  *   /engineering-mode [auto|planner-worker|single]
  *   /engineering-status   /engineering-plan   /engineering-workers
  *
- * plus `runIfSelected`, which `/mission` calls first: when the effective mode
+ * plus `runIfSelected`, which `/execute` (and `/mission`, until it is removed) calls first: when the effective mode
  * (auto → nontrivial mission with distinct planner/implementer models) selects
  * planner-worker, the mission runs here on the runtime's own WorkerExecutor;
- * otherwise `/mission` continues with the existing single-model orchestrator.
+ * otherwise the caller continues with its single-model path.
  *
  * Interactive model switches stay Pi's own (`model_select`); they are recorded
  * as MODEL_TRANSITION events in the same log and checked for context fit.
@@ -64,7 +64,7 @@ export interface PlannerWorkerHost {
 }
 
 export interface PlannerWorkerIntegration {
-  /** Run `request` in planner-worker mode when selected; false lets `/mission` continue. */
+  /** Run `request` in planner-worker mode when selected; false lets the caller continue. */
   runIfSelected(request: string, ctx: ExtensionCommandContext): Promise<boolean>;
   /** Resume an interrupted planner-worker mission (`PW-…`); false when it is not one. */
   resumeIfOwned(missionId: string, ctx: ExtensionCommandContext): Promise<boolean>;
@@ -303,7 +303,7 @@ export function registerPlannerWorker(
       provider,
       config: config.roles,
       operatorPin: currentOperatorPin,
-      // A short deadline: the mode decision must not stall /mission.
+      // A short deadline: the mode decision must not stall the command.
       loadCatalog: conn ? () => fetchCatalog({ ...conn, timeoutMs: 5_000 }) : async () => [],
       fallback: async (role, exclude, requirements) => {
         router ??= createRoleRouter({ cwd: repoRoot });
@@ -320,7 +320,7 @@ export function registerPlannerWorker(
 
   let decided: { mode: string; reason: string } | null = null;
 
-  /** Decide whether planner-worker runs; null keeps the existing /mission flow. */
+  /** Decide whether planner-worker runs; null keeps the single-model path. */
   async function select(request: string, ctx: ExtensionCommandContext) {
     const host = await deps.host(ctx);
     const config = await loadPlannerWorkerConfig(host.repoRoot);
@@ -414,7 +414,7 @@ export function registerPlannerWorker(
       [
         `Mission ${missionId} [${r.status}] ${passed}/${r.contracts.length} contracts passed, ${r.transitions.length} model transitions, ${r.replans} replans`,
         r.failure_reason ? `Reason: ${r.failure_reason}` : "",
-        r.status === "completed" ? "" : `Resume with /mission resume ${missionId}`,
+        r.status === "completed" ? "" : `Resume with /execute ${missionId}`,
         "Details: /engineering-status, /engineering-plan, /engineering-workers",
       ]
         .filter(Boolean)

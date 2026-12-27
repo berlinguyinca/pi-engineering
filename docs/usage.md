@@ -65,7 +65,8 @@ verification. See [`docs/orchestration.md`](orchestration.md) for the design.
 
 **Missions are being removed.** `/mission` works until its step in the
 [removal plan](specs/pi-engineering-missionless-fabric-20261028-v1/MISSION-REMOVAL-PLAN.md)
-lands. For new work use `/engineer`, or `/plan` followed by `/execute`.
+lands. For new work use `/engineer <goal>`, or `/execute <request>`, which plans it and runs
+the plan. `/plan <goal>` shows the plan first; `/execute` then runs it.
 
 A plan runs in one session at a time; a second session is told so and starts
 nothing. If the model or gateway is unavailable, the plan pauses without using
@@ -911,18 +912,19 @@ npm run bench:planner-worker -- --base-url http://localhost:8081/v1   # modes A-
 
 In `auto` mode, planner-worker runs only when all of these hold:
 
-- the mission is a nontrivial engineering change;
+- the request is a nontrivial engineering change;
 - the gateway advertises role capabilities or aliases;
 - the gateway can serve the planner and the implementer on distinct models.
 
-Otherwise `/mission` runs the existing single-model orchestrator unchanged.
+It starts from `/execute <request>`. Otherwise `/execute` plans the request and runs
+each task through the engineer pipeline.
 
 Configuration lives in `engineering.yaml` under `planner_worker:`. It covers
 `mode`, `provider`, `concurrency`, `roles.<role>` (`capability`, `alias`,
 `preferred_family`, `min_context`), `escalation` and `convergence`. State is
 written to `.pi-eng/planner-worker/<mission>/state.json` and
-`transitions.jsonl`. An interrupted mission resumes with
-`/mission resume PW-<id>`. Contracts already merged into the mission branch
+`transitions.jsonl`. An interrupted run resumes with
+`/execute PW-<id>`. Contracts already merged into the mission branch
 are kept and are not run again. Missions are bounded by attempts and
 convergence (stall detection), not by wall-clock budgets. Route swaps on
 InferWeave (`/iw/v1/routes/events`) are followed between requests, without a
@@ -975,7 +977,9 @@ rather than a branch name that could move after verification.
 | `/engineer G`  | Full adaptive workflow (scout → implement → verify → review). |
 | `/tournament G [n]` | Candidate tournament: n independent implementations, verify+review each, promote the deterministic winner (default 3, `--parallel` opt-in). |
 | `/plan G`      | Decompose `G` into a dependency-aware task DAG (recorded in the ledger). |
-| `/execute [plan]` | Execute a planned task DAG in dependency order via the engineer pipeline. |
+| `/execute <request>` | Plan a request and run it, each task through the engineer pipeline (or in planner/worker mode). |
+| `/execute [WI-id]` | Run or continue a plan from `/plan`; without an id, the latest one. |
+| `/execute PW-id` | Resume a planner/worker run. |
 | `/goal [options] -- <condition>` | Keep this session working until the condition holds. `/goal` shows it; `/goal pause`, `resume`, `clear`. See "Goal mode". |
 | `/review`      | Fresh independent review of the latest candidate.             |
 | `/challenge`   | Clean-room challenge of the current approach (fresh context, no prior reasoning). |
@@ -1662,20 +1666,20 @@ definition lives in `docs/roadmap/roadmap.yaml`; model-dependent evidence is
 recorded by `node scripts/record-roadmap-evidence.ts --critical 0 --high 0`
 into `docs/roadmap/evidence.yaml`.
 
-### Nightly real-mission dogfood
+### Nightly dogfood
 
-Unit tests and the deterministic `scripts/dogfood-*.ts` runs never drive a real
-`/mission` through the gateway, so they cannot show that missions complete.
-`scripts/dogfood-real-mission.ts` does: it runs two real missions through
-`EngineeringRuntime` (a docs-only README change, then `multiply(a, b)` with a
+Unit tests and the deterministic `scripts/dogfood-*.ts` runs never drive real work
+through the gateway, so they cannot show that it completes.
+`scripts/dogfood-real-mission.ts` does: it runs two real goals through the
+`/engineer` pipeline (a docs-only README change, then `multiply(a, b)` with a
 test), each on a fresh green fixture repo with isolated
 `PI_ENGINEERING_STATE_DIR`/`PI_ENGINEERING_HOME`, and writes
 `{kind: "dogfood_mission", sha, missions: [{goal, missionId, status,
-candidateSha, wallMs, calls, inputTokens, outputTokens, model}], ranAt}`. Token
-and call figures come from the same mission-store extraction as
-`pi-engineering missions why --json`. It exits 0 only when both missions reach
-`COMPLETE` within `--timeout-ms` (default 30 minutes each); otherwise it exits 1
-and prints the `missions why` text of the failed mission. It exits 2 without the
+candidateSha, wallMs, calls, inputTokens, outputTokens, model}], ranAt}`. The file
+and field names predate `/engineer`; `missionId` holds the work item id, and
+`COMPLETE` means the change was promoted. It exits 0 only when both are promoted
+within `--timeout-ms` (default 30 minutes each); otherwise it exits 1 and prints
+why the run failed. It exits 2 without the
 gateway environment:
 
 ```bash
@@ -1695,28 +1699,28 @@ For a standalone route check, replace `--preflight --out FILE` with
 `--probe-only`. This prints status and latency without writing a record.
 For #290 check both qwen3.8-27b and deepseek_v4-flash before scheduling
 paired measurements. A failed check does not change the selected route.
-Keep probes out of measured mission times.
+Keep probes out of measured run times.
 
 The legacy JSON field `calls` counts model-backed sessions. The new
 `chatRequests` field counts in-process Undici chat POST attempts, including
 retries. Separate processes and other transports are outside this counter.
 Use Woodpecker for CI and keep credentials out of evidence commits.
 
-Roadmap effect: `release_gate.require.real_mission_dogfood: true` (set in
-`docs/roadmap/roadmap.yaml`) makes `roadmap check` demote a `VERIFIED`
+Roadmap effect: `release_gate.require.real_dogfood: true` (set in
+`docs/roadmap/roadmap.yaml`; the old name `real_mission_dogfood` still works) makes `roadmap check` demote a `VERIFIED`
 milestone to `IMPLEMENTED` unless a passing `dogfood_mission` record is pinned
 to a SHA at or after the latest commit touching that milestone's own
 `scope.paths` (per-milestone, not global `src/`). A record passes only when
-every mission in it is `COMPLETE`. A record is fresh for a
+every run in it is `COMPLETE`. A record is fresh for a
 milestone when no commit reachable from `HEAD` but not from the record's SHA
 touches that milestone's scope (reachability, not commit dates, so merged side
 branches count). Records must be named `<sha>.json` for the `sha` they claim and
 that SHA must exist in the repository; others are ignored and named in the
 demotion blockers. This is an honor system: the record is a committed JSON file
-reviewed in the evidence PR, and nothing cryptographically proves the missions
-ran. `roadmap check --structural` (PR CI) is unaffected. Until the runner exists the release gate therefore reports those
-milestones as `IMPLEMENTED`; run `/mission` on a fixture repo by hand and read
-`missions why` as the interim measure.
+reviewed in the evidence PR, and nothing cryptographically proves the runs
+happened. `roadmap check --structural` (PR CI) is unaffected. Until the runner exists the release gate therefore reports those
+milestones as `IMPLEMENTED`; run `/engineer` on a fixture repo by hand as the
+interim measure.
 
 ## Optional Blackhole session memory
 

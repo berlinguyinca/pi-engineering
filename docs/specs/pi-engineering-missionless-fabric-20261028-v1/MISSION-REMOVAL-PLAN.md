@@ -57,9 +57,9 @@ Accepted by the operator on 2026-12-27:
 
 1. **Unfinished missions.** After step 5 they can be read but not resumed. They are listed before step 5, and the
    operator finishes or cancels each one.
-2. **Planner/worker mode** (`src/plannerWorker/`, `PW-` runs) is a separate engine whose only entry point is
-   `/mission`. It stays, and starts from `/execute` instead.
-3. **Nightly dogfood.** `release_gate.require.real_mission_dogfood` needs a real mission run each night. The same goals
-   run through `/engineer` instead. The setting is renamed and the old name is still accepted.
+2. **Planner/worker mode** (`src/plannerWorker/`, `PW-` runs) is a separate engine. It stays, and starts
+   from `/execute <request>` (`/execute PW-<id>` resumes a run) instead of `/mission`.
+3. **Nightly dogfood.** The same two goals run through `/engineer`. The setting is now
+   `release_gate.require.real_dogfood`; the old name `real_mission_dogfood` is still accepted.
 
 Removal PRs may merge once CI passes. The PRs for steps 5, 6 and 7 need the operator's approval first.

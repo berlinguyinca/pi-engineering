@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import test from "node:test";
-import { observeChatRequests } from "../../src/orchestration/missionProbe.ts";
+import { observeChatRequests } from "../../src/gateway/routeProbe.ts";
 test("counter ignores unrelated real HTTP requests and detaches", async (t) => {
   const server = createServer((_, res) => res.end());
   server.listen(0, "127.0.0.1");

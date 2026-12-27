@@ -2937,7 +2937,7 @@ ${RECOVERY_PROMPT}`;
   // Orchestrator. `/mission` is an optional power-user control; correctness
   // never depends on it (the semantic tool + runtime gate enforce policy).
   // Planner/worker execution mode (docs/specs/planner-worker-hot-model-routing.md):
-  // /engineering-* commands, and the mode `/mission` consults before orchestrating.
+  // /engineering-* commands, and the mode `/execute` and `/mission` consult first.
   // the global engineering.yaml `herdr:` block only (no environment variables); resolved lazily because this site is synchronous
   const plannerAttention = resolveAttentionIngest(process.env, getAgentDir()).then((i) =>
     i ? new MissionAttentionReporter(i) : null,
@@ -3473,14 +3473,32 @@ ${RECOVERY_PROMPT}`;
 
   pi.registerCommand("execute", {
     description:
-      "Execute a planned task DAG (from /plan) in dependency order, running each task through the engineer pipeline.",
+      "Plan a request and run it, each task through the engineer pipeline: /execute <request>. /execute [WI-id] runs or continues a plan from /plan (default: the latest). In planner/worker mode (/engineering-mode) the request runs there; /execute PW-id resumes such a run.",
     handler: whileIdle(async (args, ctx) => {
+      const request = args.trim();
+      if (/^PW-\S+$/.test(request)) {
+        if (!(await plannerWorker.resumeIfOwned(request, ctx)))
+          ctx.ui.notify(`No planner/worker run ${request} in this repository.`, "error");
+        return;
+      }
+      const isPlan = /^WI-\S+$/.test(request);
+      if (request && !isPlan && (await plannerWorker.runIfSelected(request, ctx))) return;
       const rt = await getRuntime(ctx);
+      let planId = request;
+      if (request && !isPlan) {
+        ctx.ui.notify("Planning task DAG (planner worker)...", "info");
+        const plan = await rt.plan(request);
+        if (plan.outcome !== "planned") {
+          ctx.ui.notify(`Planning ${plan.outcome}: ${plan.summary ?? "no tasks produced"}`, "error");
+          return;
+        }
+        planId = plan.plan_work_item.id;
+      }
       // Running a plan creates a work item per task, so the newest work item need not be the plan.
       const plans = rt.ledger.listWorkItems().filter((w) => rt.ledger.listTasks(w.id).length > 0);
-      const planId = args.trim() || plans.at(-1)?.id;
+      planId ||= plans.at(-1)?.id ?? "";
       if (!planId) {
-        ctx.ui.notify("/execute <plan-work-item-id>  (or run /plan first)", "error");
+        ctx.ui.notify("/execute <request>, or /execute <plan-work-item-id> after /plan", "error");
         return;
       }
       ctx.ui.notify("Executing task DAG (each task through scout->implement->verify->review)...", "info");

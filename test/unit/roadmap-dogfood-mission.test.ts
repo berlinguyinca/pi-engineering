@@ -10,7 +10,7 @@ import { makeFixtureRepo } from "../fixtures/make-fixture.ts";
 
 const exec = promisify(execFile);
 
-function roadmap(realMission: boolean): string {
+function roadmap(realMission: boolean, name = "real_dogfood"): string {
   return `roadmap:
   id: dogfood-mission-demo
   version: "1.0"
@@ -44,7 +44,7 @@ release_gate:
     lint: pass
     package_load: pass
     fresh_review: { unresolved_critical: 0, unresolved_high: 0 }
-    real_mission_dogfood: ${realMission}
+    ${name}: ${realMission}
 backlog: []
 waivers: []
 `;
@@ -56,10 +56,10 @@ async function commit(root: string, message: string): Promise<string> {
   return (await exec("git", ["-C", root, "rev-parse", "HEAD"])).stdout.trim();
 }
 
-async function setup(realMission: boolean) {
+async function setup(realMission: boolean, name?: string) {
   const { root, cleanup } = await makeFixtureRepo();
   await mkdir(join(root, "docs", "roadmap"), { recursive: true });
-  await writeFile(join(root, "docs", "roadmap", "roadmap.yaml"), roadmap(realMission));
+  await writeFile(join(root, "docs", "roadmap", "roadmap.yaml"), roadmap(realMission, name));
   await writeFile(join(root, "docs", "roadmap", "evidence.yaml"), "[]\n");
   const head = await commit(root, "add roadmap");
   return { root, cleanup, head };
@@ -115,6 +115,17 @@ test("dogfood_mission: VERIFIED without a record is demoted to IMPLEMENTED with 
     assert.equal(stateOf(detail, "M01"), "IMPLEMENTED");
     const m01 = detail.milestones.find((e) => e.milestone.id === "M01");
     assert.match(m01?.blockers.join("\n") ?? "", /demoted to IMPLEMENTED: no passing dogfood_mission/);
+  } finally {
+    await cleanup();
+  }
+});
+
+test("the old setting name real_mission_dogfood still counts", async () => {
+  const { root, cleanup } = await setup(true, "real_mission_dogfood");
+  try {
+    const engine = await openEngine(root);
+    await putUnit(engine, "M01", ["src/"]);
+    assert.equal(stateOf(await engine.evaluate(), "M01"), "IMPLEMENTED");
   } finally {
     await cleanup();
   }

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Nightly real-mission dogfood (issue #226).
+ * Nightly dogfood (issue #226).
  *
- * Runs two REAL missions through EngineeringRuntime against the real gateway,
+ * Runs two real goals through the `/engineer` pipeline against the real gateway,
  * each on a fresh green fixture repo, and writes a `dogfood_mission` record:
  *
  *   node scripts/dogfood-real-mission.ts --out dogfood/<sha>.json [--timeout-ms 1800000]
@@ -12,17 +12,18 @@
  *   PI_DOGFOOD_GATEWAY_API_KEY    gateway token
  *   PI_DOGFOOD_MODEL              model id, optionally `provider/` prefixed
  *
- * Exit 0 only when both missions reach COMPLETE within the timeout each; exit 1
- * otherwise, printing `missions why` for the failed mission. State is isolated
+ * Exit 0 only when both changes are promoted within the timeout each; exit 1
+ * otherwise, printing why the run failed. State is isolated
  * (PI_ENGINEERING_STATE_DIR / PI_ENGINEERING_HOME point at temp dirs).
  */
 import { execFile } from "node:child_process";
+import { rmSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
-import { missionGateway, observeChatRequests, probeMissionRoute } from "../src/orchestration/missionProbe.ts";
+import { missionGateway, observeChatRequests, probeMissionRoute } from "../src/gateway/routeProbe.ts";
 const exec = promisify(execFile);
 const REPO_ROOT = resolve(import.meta.dirname, "..");
 const DEFAULT_TIMEOUT_MS = 30 * 60 * 1000;
@@ -88,7 +89,7 @@ if (probeOnly || process.argv.includes("--preflight")) {
         })}\n`,
       );
     }
-    fail("Gateway probe failed before mission setup", 3);
+    fail("Gateway probe failed before the first run", 3);
   }
   if (probeOnly) process.exit(0);
 }
@@ -98,8 +99,9 @@ process.env.PI_ENGINEERING_STATE_DIR = join(stateRoot, "state");
 process.env.PI_ENGINEERING_HOME = join(stateRoot, "home");
 
 const { EngineeringRuntime } = await import("../src/runtime/EngineeringRuntime.ts");
-const { buildDogfoodRecord, allComplete, summariseMission } = await import("../src/orchestration/dogfoodRecord.ts");
-const { explainMission, formatMissionWhy } = await import("../src/orchestration/missionWhy.ts");
+const { abortedRun, allComplete, buildDogfoodRecord, explainRun, summariseRun } = await import(
+  "../src/roadmap/dogfoodRecord.ts"
+);
 
 async function write(path: string, contents: string, mode = 0o644): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
@@ -165,7 +167,7 @@ const agentDir = await writeAgentDir();
 delete process.env.PI_DOGFOOD_GATEWAY_API_KEY;
 
 const mainSha = await git(REPO_ROOT, "rev-parse", "HEAD");
-const summaries: Awaited<ReturnType<typeof summariseMission>>[] = [];
+const summaries: ReturnType<typeof summariseRun>[] = [];
 let failedWhy: string | null = null;
 type Runtime = Awaited<ReturnType<typeof EngineeringRuntime.open>>;
 let liveRuntime: Runtime | null = null;
@@ -177,11 +179,20 @@ async function closeRuntime(): Promise<void> {
   if (rt) await rt.close().catch((error) => console.error(`runtime close failed: ${String(error)}`));
 }
 
+/** A run cut short by the timeout may still be writing: retry, and never let a leftover hide why the run failed. */
+async function removeDir(path: string): Promise<void> {
+  await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch((error) =>
+    console.error(`could not remove ${path}: ${String(error)}`),
+  );
+}
+
 async function cleanup(): Promise<void> {
   await closeRuntime();
-  if (liveRepo) await rm(liveRepo, { recursive: true, force: true });
+  if (liveRepo) await removeDir(liveRepo);
   liveRepo = null;
-  await rm(stateRoot, { recursive: true, force: true });
+  await removeDir(stateRoot);
+  // The runtime session writes its last log line while the process exits.
+  process.once("exit", () => rmSync(stateRoot, { recursive: true, force: true }));
 }
 
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
@@ -197,10 +208,24 @@ async function writeRecord(): Promise<ReturnType<typeof buildDogfoodRecord>> {
   return record;
 }
 
+async function withinTimeout<T>(run: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no result within ${timeoutMs}ms`)), timeoutMs);
+  });
+  try {
+    return await Promise.race([run, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const requests = observeChatRequests();
 let exitCode = 1;
+let current: { goal: string; started: number } | null = null;
 try {
   for (const goal of GOALS) {
+    current = { goal, started: Date.now() };
     const repo = await makeFixture();
     liveRepo = repo;
     const baseSha = await git(repo, "rev-parse", "HEAD");
@@ -208,34 +233,28 @@ try {
     const started = Date.now();
     const rt = await EngineeringRuntime.open({ cwd: repo, agentDir });
     liveRuntime = rt;
-    if (!rt.orchestrator || !rt.missionStore) throw new Error("runtime opened without an orchestrator");
-    const result = await rt.orchestrator.orchestrate(goal, {
-      repository: repo,
-      baseRef: baseSha,
-      mutationRequested: true,
-      signal: AbortSignal.timeout(timeoutMs),
-      interrupt: "pause",
-    });
-    const missionId = result.mission.mission_id;
+    const report = await withinTimeout(rt.engineer(goal));
     const headNow = await git(repo, "rev-parse", "HEAD");
-    const summary = summariseMission(rt.missionStore, missionId, {
+    const summary = summariseRun(rt.ledger, report, {
       goal,
       wallMs: Date.now() - started,
-      fallbackCandidateSha: headNow !== baseSha ? headNow : null,
+      candidateSha: headNow !== baseSha ? headNow : null,
       fallbackModel: modelEnv,
     });
     const chatRequests = requests.count() - countBefore;
     summaries.push({ ...summary, chatRequests });
+    current = null;
     console.log(
-      `${summary.status} ${missionId} sessions=${summary.calls} chatRequests=${chatRequests} in=${summary.inputTokens} out=${summary.outputTokens} ${summary.wallMs}ms: ${goal}`,
+      `${summary.status} ${summary.missionId} sessions=${summary.calls} chatRequests=${chatRequests} in=${summary.inputTokens} out=${summary.outputTokens} ${summary.wallMs}ms: ${goal}`,
     );
-    if (summary.status !== "COMPLETE") failedWhy = formatMissionWhy(explainMission(rt.missionStore, missionId));
+    if (summary.status !== "COMPLETE") failedWhy = explainRun(report);
     await closeRuntime();
     await rm(repo, { recursive: true, force: true });
     liveRepo = null;
     if (failedWhy) break;
   }
 } catch (error) {
+  if (current) summaries.push(abortedRun(current.goal, Date.now() - current.started, modelEnv));
   failedWhy = `dogfood run aborted: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`;
 } finally {
   requests.close();
@@ -248,5 +267,5 @@ try {
   await cleanup();
 }
 
-if (exitCode !== 0) console.error(failedWhy ?? "dogfood mission did not complete");
+if (exitCode !== 0) console.error(failedWhy ?? "the dogfood run did not complete");
 process.exit(exitCode);

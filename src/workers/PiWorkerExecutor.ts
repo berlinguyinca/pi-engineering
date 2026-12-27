@@ -35,6 +35,7 @@ import { type AgentLoopPreventedEvent, DEFAULT_LOOP_PREVENTION } from "../aps/ty
 import { WorkerActivityAdapter } from "../aps/workerActivity.ts";
 import { TokenAccount } from "../budget/TokenAccount.ts";
 import type { ModelCapabilityRegistry } from "../capability/registry.ts";
+import { operatorModels } from "../capability/registryCandidates.ts";
 import type { RoleRouter } from "../capability/router.ts";
 import { tunedCompactionTokens } from "../compaction/autoTune.ts";
 import { normalizeAgentDir } from "../core/piAgentDir.ts";
@@ -510,6 +511,21 @@ export class PiWorkerExecutor implements WorkerExecutor {
     (this as unknown as { customTools: ToolDefinition[] }).customTools = tools;
   }
 
+  /** Models this worker may choose by itself, within Pi's own model settings. */
+  private async availableModels(modelRuntime: ModelRuntime, cwd: string): Promise<Model<any>[]> {
+    const available = (await modelRuntime.getAvailable()) as Model<any>[];
+    try {
+      const settings = SettingsManager.create(cwd, this.agentDir);
+      return operatorModels(available, {
+        enabled: settings.getEnabledModels(),
+        defaultProvider: settings.getDefaultProvider(),
+        defaultModel: settings.getDefaultModel(),
+      });
+    } catch {
+      return available;
+    }
+  }
+
   /** Lazily-built ModelRuntime, exposed for capability-aware model discovery. */
   async getModelRuntime(): Promise<ModelRuntime> {
     if (this.runtimePromise) return this.runtimePromise;
@@ -672,8 +688,7 @@ export class PiWorkerExecutor implements WorkerExecutor {
       }
     }
     if (!model) {
-      const available = await modelRuntime.getAvailable();
-      model = available[0] as Model<any> | undefined;
+      model = (await this.availableModels(modelRuntime, req.cwd))[0];
     }
     if (!model) {
       return {
@@ -1338,7 +1353,7 @@ export class PiWorkerExecutor implements WorkerExecutor {
           apsShouldEscalate(attempt + 1, escalatedCount, { ...DEFAULT_ESCALATION, ...(this.escalation ?? {}) })
         ) {
           const currentModelId = (model as { id?: string }).id;
-          const available = (await modelRuntime.getAvailable()) as unknown as { id?: string }[];
+          const available = (await this.availableModels(modelRuntime, req.cwd)) as { id?: string }[];
           const escalationConfig = { ...DEFAULT_ESCALATION, ...(this.escalation ?? {}) };
           const target = selectApsEscalationModel(
             currentModelId,
