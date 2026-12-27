@@ -1,14 +1,20 @@
-import type { Execution, Mission, MissionStatus, OrchestrationTask, TaskStatus } from "../orchestration/types.ts";
+import type {
+  MissionExecution as Execution,
+  Mission,
+  MissionStatus,
+  MissionTask,
+  MissionTaskStatus as TaskStatus,
+} from "../missions/types.ts";
 import type { HandoffRecord } from "../runtime/host/handoffKinds.ts";
 import type { RunHealth, WorkGraph, WorkRun, WorkSession, WorkTask, WorkTaskState } from "./types.ts";
 
 /**
- * The read surface the adapter needs. MissionStore satisfies it structurally;
+ * The read surface the adapter needs. OldMissions satisfies it structurally;
  * naming only readers makes "read-only" a property of the type, not a promise.
  */
 export interface MissionReader {
   listMissions(): Mission[];
-  listTasks(missionId?: string): OrchestrationTask[];
+  listTasks(missionId?: string): MissionTask[];
   listExecutions(missionId?: string, taskId?: string): Execution[];
   listHandoffRecords(missionId?: string): HandoffRecord[];
 }

@@ -15,16 +15,16 @@ import { readFile } from "node:fs/promises";
 
 import { parseCanonicalId } from "../github/refs.ts";
 import type { GithubLinkRecord, LinkProvenance } from "../github/types.ts";
-import { type CanonicalLifecycleState, LIFECYCLE_SCHEMA_VERSION, toCanonical } from "./canonicalLifecycle.ts";
-import { type MissionModelSummary, summarizeMissionModels } from "./missionModels.ts";
-import type { CanonicalLifecycle } from "./missionStore.ts";
 import {
   type ModelErrorRollup,
   type TaskUsage,
   type VerifierStageTiming,
   buildModelErrorRollups,
   buildTaskUsage,
-} from "./missionWhy.ts";
+} from "../missions/why.ts";
+import { type CanonicalLifecycleState, LIFECYCLE_SCHEMA_VERSION, toCanonical } from "./canonicalLifecycle.ts";
+import { type MissionModelSummary, summarizeMissionModels } from "./missionModels.ts";
+import type { CanonicalLifecycle } from "./missionStore.ts";
 import type { MissionProjection } from "./observability/types.ts";
 import type { RoutingDecision } from "./routingDecision.ts";
 import type {

@@ -52,7 +52,7 @@ describe("in-process reload of Pi Engineering", () => {
     cleanup.push(root);
     const repo = await makeGitRepo(join(root, `repo-${randomUUID().slice(0, 8)}`));
 
-    const mission = await writeOldMissions(repo, (store) => oldMission(store, repo, "old work"));
+    const mission = await writeOldMissions(repo, (log) => oldMission(log, repo, "old work"));
 
     const before = await EngineeringRuntime.open({ cwd: repo, worker: new FakeWorkerExecutor({}) });
     const sessionBefore = RuntimeSession.current();

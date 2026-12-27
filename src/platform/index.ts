@@ -14,7 +14,6 @@
  */
 
 import type { EventStore } from "../ledger/EventStore.ts";
-import type { MissionStore } from "../orchestration/missionStore.ts";
 import type { LineageEmitter } from "../runtime/herdr/lineage.ts";
 import { ControlPlane } from "./ControlPlane.ts";
 import { McpRegistry } from "./McpRegistry.ts";
@@ -45,9 +44,6 @@ export interface PlatformOptions {
   workspaceName?: string;
   plannotator?: ConstructorParameters<typeof PlannotatorAdapter>[0];
   mcpPolicy?: (ctx: { projectId: string; role: string; tool: string }) => boolean;
-  /** Optional orchestration MissionStore surfaced to the operator via PI WEB. */
-  missionStore?: MissionStore | null;
-  disciplineEnv?: NodeJS.ProcessEnv;
   /** Optional lineage emitter (T02): worker spawn/state is reported from the work graph. */
   lineage?: LineageEmitter | null;
 }
@@ -83,8 +79,6 @@ export class Platform {
       registry: this.registry,
       graph: this.graph,
       store: this.store,
-      missionStore: opts.missionStore ?? null,
-      disciplineEnv: opts.disciplineEnv,
     });
   }
 }

@@ -9,7 +9,7 @@
  * the hot path.
  */
 
-import type { MissionStatus } from "../../orchestration/types.ts";
+import type { MissionStatus } from "../../missions/types.ts";
 import type { LeaseRecord } from "./LeaseManager.ts";
 
 /** Mission statuses after which a mission never needs its leases again. */

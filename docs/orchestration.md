@@ -21,7 +21,7 @@ requiring `/engineer` or `/review`**.
 Developer
    |
    v
-Existing PI WEB (jmfederico/pi-web)   <- ControlPlane snapshot surfaces missions
+Existing PI WEB (jmfederico/pi-web)   <- ControlPlane snapshot
    |
    v
 Parent Pi Engineering Session
@@ -129,9 +129,8 @@ deterministic application logic in `src/orchestration/completionGate.ts`.
 
 The existing external **PI WEB** (`jmfederico/pi-web`) is NOT rebuilt. The
 `ControlPlane` snapshot (`src/platform/ControlPlane.ts`) exposes a normalized
-JSON contract including `missions`, their `tasks` and `executions`, plus a
-`health` rollup (mission counts). PI WEB consumes this as the operator surface;
-Pi Engineering remains the orchestration authority.
+JSON contract of projects, runs, workers and events. Its `missions` list is
+always empty; the field stays because clients read it.
 
 ## Extension surface
 

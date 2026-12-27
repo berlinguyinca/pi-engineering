@@ -17,8 +17,8 @@
  * mission, never to corruption.
  */
 
+import type { Mission } from "../../missions/types.ts";
 import { MissionStore } from "../../orchestration/missionStore.ts";
-import type { Mission } from "../../orchestration/types.ts";
 import { JsonlEventStore } from "../../platform/eventstore/jsonl.ts";
 import { readOrchestrationEvents } from "./missionHandover.ts";
 

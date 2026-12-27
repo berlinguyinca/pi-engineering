@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { compactLeaseEvents, leaseCompactionHooks } from "../../src/orchestration/leaseCompaction.ts";
-import { runMissionsCommand } from "../../src/orchestration/missionCancelCli.ts";
 import { MissionStore } from "../../src/orchestration/missionStore.ts";
 import { MissionOwnership } from "../../src/orchestration/ownership.ts";
 import { ExclusiveFileLock } from "../../src/platform/eventstore/fileLock.ts";
@@ -99,22 +98,6 @@ describe("lease event compaction", () => {
     const report = await compactLeaseEvents(file, { apply: true });
     assert.equal(report.applied, true);
     assert.match(await readFile(file, "utf8"), /\{not json/);
-  });
-
-  it("is exposed as `missions compact-leases` and does not write without --apply", async () => {
-    const { file } = await churnedLog(2);
-    const original = await readFile(file, "utf8");
-    let out = "";
-    const code = await runMissionsCommand(["compact-leases", "--file", file], {
-      write: (text) => {
-        out += text;
-      },
-    });
-    assert.equal(code, 0);
-    assert.match(out, /Would compact/);
-    assert.equal(await readFile(file, "utf8"), original);
-    const missing = await runMissionsCommand(["compact-leases"], { error: () => undefined });
-    assert.equal(missing, 2);
   });
 });
 

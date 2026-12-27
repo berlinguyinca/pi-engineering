@@ -3,7 +3,7 @@ import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { runMissionsCommand } from "../../src/orchestration/missionCancelCli.ts";
+import { runMissionsCommand } from "../../src/missions/cli.ts";
 import { oldMission, writeOldMissions } from "../support/oldMissions.ts";
 
 async function run(...args: string[]) {
@@ -32,27 +32,29 @@ async function withDir(body: (dir: string) => Promise<void>): Promise<void> {
 describe("pi-engineering missions", () => {
   it("lists the missions of a store, filtered, without changing it", async () => {
     await withDir(async (dir) => {
-      await writeOldMissions(dir, (store) => {
+      await writeOldMissions(dir, (log) => {
         for (const [id, repoId] of [
           ["MSN-a", "repo-a"],
           ["MSN-b", "repo-b"],
           ["MSN-done", "repo-a"],
         ] as const) {
-          oldMission(store, "/repo", `title ${id}`, { mission_id: id });
-          store.bindWorkspaceManifest({
-            manifestId: `WM-${id}`,
-            missionId: id,
-            generation: 1,
-            authorizedRoots: [{ canonicalPath: "/repo", source: "launch_cwd", access: "write" }],
-            repositories: [
-              { repoId, canonicalRoot: "/repo", baseRef: "base", baseSha: "base", writableDomains: ["**"] },
-            ],
-            dependencyEdges: [],
-            hash: `manifest-${id}`,
-            createdAt: "2026-10-07T00:00:00.000Z",
+          oldMission(log, "/repo", `title ${id}`, { mission_id: id });
+          log.event("workspace.authorized", {
+            manifest: {
+              manifestId: `WM-${id}`,
+              missionId: id,
+              generation: 1,
+              authorizedRoots: [{ canonicalPath: "/repo", source: "launch_cwd", access: "write" }],
+              repositories: [
+                { repoId, canonicalRoot: "/repo", baseRef: "base", baseSha: "base", writableDomains: ["**"] },
+              ],
+              dependencyEdges: [],
+              hash: `manifest-${id}`,
+              createdAt: "2026-10-07T00:00:00.000Z",
+            },
           });
         }
-        store.transitionMission("MSN-done", "CANCELED");
+        log.status("MSN-done", "CANCELED");
       });
       const dirPath = join(dir, ".pi-eng");
       const file = join(dirPath, "orchestration.jsonl");
@@ -72,7 +74,7 @@ describe("pi-engineering missions", () => {
 
   it("has no cancel command", async () => {
     await withDir(async (dir) => {
-      await writeOldMissions(dir, (store) => oldMission(store, dir, "still open", { mission_id: "MSN-a" }));
+      await writeOldMissions(dir, (log) => oldMission(log, dir, "still open", { mission_id: "MSN-a" }));
       const file = join(dir, ".pi-eng", "orchestration.jsonl");
       const before = await readFile(file, "utf8");
       const result = await run("cancel", "--store", file, "--mission", "MSN-a", "--yes");

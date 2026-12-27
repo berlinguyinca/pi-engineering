@@ -102,12 +102,6 @@ import {
   readCheckOnStart,
   readSyncSourceSetting,
 } from "../src/models/syncSource.ts";
-import {
-  buildModelErrorRollups,
-  explainMission,
-  formatMissionWhy,
-  formatModelErrors,
-} from "../src/orchestration/missionWhy.ts";
 import { PanelState } from "../src/panel/PanelState.ts";
 import { LedgerFeeder } from "../src/panel/feeders/LedgerFeeder.ts";
 import { DEFAULT_WORKSPACE_TTL_MS, WorkspaceFeeder } from "../src/panel/feeders/WorkspaceFeeder.ts";

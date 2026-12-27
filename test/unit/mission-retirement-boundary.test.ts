@@ -10,23 +10,13 @@ import test from "node:test";
  * shorter: do not add to it. Delete an entry once its file no longer imports the engine.
  */
 const REMAINING_DEPENDANTS = [
-  "extensions/index.ts",
-  "scripts/pi-engineering.ts",
   "scripts/retirement-baseline-legacy.ts",
-  "src/git/worktreeOrphans.ts",
   "src/index.ts",
-  "src/platform/ControlPlane.ts",
-  "src/platform/index.ts",
   "src/runtime/EngineeringRuntime.ts",
   "src/runtime/continuityWiring.ts",
   "src/runtime/host/durableMissionLookup.ts",
-  "src/runtime/host/handoffResume.ts",
-  "src/runtime/host/missionHandover.ts",
-  "src/runtime/isolation/leaseReconcile.ts",
-  "src/runtime/janitor.ts",
   "src/runtime/maintenanceModel.ts",
   "src/runtime/operatorModelPin.ts",
-  "src/work/legacyMissionAdapter.ts",
 ];
 
 const ROOT = resolve(import.meta.dirname, "../..");
