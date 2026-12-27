@@ -39,6 +39,7 @@ import {
   isPauseAbort,
 } from "../runtime/interrupt.ts";
 import { describeOperatorPause } from "../runtime/operatorModelPin.ts";
+import type { SweepRecord } from "../verify/referenceSweep.ts";
 import type { WorkerActivity } from "../workers/WorkerExecutor.ts";
 import {
   AWAITING_MODEL_RESPONSE_SUMMARY,
@@ -100,7 +101,6 @@ import {
   replacementTaskFingerprintSpec,
 } from "./recovery.ts";
 import { recordSchedulerStatus } from "./recoveryNotice.ts";
-import type { SweepRecord } from "./referenceSweep.ts";
 import { enterRepairing } from "./repairEntry.ts";
 import { buildReviewContext } from "./reviewContext.ts";
 import { recordGateVerdict, recordRepairRound, recordReviewSettlement } from "./reviewRepairNotice.ts";

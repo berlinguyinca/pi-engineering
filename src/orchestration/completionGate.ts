@@ -1,9 +1,9 @@
 import type { NestedRepoPublication } from "../git/GitRepo.ts";
+import { type SweepRecord, referenceSweepBlockers } from "../verify/referenceSweep.ts";
 import { evidenceIdentitiesEqual, hashCandidateEvidenceIdentity, taskCoverageFingerprint } from "./evidence.ts";
 import type { MissionStore } from "./missionStore.ts";
 import { hasAcceptableNestedPublication } from "./nestedPublicationGate.ts";
 import { alreadySatisfiedClause, latestAlreadySatisfied, taskFailureReason } from "./recovery.ts";
-import { type SweepRecord, referenceSweepBlockers } from "./referenceSweep.ts";
 import { noTargetsTestRequirement } from "./testRequirement.ts";
 import type { AlreadySatisfied, CandidateRevision, CompletionVerdict, Mission, RequiredGate } from "./types.ts";
 

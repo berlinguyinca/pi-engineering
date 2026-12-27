@@ -195,6 +195,11 @@ describe("standalone: nothing loads or touches disk without autospec config", ()
       entry,
       /if \(argv\.includes\("--from-autospec"\)\)[\s\S]*await import\("\.\.\/integrations\/autospec\/planCli\.ts"\)/,
     );
+    const checks = readFileSync(join(SRC, "verify/completionChecks.ts"), "utf8");
+    assert.match(
+      checks,
+      /await autospecConfigured\(git\.root[\s\S]*await import\("\.\.\/integrations\/autospec\/provider\.ts"\)/,
+    );
     const harness = readFileSync(join(SRC, "lifecycle/harness.ts"), "utf8");
     assert.match(
       harness,

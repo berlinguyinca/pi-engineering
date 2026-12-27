@@ -13,13 +13,13 @@ import { describe, it } from "node:test";
 import type { Evidence } from "../../src/core/types.ts";
 import { CompletionGate } from "../../src/orchestration/completionGate.ts";
 import { MissionStore } from "../../src/orchestration/missionStore.ts";
+import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
 import {
   type SweepRecord,
   droppedIdentifier,
   referenceSweepBlockers,
   userFacingHits,
-} from "../../src/orchestration/referenceSweep.ts";
-import { JsonlEventStore } from "../../src/platform/eventstore/jsonl.ts";
+} from "../../src/verify/referenceSweep.ts";
 
 const DECISION = "drop `room join`, it duplicates `herdr join`";
 

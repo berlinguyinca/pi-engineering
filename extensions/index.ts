@@ -2909,6 +2909,7 @@ ${RECOVERY_PROMPT}`;
         report.review_summary ? `Review: ${report.review_summary.slice(0, 300)}` : "Review: none",
         `Incumbent: ${report.incumbent_candidate?.id ?? "none"} (outcome: ${report.outcome}, ${report.rounds} round(s))`,
         ...(report.paused_reason ? [`${report.paused_reason}. Nothing was promoted; run it again later.`] : []),
+        ...(report.refused_reason ? [`Not merged, ${report.refused_reason}`] : []),
         `Evidence: ${report.evidence_ids.join(", ") || "none"}`,
       ];
       ctx.ui.notify(lines.join("\n"), report.outcome === "promoted" ? "info" : "error");
@@ -2942,6 +2943,7 @@ ${RECOVERY_PROMPT}`;
         `Work item ${report.work_item.id} [${report.work_item.status}] risk=${report.risk}`,
         `Candidates: ${report.entries.map((e) => `${e.candidate.id}:${e.outcome.passed ? "pass" : "FAIL"}(${e.findings.length})`).join(" ")}`,
         `Winner: ${winner?.candidate.id ?? "none"} (outcome: ${report.outcome})`,
+        ...(report.refused_reason ? [`Not merged, ${report.refused_reason}`] : []),
         `Evidence: ${report.evidence_ids.join(", ") || "none"}`,
       ];
       ctx.ui.notify(lines.join("\n"), report.outcome === "promoted" ? "info" : "error");

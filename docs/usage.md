@@ -1003,9 +1003,9 @@ autospec:
   malformed or incomplete reports are "not run" / unavailable, never a pass. `vlm` and `review`
   rules are an advisory checklist.
   With `require_for_ui: true` the interactive completion gate blocks a UI change without valid
-  evidence, **and so does the orchestrated-mission completion gate**: it evaluates the candidate commit
-  (`CandidateEvidenceIdentity.candidateSha`) against the changed UI paths, synchronously, from a
-  committed report. A mission with several repository candidates is blocked rather than skipped.
+  evidence, **and `/engineer`, `/execute` and `/tournament` do not merge one either**: they check the
+  candidate's branch against the changed UI paths, from a committed report. The refusal goes back to the
+  implementer for the next round, and the final report says why nothing was merged.
   Without `require_for_ui` the item is shown but never blocks. A malformed `engineering.yaml` (either layer)
   counts as configured and blocks; it never silently switches the gate off. `ui_paths` are case-insensitive
   anchored globs (`*` within a segment, `**` across; `dir/**` also matches `dir` itself; `? [ ] { }` are
@@ -1946,6 +1946,18 @@ trust level, because a number the caller asserts is not a measurement. Trust is
 always `observed`: the runtime did not run the command, so the record is attested
 output a reviewer can re-run, not proof of execution. Cite the id in `ledger_claim`
 and the claim reports how it is backed (`backedBy`).
+
+### Decisions that drop a name
+
+When a worker records a decision that drops or renames something users type or read
+(for example ``drop `room join`, it duplicates `herdr join` ``), `/engineer`, `/execute`
+and `/tournament` merge nothing until a search for the old name is attached to that
+decision and shows no hit in documents, configuration or quoted text. Hits in comments
+and plain code do not count. Record the search with `ledger_evidence`, kind `references`,
+`entity` set to the decision id, and the output of `grep -rFn`. If the search finds
+nothing, record `0 hits`, because empty output is refused. The implementer gets these
+steps as feedback for its next round. After the last round the work fails and the report
+says why. This check is always on, and work without such a decision is not affected.
 
 ## Risk-aware legacy verification and review
 

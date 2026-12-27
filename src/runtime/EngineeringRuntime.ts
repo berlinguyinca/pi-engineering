@@ -41,6 +41,7 @@ import { Scheduler } from "../sched/Scheduler.ts";
 import { emitTelemetry } from "../telemetry/sink.ts";
 import { buildCoreTools, hasRecordedEvidence } from "../tools/coreTools.ts";
 import { CommandVerifier, type VerificationProvider, type VerifyOutcome } from "../verify/Verifier.ts";
+import { completionBlockers } from "../verify/completionChecks.ts";
 import { TestQuarantine } from "../verify/testQuarantine.ts";
 import { LedgerWorkProjection } from "../work/ledgerProjection.ts";
 import { TaskLineageProjector } from "../work/taskLineage.ts";
@@ -92,6 +93,8 @@ export interface EngineerReport {
   outcome: "promoted" | "failed" | "blocked" | "stopped" | "paused";
   /** Why the run paused, when it did. */
   paused_reason?: string;
+  /** Why the last candidate was verified and reviewed but still not merged. */
+  refused_reason?: string;
   /** Aggregate context/autonomy telemetry for the run (spec §41). */
   telemetry: Telemetry;
 }
@@ -248,6 +251,8 @@ export interface TournamentReport {
   incumbent_candidate: Candidate | null;
   evidence_ids: string[];
   outcome: "promoted" | "failed" | "blocked";
+  /** Why the winner was verified and reviewed but still not merged. */
+  refused_reason?: string;
   telemetry: Telemetry;
 }
 
@@ -1363,6 +1368,19 @@ Use repo_search, symbol, ledger_read, and artifact_read. Do not edit files.`;
       .catch(() => {});
   }
 
+  /** Why a verified, reviewed candidate may still not be merged. `ownDecisions` are the ones this runtime wrote. */
+  private async completionBlockers(candidate: Candidate, ownDecisions: ReadonlySet<string>): Promise<string[]> {
+    if (!this.git) return [];
+    return completionBlockers({
+      ledger: this.ledger,
+      artifacts: this.artifacts,
+      git: this.git,
+      candidate,
+      agentDir: this.agentDir,
+      ignoreDecisions: ownDecisions,
+    });
+  }
+
   private async createCandidateWorktree(
     wi: WorkItem,
     parentId: string | null,
@@ -1958,6 +1976,7 @@ Return details.winner_candidate_id set to "${a.id}" or "${b.id}" for your pick.`
     // Score per the selected deterministic winner-selection strategy.
     survivors.sort((a, b) => selectionCompare(a, b, strategy));
 
+    const ownDecisions = new Set<string>();
     // Optional clean-room challenger pass across the top finalists (spec §12.2,
     // §19.3). The challenger independently inspects the leading finalists' diffs
     // and may promote the runner-up if the leader's approach is judged worse.
@@ -1973,13 +1992,14 @@ Return details.winner_candidate_id set to "${a.id}" or "${b.id}" for your pick.`
       if (verdict && verdict.winnerCandidateId === runner.candidate.id) {
         survivors[0] = runner;
         survivors[1] = lead;
-        await this.ledger.recordEntity(
+        const selection = await this.ledger.recordEntity(
           "decision",
           `challenger selected ${runner.candidate.id} over ${lead.candidate.id} as tournament winner: ${verdict.summary.slice(0, 200)}`,
           "accepted",
           this.actor(newRunId(), "clean-room-challenger"),
           wi.id,
         );
+        ownDecisions.add(selection.id);
       }
     }
     // Reject survivors whose review never completed (they lost to the winner or
@@ -2009,9 +2029,13 @@ Return details.winner_candidate_id set to "${a.id}" or "${b.id}" for your pick.`
 
     // Phase C: promote the winner via controlled merge. Serialized against other
     // repo-mutating git operations (parallel DAG / tournaments).
-    const merge = this.git
-      ? await this.withGitLock(() => this.git!.mergeBranch(winner.candidate.branch))
-      : { merged: true, conflict: false, reason: null };
+    const refused = await this.completionBlockers(winner.candidate, ownDecisions);
+    const merge =
+      refused.length > 0
+        ? { merged: false, conflict: false, reason: `not complete: ${refused.join("; ")}` }
+        : this.git
+          ? await this.withGitLock(() => this.git!.mergeBranch(winner.candidate.branch))
+          : { merged: true, conflict: false, reason: null };
     let outcome: TournamentReport["outcome"] = "failed";
     let incumbent: Candidate | null = null;
     if (merge.merged) {
@@ -2038,6 +2062,7 @@ Return details.winner_candidate_id set to "${a.id}" or "${b.id}" for your pick.`
       incumbent_candidate: incumbent,
       evidence_ids: evidenceIds,
       outcome,
+      ...(refused.length > 0 ? { refused_reason: `not complete: ${refused.join("; ")}` } : {}),
       telemetry: this.telemetry,
     };
   }
@@ -2393,7 +2418,7 @@ Goal: "${goal}"`;
         this.taskLineage?.scheduleSync();
         failedSet.add(t.id);
         failed.push(t.id);
-        summaries.push(`${t.id} failed (${report.outcome})`);
+        summaries.push(`${t.id} failed (${report.refused_reason ?? report.outcome})`);
       }
     };
 
@@ -2550,17 +2575,19 @@ Goal: "${goal}"`;
     // anchoring and protect against a consensus built on a bad premise. The
     // independent assessment is recorded as a ledger decision.
     let challengeSummary: string | null = null;
+    const ownDecisions = new Set<string>();
     if ((risk === "high" || risk === "critical") && this.broker) {
       const chal = await this.challenge(wi, goal, contextText);
       if (chal) {
         challengeSummary = chal.summary;
-        await this.ledger.recordEntity(
+        const assessment = await this.ledger.recordEntity(
           "decision",
           `clean-room challenge: ${chal.assessment}`,
           "open",
           this.actor(newRunId(), "clean-room-challenger"),
           wi.id,
         );
+        ownDecisions.add(assessment.id);
       }
     }
 
@@ -2572,6 +2599,7 @@ Goal: "${goal}"`;
     const evidenceIds: string[] = [];
     let rounds = 0;
     let feedback = "";
+    let refusedReason: string | undefined;
 
     // An outage says nothing about the candidate, so it must not use up a round or fail the work.
     const pause = async (outage: WorkOutage, candidate: Candidate): Promise<EngineerReport> => {
@@ -2597,6 +2625,7 @@ Goal: "${goal}"`;
 
     for (let round = 0; round < maxRounds; round++) {
       rounds = round + 1;
+      refusedReason = undefined;
       const { candidate, worktreePath } = await this.createCandidateWorktree(
         wi,
         parentId,
@@ -2652,6 +2681,17 @@ Risk level: ${risk}. Make the smallest coherent change. Use the provided context
       const findings = materialFindings(this.ledger, candidate.id);
 
       if (reviewCompleted && findings.length === 0) {
+        const refused = await this.completionBlockers(candidate, ownDecisions);
+        if (refused.length > 0) {
+          const reason = `not complete: ${refused.join("; ")}`;
+          await this.ledger.rejectCandidate(candidate.id, wi.id, reason, this.actor(newRunId(), "reviewer"));
+          await this.releaseCandidate(candidate, wi);
+          feedback = `${diffBlock(candidate.diff)}\nReviewed and correct, but it may not be merged yet:\n${refused.map((r) => `- ${r}`).join("\n")}`;
+          refusedReason = reason;
+          if (round === maxRounds - 1) break;
+          parentId = candidate.id;
+          continue;
+        }
         // Controlled, evidence-gated promotion (INV-003, INV-005): merge the
         // verified candidate into the incumbent branch, then record it. The merge
         // is serialized through the git lock so parallel DAG legs cannot race it.
@@ -2721,6 +2761,7 @@ Risk level: ${risk}. Make the smallest coherent change. Use the provided context
       evidence_ids: evidenceIds,
       rounds,
       outcome: incumbent ? "promoted" : "failed",
+      ...(refusedReason ? { refused_reason: refusedReason } : {}),
       telemetry: this.telemetry,
     };
   }
