@@ -75,8 +75,15 @@ describe("HerdrPlannotatorTransport", () => {
     assert.equal(seen.text, text);
     assert.equal(seen.digest, digest, "the bridge would hash the same bytes Pi digested");
     assert.equal(seen.mode, 0o600);
-    assert.deepEqual(seen.argv.slice(0, 1), ["plan"]);
-    assert.ok(seen.argv.includes("http://cp.invalid"));
+    assert.deepEqual(seen.argv, [
+      "plan",
+      "--plan-file",
+      seen.argv[2],
+      "--title",
+      "Plan M1 revision 2",
+      "--control-plane",
+      "http://cp.invalid",
+    ]);
     assert.ok(!seen.argv.some((a: string) => a.includes("pwned")), "plan text is never in argv");
     assert.deepEqual(seen.gitEnv, []);
   });
