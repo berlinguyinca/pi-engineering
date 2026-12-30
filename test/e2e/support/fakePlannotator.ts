@@ -3,7 +3,7 @@ import { join } from "node:path";
 /**
  * FAKE - test shim. A stand-in for `herdr-plannotator` (the real one needs a browser UI and a human), written as a
  * shell script so Pi's REAL HerdrPlannotatorTransport spawns it exactly as it would the real bridge:
- *   fake plan --plan-file <file> --mission-id <id> --title <t>
+ *   fake plan --plan-file <file> --title <t>
  * It prints the bridge's JSON result. Behaviour is chosen by the first line of the `mode` file next to the script:
  *   approve | approve-wrong-digest | annotate | deny | dismiss | crash | garbage
  * Every invocation appends the plan-file sha256 to `calls.log`, so tests can prove what was reviewed.

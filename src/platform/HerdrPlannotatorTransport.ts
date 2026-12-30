@@ -165,8 +165,6 @@ export function createHerdrPlannotatorTransport(config: HerdrPlannotatorConfig =
           "plan",
           "--plan-file",
           planFile,
-          "--mission-id",
-          plan.runId,
           "--title",
           `Plan ${plan.runId} revision ${plan.revision ?? 1}`,
           ...(config.args ?? []),
