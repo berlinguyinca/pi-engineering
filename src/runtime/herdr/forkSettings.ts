@@ -16,7 +16,7 @@
  *       github: { hosts: [github.com], default_repo: owner/name, gh_path: gh }
  */
 import { join } from "node:path";
-import { readYaml } from "../../lifecycle/policy.ts";
+import { readYaml, unreadableReason } from "../../lifecycle/policy.ts";
 import { DEFAULT_FORK_LIMITS, type ForkLimits } from "./forks.ts";
 
 export interface ForkSettings {
@@ -51,7 +51,7 @@ export async function loadForkSettings(agentDir: string): Promise<ForkSettings> 
   try {
     raw = (await readYaml(join(agentDir, "engineering.yaml"))).raw;
   } catch (err) {
-    return off(`engineering.yaml unreadable (${(err as Error).message})`);
+    return off(`engineering.yaml unreadable (${unreadableReason(err)})`);
   }
   const block = isPlain(raw) ? raw.forks : undefined;
   if (block === undefined) return base;
