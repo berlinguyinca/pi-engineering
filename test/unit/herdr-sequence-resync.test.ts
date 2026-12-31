@@ -83,9 +83,9 @@ function toyServer(
 
 const draft = (n: number) => ({
   occurred_at: new Date(),
-  entity_type: "mission",
-  entity_id: "m1",
-  event_type: "mission.started",
+  entity_type: "session",
+  entity_id: "s1",
+  event_type: "session.updated",
   payload: { n },
 });
 

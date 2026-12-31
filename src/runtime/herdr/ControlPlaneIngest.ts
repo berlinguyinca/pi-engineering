@@ -2,9 +2,12 @@
  * ControlPlaneIngest — non-blocking lifecycle reporter to the HerdR Dev Fabric
  * control plane (the Python control-plane stack served on `dev.lan`).
  *
- * This is the Phase 2 emitter. It POSTs host / mission / session lifecycle
+ * This is the Phase 2 emitter. It POSTs host / session lifecycle
  * events to the control plane's `POST /api/v1/ingest` endpoint so the operator
  * dashboard tracks ~30 agents across hosts without custom per-host reporters.
+ *
+ * The control plane has no missions: nothing here reports one, and no session, host or inspector event carries a
+ * mission id. (The lineage events are a separate contract; see lineage.ts.)
  *
  * Hard invariants:
  *  - BEST-EFFORT and NON-BLOCKING: a failure to reach the control plane must
@@ -17,7 +20,6 @@
  *
  * Entity mapping (agreed with the operator):
  *  - host    = the machine running agents  (host.registered / host.heartbeat)
- *  - mission = a pi-engineering mission    (mission.started, once per id)
  *  - session = an individual agent worker  (session.started / updated / terminated)
  */
 
@@ -36,8 +38,6 @@ export interface ControlPlaneIngestOptions {
   url: string;
   /** Host identity. Defaults to `os.hostname()` for hostId/hostName. */
   host?: { hostId?: string; hostName?: string; tailnetIp?: string };
-  /** Default mission for sessions that don't carry an explicit missionId. */
-  defaultMissionId?: string;
   /** Injectable fetch for tests (defaults to globalThis.fetch). */
   fetch?: typeof globalThis.fetch;
   /** Per-request timeout in ms (default 1500). */
@@ -56,9 +56,8 @@ export interface ControlPlaneIngestOptions {
   /** Injectable clock (ms) for tests. */
   now?: () => number;
   /**
-   * Default room / workspace / agent-instance ids (the YAML `herdr:` block). Session and mission bindings made on
-   * {@link ControlPlaneIngest.scopes} override them per event; one Pi attached to several rooms tags each session
-   * with its own room.
+   * Default workspace / agent-instance ids (the YAML `herdr:` block). Session bindings made on
+   * {@link ControlPlaneIngest.scopes} override them per event.
    */
   defaultScope?: SessionScope;
 }
@@ -159,15 +158,13 @@ const MAX_FLUSH = 500;
 export class ControlPlaneIngest {
   readonly url: string;
   readonly host: { hostId: string; hostName: string; tailnetIp?: string };
-  readonly defaultMissionId?: string;
   enabled = true;
-  /** Per-session / per-mission room scope; see sessionScope.ts. */
+  /** Per-session scope; see sessionScope.ts. */
   readonly scopes: SessionScopeRegistry;
 
   private readonly fetchImpl: typeof globalThis.fetch;
   private readonly timeoutMs: number;
   private readonly apiKey?: string;
-  private readonly seenMissions = new Set<string>();
   private readonly envelopeStore?: EnvelopeStore;
   private flushChain: Promise<unknown> = Promise.resolve();
   private readonly now: () => number;
@@ -187,7 +184,6 @@ export class ControlPlaneIngest {
       hostName: opts.host?.hostName ?? hostId,
       tailnetIp: opts.host?.tailnetIp,
     };
-    this.defaultMissionId = opts.defaultMissionId;
     this.scopes = new SessionScopeRegistry(opts.defaultScope);
     this.fetchImpl = opts.fetch ?? globalThis.fetch.bind(globalThis);
     this.timeoutMs = opts.timeoutMs ?? 1500;
@@ -497,34 +493,15 @@ export class ControlPlaneIngest {
     });
   }
 
-  /**
-   * Report a mission once (deduped by missionId). title defaults to the id
-   * until pi-engineering provides richer mission metadata.
-   */
-  missionStarted(missionId: string, title?: string): Promise<boolean> {
-    if (this.seenMissions.has(missionId)) return Promise.resolve(true);
-    this.seenMissions.add(missionId);
-    const scope = this.scopes.resolve({ missionId });
-    return this.emit("mission", missionId, "mission.started", {
-      ...(scope.roomId ? { room_id: scope.roomId } : {}),
-      ...(scope.workspaceId ? { workspace_id: scope.workspaceId } : {}),
-      title: title ?? missionId,
-      stage: "active",
-    });
-  }
-
-  /** Report an agent/session lifecycle event, resolving its mission. */
+  /** Report an agent/session lifecycle event. */
   session(
     sessionId: string,
     eventType: "session.started" | "session.updated" | "session.terminated",
     payload: {
-      missionId?: string;
       hostId?: string;
       agentRole?: string;
       model?: string;
       status?: string;
-      /** `pane:<host>:<pane>` link to the herdr pane (see CollabLayout). */
-      instanceId?: string;
       /** Session that started this one, so the fabric view can draw the parent link. */
       parentSessionId?: string;
       name?: string;
@@ -536,29 +513,23 @@ export class ControlPlaneIngest {
       worktreeId?: string;
       commitSha?: string;
       repoUrl?: string;
-      /** Explicit scope for this event; wins over the session / mission binding and the YAML default. */
-      roomId?: string;
+      /** Explicit scope for this event; wins over the session binding and the YAML default. */
       workspaceId?: string;
-      /** The agent instance (distinct from `instanceId`, which is the pane link). */
+      /** The agent instance (one Pi process / one worker). */
       agentInstanceId?: string;
     } = {},
   ): Promise<boolean> {
-    const missionId = payload.missionId ?? this.defaultMissionId;
-    if (missionId) void this.missionStarted(missionId);
-    const scope = this.scopes.resolve(
-      { sessionId, ...(missionId ? { missionId } : {}) },
-      { roomId: payload.roomId, workspaceId: payload.workspaceId, agentInstanceId: payload.agentInstanceId },
-    );
+    const scope = this.scopes.resolve(sessionId, {
+      workspaceId: payload.workspaceId,
+      agentInstanceId: payload.agentInstanceId,
+    });
     return this.emit("session", sessionId, eventType, {
-      ...(scope.roomId ? { room_id: scope.roomId } : {}),
       ...(scope.workspaceId ? { workspace_id: scope.workspaceId } : {}),
       ...(scope.agentInstanceId ? { agent_instance_id: scope.agentInstanceId } : {}),
       host_id: payload.hostId ?? this.host.hostId,
-      mission_id: missionId ?? null,
       agent_role: payload.agentRole ?? "",
       model: payload.model ?? null,
       status: payload.status ?? null,
-      ...(payload.instanceId ? { instance_id: payload.instanceId } : {}),
       ...(payload.parentSessionId ? { parent_session_id: payload.parentSessionId } : {}),
       ...(payload.name ? { name: payload.name } : {}),
       ...(payload.paneId ? { pane_id: payload.paneId } : {}),

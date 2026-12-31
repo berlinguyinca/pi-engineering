@@ -70,7 +70,6 @@ export interface InspectorSink {
 }
 
 export interface InspectorAssociation {
-  mission_id?: string;
   handoff_id?: string;
   handoff_from?: string;
   parent_session_id?: string;

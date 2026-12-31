@@ -3,7 +3,6 @@ import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
-import { MissionAttentionReporter } from "../src/runtime/herdr/MissionAttentionReporter.ts";
 import { resolveAttentionIngest } from "../src/runtime/herdr/attentionIngest.ts";
 import { createGraphReader, formatTaskGraph } from "../src/runtime/herdr/graphClient.ts";
 import { loadHerdrConnection } from "../src/runtime/herdr/herdrConnection.ts";
@@ -2564,9 +2563,8 @@ ${RECOVERY_PROMPT}`;
   // Planner/worker execution mode (docs/specs/planner-worker-hot-model-routing.md):
   // /engineering-* commands, and the mode `/execute` consults first.
   // the global engineering.yaml `herdr:` block only (no environment variables); resolved lazily because this site is synchronous
-  const plannerAttention = resolveAttentionIngest(process.env, getAgentDir()).then((i) =>
-    i ? new MissionAttentionReporter(i) : null,
-  );
+  // Kept for its effect on the environment: it reports and scrubs the retired HERDR_* variables.
+  void resolveAttentionIngest(process.env, getAgentDir()).catch(() => {});
   const plannerWorker = registerPlannerWorker(pi, {
     host: async (ctx) => {
       const rt = await getRuntime(ctx);
@@ -2574,9 +2572,6 @@ ${RECOVERY_PROMPT}`;
         repoRoot: rt.git?.root ?? rt.cwd,
         worker: rt.worker,
         reviewPlan: (id, goal, tasks) => rt.reviewPlan(id, goal, tasks),
-        reportAttention: (snapshot: Parameters<MissionAttentionReporter["update"]>[0]) => {
-          void plannerAttention.then((r) => r?.update(snapshot)).catch(() => {});
-        },
       };
     },
     sessionGuardActive: inferweave !== null,

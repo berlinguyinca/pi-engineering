@@ -62,7 +62,7 @@ not captured. Only the last `session_start` and the latest mission association m
 `bash` commands that look like test runners (npm/pnpm/yarn test, node --test, jest, vitest, pytest, cargo
 test, go test, ...) -> `test` start/end; `model_select` -> `model` (reason `fallback` when the automatic
 fallback switch is active); `subagents:tool_call` -> `tool`/`file` with `agent_id` and `parent_agent_id: "main"`;
-`association.mission_id` is no longer set: missions are gone.
+`association` carries no mission id: the control plane has no missions.
 
 **Tests**: counts and failing names are parsed only from recognised summaries (node:test, jest, vitest,
 pytest, cargo); otherwise only start/end and the exit code are sent. Counts are never invented.

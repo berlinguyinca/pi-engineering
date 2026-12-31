@@ -4,7 +4,7 @@
  * These do not touch the stores that produce the events; they only map at the
  * contract edge. Rules shared by all adapters:
  *  - lineage / scope ids are copied ONLY from explicit typed fields or explicit
- *    payload keys (`mission_id`, `task_id`, `agent_id`, `causation_id`, ...);
+ *    payload keys (`task_id`, `agent_id`, `causation_id`, ...);
  *    nothing is parsed out of free text and nothing is guessed;
  *  - a client-side actor is never put in the trusted `actor` slot (the server
  *    owns it); it is preserved in the payload as `claimed_actor`;
@@ -46,7 +46,6 @@ export function scopeIdsFromPayload(payload: Record<string, unknown>): EnvelopeI
     "project_id",
     "room_id",
     "workspace_id",
-    "mission_id",
     "task_id",
     "agent_id",
     "agent_instance_id",
@@ -127,8 +126,6 @@ export function telemetryEventToDraft(event: TelemetryEvent, eventId?: string): 
 export interface InspectorDraftContext {
   /** The `session` entity id the feed reports under. */
   sessionId: string;
-  /** Mission from an explicit association; never inferred. */
-  missionId?: string;
   /** Timestamp used when the event has no `ts`. */
   now?: () => Date;
 }
@@ -149,7 +146,6 @@ export function inspectorEventToDraft(event: InspectorEvent, ctx: InspectorDraft
   };
   const agent = str(event.agent_id);
   if (agent) draft.agent_id = agent;
-  if (ctx.missionId) draft.mission_id = ctx.missionId;
   // Sensitive inspector data must not be widened by default.
   draft.visibility_scope = "private";
   return draft;

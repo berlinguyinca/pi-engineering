@@ -193,19 +193,19 @@ function fakeHandle() {
 test("slot: an association made before attach is applied after attach", () => {
   const slot = createInspectorSlot();
   const h = fakeHandle();
-  slot.associate({ mission_id: "m1" });
+  slot.associate({ handoff_id: "m1" });
   assert.equal(h.calls.length, 0);
   slot.set(h.handle);
-  assert.deepEqual(h.calls, [{ mission_id: "m1" }]);
+  assert.deepEqual(h.calls, [{ handoff_id: "m1" }]);
 });
 
 test("slot: a second association before attach replaces the first", () => {
   const slot = createInspectorSlot();
   const h = fakeHandle();
-  slot.associate({ mission_id: "m1" });
-  slot.associate({ mission_id: "m2" });
+  slot.associate({ handoff_id: "m1" });
+  slot.associate({ handoff_id: "m2" });
   slot.set(h.handle);
-  assert.deepEqual(h.calls, [{ mission_id: "m2" }]);
+  assert.deepEqual(h.calls, [{ handoff_id: "m2" }]);
 });
 
 test("slot: nothing pending -> no call; null handle drops silently", () => {
@@ -214,7 +214,7 @@ test("slot: nothing pending -> no call; null handle drops silently", () => {
   slot.set(h.handle);
   assert.deepEqual(h.calls, []);
   const s2 = createInspectorSlot();
-  s2.associate({ mission_id: "x" });
+  s2.associate({ handoff_id: "x" });
   s2.set(null);
 });
 
@@ -222,6 +222,6 @@ test("slot: associate after attach goes straight through", () => {
   const slot = createInspectorSlot();
   const h = fakeHandle();
   slot.set(h.handle);
-  slot.associate({ mission_id: "m3" });
-  assert.deepEqual(h.calls, [{ mission_id: "m3" }]);
+  slot.associate({ handoff_id: "m3" });
+  assert.deepEqual(h.calls, [{ handoff_id: "m3" }]);
 });

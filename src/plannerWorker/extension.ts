@@ -23,7 +23,6 @@ import { compactSessionHandoff } from "../compaction/autoTune.ts";
 import type { PlanTaskInput } from "../core/workTypes.ts";
 import { loadMissionLimits } from "../lifecycle/policy.ts";
 import { contractPlanTasks } from "../plan/sessionPlanGate.ts";
-import type { MissionAttentionSnapshot } from "../runtime/herdr/MissionAttentionReporter.ts";
 import { RuntimeSession } from "../runtime/isolation/RuntimeSession.ts";
 import { describeModelChoice, sessionModelChoice } from "../runtime/operatorModelPin.ts";
 import type { WorkerExecutor } from "../workers/WorkerExecutor.ts";
@@ -61,8 +60,6 @@ export interface PlannerWorkerHost {
   worker: WorkerExecutor;
   /** The optional `plan_review:` gate: why this exact plan may not run, or null. */
   reviewPlan?: (planId: string, goal: string, tasks: PlanTaskInput[]) => Promise<string | null>;
-  /** In-memory attention transition tracking; only terminal/stalled states publish to HerdR. */
-  reportAttention?: (snapshot: MissionAttentionSnapshot) => void;
 }
 
 export interface PlannerWorkerIntegration {
@@ -359,28 +356,13 @@ export function registerPlannerWorker(
       ...(host.reviewPlan
         ? { reviewPlan: (goal, contracts) => host.reviewPlan!(missionId, goal, contractPlanTasks(contracts)) }
         : {}),
-      onEvent: (event) => {
-        onEvent(event);
-        const stalled =
-          event.type === "stalled" ||
-          executor.liveSnapshot().activity.some((worker) => worker.ended_at === null && worker.status === "stalled");
-        attention(host, { missionId, title: missionId, state: "running", health: stalled ? "stalled" : "active" });
-      },
+      onEvent,
     });
     return executor;
   }
 
-  function attention(host: PlannerWorkerHost, snapshot: MissionAttentionSnapshot): void {
-    try {
-      host.reportAttention?.(snapshot);
-    } catch {
-      /* Observers do not control the mission. */
-    }
-  }
-
   async function report(
     ctx: ExtensionCommandContext,
-    host: PlannerWorkerHost,
     missionId: string,
     executor: PlannerWorkerExecutor,
     work: () => Promise<PlannerWorkerReport>,
@@ -389,26 +371,12 @@ export function registerPlannerWorker(
     try {
       r = await work();
     } catch (error) {
-      if (executor.hasStartedExecution)
-        attention(host, {
-          missionId,
-          title: missionId,
-          state: ctx.signal?.aborted ? "canceled" : "failed",
-          health: "failed",
-        });
       ctx.ui.notify(
         `planner-worker ${executor.hasStartedExecution ? "mission failed" : "request refused"}: ${error instanceof Error ? error.message : String(error)}`,
         "error",
       );
       return;
     }
-    attention(host, {
-      missionId,
-      title: missionId,
-      state: ctx.signal?.aborted ? "canceled" : r.status,
-      health:
-        r.status === "stalled" || r.status === "escalated" ? "stalled" : r.status === "rejected" ? "failed" : r.status,
-    });
     const passed = r.contracts.filter((c) => c.status === "passed").length;
     ctx.ui.notify(
       [
@@ -437,7 +405,7 @@ export function registerPlannerWorker(
       );
       display = startPlannerDisplay(ctx.ui, missionId, () => executor.liveSnapshot());
       try {
-        await report(ctx, selected.host, missionId, executor, () =>
+        await report(ctx, missionId, executor, () =>
           executor.run({
             mission_id: missionId,
             summary: request,
@@ -466,7 +434,7 @@ export function registerPlannerWorker(
       const executor = await executorFor(ctx, host, config, built, missionId, (event) => display?.event(event));
       display = startPlannerDisplay(ctx.ui, missionId, () => executor.liveSnapshot());
       try {
-        await report(ctx, host, missionId, executor, () => executor.resume());
+        await report(ctx, missionId, executor, () => executor.resume());
       } finally {
         display.stop();
       }

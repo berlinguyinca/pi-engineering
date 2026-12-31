@@ -368,9 +368,9 @@ test("branch association is resolved off the hot path via the injected resolver"
   await tick();
   await drain(handle);
   assert.ok(sink.kind("association").some((e) => e.branch === "feat/x" && e.worktree === "/work/repo"));
-  handle.associate({ mission_id: "M-1", handoff_id: "H-1" });
+  handle.associate({ handoff_id: "H-1" });
   await drain(handle);
-  assert.ok(sink.kind("association").some((e) => e.mission_id === "M-1" && e.handoff_id === "H-1"));
+  assert.ok(sink.kind("association").some((e) => e.handoff_id === "H-1" && !("mission_id" in e)));
 });
 
 test("messages map to message events; usage carries tokens and context from contextReading", async () => {

@@ -7,10 +7,16 @@
  */
 
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { ControlPlaneIngest } from "../../src/runtime/herdr/ControlPlaneIngest.ts";
 import { HerdrAgentRuntime } from "../../src/runtime/herdr/HerdrAgentRuntime.ts";
+import { EnvelopeStore } from "../../src/runtime/herdr/envelopeStore.ts";
 import { createAgentRuntime } from "../../src/runtime/index.ts";
 
 interface CapturedCall {
@@ -95,29 +101,67 @@ test("ControlPlaneIngest emits nothing when disabled", async () => {
   assert.equal(calls.length, 0);
 });
 
-test("session() maps agent to a session and dedupes mission emission", async () => {
-  const calls: CapturedCall[] = [];
+test("session() sends a session event and nothing about missions, over real HTTP", async (t) => {
+  const bodies: Array<CapturedCall["body"] & Record<string, unknown>> = [];
+  const server = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (chunk) => {
+      raw += chunk;
+    });
+    req.on("end", () => {
+      bodies.push(JSON.parse(raw));
+      res.end("{}");
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const dir = mkdtempSync(join(tmpdir(), "pi-no-mission-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const defaultScope = { workspaceId: "ws-1", agentInstanceId: "pi-1" };
+  for (const envelopeStore of [undefined, new EnvelopeStore({ dir })]) {
+    bodies.length = 0;
+    const ingest = new ControlPlaneIngest({
+      url,
+      host: { hostId: "bender" },
+      defaultScope,
+      ...(envelopeStore ? { envelopeStore } : {}),
+    });
+    const rt = new HerdrAgentRuntime({ cli: new FakeHerdrCli() as never, ingest });
+    const rid = await rt.create({ role: "engineer", objective: "x", missionId: "MSN-x" });
+    await rt.start(rid);
+    for (let i = 0; i < 200 && !bodies.some((b) => b.entity_type === "session"); i++) await flush();
+
+    assert.deepEqual(bodies.map((b) => b.entity_type).sort(), ["host", "session"]);
+    const session = bodies.find((b) => b.entity_type === "session")!;
+    assert.equal(session.payload.host_id, "bender");
+    assert.equal(session.payload.workspace_id, "ws-1");
+    assert.equal(session.payload.agent_instance_id, "pi-1");
+    for (const body of bodies) {
+      for (const key of ["mission_id", "room_id", "instance_id"]) {
+        assert.ok(!(key in body), `envelope ${key}`);
+        assert.ok(!(key in body.payload), `payload ${key}`);
+      }
+    }
+    assert.ok(!JSON.stringify(bodies).includes("MSN-x"));
+  }
+});
+
+test("emit() never lifts a mission_id from a payload into the envelope", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-no-mission-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const sent: Array<Record<string, unknown>> = [];
   const ingest = new ControlPlaneIngest({
     url: "http://dev.lan",
-    host: { hostId: "bender", hostName: "bender", tailnetIp: "100.104.39.6" },
-    fetch: recordingFetch(calls),
+    envelopeStore: new EnvelopeStore({ dir }),
+    fetch: (async (_u: string, init?: RequestInit) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return new Response("{}");
+    }) as typeof globalThis.fetch,
   });
-  await ingest.session("a1", "session.started", {
-    missionId: "MSN-x",
-    agentRole: "engineer",
-    model: "gpt5",
-    status: "READY",
-  });
-  await ingest.session("a2", "session.started", { missionId: "MSN-x", agentRole: "engineer", status: "READY" });
-
-  assert.equal(calls.length, 3); // mission.started + session a1 + session a2
-  const mission = calls.find((c) => c.body.event_type === "mission.started")!;
-  assert.equal(mission.body.entity_id, "MSN-x");
-  assert.equal(mission.body.payload.stage, "active");
-  const s1 = calls.find((c) => c.body.entity_id === "a1")!;
-  assert.equal(s1.body.entity_type, "session");
-  assert.equal(s1.body.payload.host_id, "bender");
-  assert.equal(s1.body.payload.mission_id, "MSN-x");
+  await ingest.emit("inspector", "s1", "inspector.batch", { mission_id: "MSN-x", events: [] });
+  assert.equal(sent.length, 1);
+  assert.ok(!("mission_id" in sent[0]!));
 });
 
 test("HerdrAgentRuntime emits host.registered on init and lifecycle session events", async () => {
@@ -141,7 +185,7 @@ test("HerdrAgentRuntime emits host.registered on init and lifecycle session even
   const sessionEvents = calls.filter((c) => c.body.entity_type === "session");
   assert.equal(sessionEvents.length, 1);
   assert.equal(sessionEvents[0]!.body.event_type, "session.started");
-  assert.equal(sessionEvents[0]!.body.payload.mission_id, "MSN-y");
+  assert.ok(!("mission_id" in sessionEvents[0]!.body.payload));
   assert.equal(sessionEvents[0]!.body.entity_id, rid);
 
   await rt.sendTask(rid, "add health endpoint");

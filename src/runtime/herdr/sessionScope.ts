@@ -1,34 +1,27 @@
 /**
- * Per-session / per-mission room scope for control-plane session events.
+ * Per-session scope for control-plane session events.
  *
- * The YAML `herdr.room_id` / `workspace_id` / `instance_id` are only the DEFAULT. One Pi can be attached to several
- * rooms at once, so a session event is tagged from the context it runs in:
+ * The YAML `herdr.workspace_id` / `instance_id` are only the DEFAULT. A session event is tagged from the context it
+ * runs in:
  *
- *   explicit (the caller passes it)  >  the session's binding  >  the mission's binding  >  the YAML default
+ *   explicit (the caller passes it)  >  the session's binding  >  the YAML default
  *
- * Fields merge one by one, so a mission bound to a room still inherits the YAML workspace.
+ * Fields merge one by one, so a session bound to an instance still inherits the YAML workspace.
  *
- * `agentInstanceId` names the agent INSTANCE (one Pi process / one worker). It is not the pane-link `instance_id`
- * (`pane:<host>:<pane>`), which names a terminal pane and keeps its meaning.
+ * `agentInstanceId` names the agent INSTANCE (one Pi process / one worker).
  *
  * Pure bookkeeping: no I/O, no timers, bounded memory. Values are claims; Herdr validates them against the caller's
  * grants. A malformed id is dropped, never repaired, so a bad binding degrades to the next layer.
  */
 
 export interface SessionScope {
-  roomId?: string;
   workspaceId?: string;
   agentInstanceId?: string;
 }
 
-export interface ResolveContext {
-  sessionId?: string;
-  missionId?: string;
-}
-
 const ID_RE = /^[A-Za-z0-9._:-]{1,128}$/;
 const MAX_BINDINGS = 1024;
-const FIELDS = ["roomId", "workspaceId", "agentInstanceId"] as const;
+const FIELDS = ["workspaceId", "agentInstanceId"] as const;
 
 /** Keep only well-formed ids. */
 export function cleanScope(scope: SessionScope | undefined): SessionScope {
@@ -61,7 +54,6 @@ class BoundedMap {
 
 export class SessionScopeRegistry {
   private defaults: SessionScope;
-  private readonly missions = new BoundedMap();
   private readonly sessions = new BoundedMap();
 
   constructor(defaults: SessionScope = {}) {
@@ -70,14 +62,6 @@ export class SessionScopeRegistry {
 
   setDefaults(defaults: SessionScope): void {
     this.defaults = cleanScope(defaults);
-  }
-
-  bindMission(missionId: string, scope: SessionScope): void {
-    this.missions.set(missionId, cleanScope(scope));
-  }
-
-  unbindMission(missionId: string): void {
-    this.missions.delete(missionId);
   }
 
   bindSession(sessionId: string, scope: SessionScope): void {
@@ -89,13 +73,8 @@ export class SessionScopeRegistry {
   }
 
   /** The scope for one event; absent fields stay absent. */
-  resolve(ctx: ResolveContext, explicit?: SessionScope): SessionScope {
-    const layers = [
-      cleanScope(explicit),
-      this.sessions.get(ctx.sessionId),
-      this.missions.get(ctx.missionId),
-      this.defaults,
-    ];
+  resolve(sessionId: string | undefined, explicit?: SessionScope): SessionScope {
+    const layers = [cleanScope(explicit), this.sessions.get(sessionId), this.defaults];
     const out: SessionScope = {};
     for (const key of FIELDS) {
       for (const layer of layers) {

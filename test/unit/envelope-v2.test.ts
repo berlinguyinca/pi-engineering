@@ -340,7 +340,7 @@ test("ingest+outbox: Herdr down -> events kept; restart replays in order with id
     [1, 2],
   );
   assert.equal(up[0]?.schema_version, 2);
-  assert.equal(up[0]?.mission_id, "m1");
+  assert.equal(up[0]?.mission_id, undefined);
   assert.match(String(up[0]?.source), /^pi-[a-z0-9-]+-[0-9a-f]{8}$/);
   assert.equal((await new EnvelopeStore({ dir, sequenceBlock: 1 }).outbox.pending()).length, 0);
   // new events continue after the replayed range
@@ -496,7 +496,7 @@ test("adapter: InspectorEvent keeps parent_agent_id as data, never as causation;
   const e = buildEnvelope(
     inspectorEventToDraft(
       { kind: "tool_call", agent_id: "a2", parent_agent_id: "a1", ts: "2026-10-22T10:00:00Z", event_id: "I-1" },
-      { sessionId: "pane-1", missionId: "M1" },
+      { sessionId: "pane-1" },
     ),
     { source: "pi", sourceSequence: 3 },
   );
@@ -504,7 +504,7 @@ test("adapter: InspectorEvent keeps parent_agent_id as data, never as causation;
   assert.equal(e.event_type, "inspector.tool_call");
   assert.equal(e.entity_id, "pane-1");
   assert.equal(e.agent_id, "a2");
-  assert.equal(e.mission_id, "M1");
+  assert.equal(e.mission_id, undefined);
   assert.equal(e.causation_id, undefined);
   assert.equal(e.payload.parent_agent_id, "a1");
   assert.equal(e.visibility_scope, "private");
