@@ -200,7 +200,7 @@ describe("attention ingest resolution", () => {
       warn: (l) => warnings.push(l),
     });
     assert.equal(viaYaml?.url, "http://127.0.0.1:9");
-    await viaYaml?.emit("mission", "m1", "mission.started", {});
+    await viaYaml?.emit("session", "s1", "session.started", {});
     assert.equal(calls[0]?.body.source, "pi");
     assert.equal(warnings.length, 1);
     const empty = await mkdtemp(join(tmpdir(), "pi-yaml-none-"));

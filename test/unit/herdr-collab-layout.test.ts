@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { herdWorkspaceLabel, paneLink, parsePaneLink, tidyAgentName } from "../../src/runtime/herdr/CollabLayout.ts";
+import { herdWorkspaceLabel, tidyAgentName } from "../../src/runtime/herdr/CollabLayout.ts";
 import { ControlPlaneIngest } from "../../src/runtime/herdr/ControlPlaneIngest.ts";
 
 test("names are tidied like the control plane does", () => {
@@ -12,15 +12,7 @@ test("names are tidied like the control plane does", () => {
   assert.equal(herdWorkspaceLabel("???"), "herd-fleet");
 });
 
-test("pane links round-trip and reject anything else", () => {
-  const link = paneLink("bender", "w2B:p1");
-  assert.equal(link, "pane:bender:w2B:p1");
-  assert.deepEqual(parsePaneLink(link as string), { hostId: "bender", paneId: "w2B:p1" });
-  assert.equal(paneLink("bender", "p 1;rm"), null);
-  assert.equal(parsePaneLink("herdr:a:b:c"), null);
-});
-
-test("session events carry the pane link, parent and name only when given", async () => {
+test("session events carry the pane id, parent and name only when given", async () => {
   const bodies: Record<string, unknown>[] = [];
   const ingest = new ControlPlaneIngest({
     url: "http://cp",
@@ -31,15 +23,14 @@ test("session events carry the pane link, parent and name only when given", asyn
     }) as typeof fetch,
   });
   await ingest.session("s1", "session.started", {
-    instanceId: "pane:bender:p1",
     parentSessionId: "s0",
     name: "worker-1",
     paneId: "w1:p1",
   });
   await ingest.session("s2", "session.started", {});
   const text = JSON.stringify(bodies);
-  assert.match(text, /"instance_id":"pane:bender:p1"/);
   assert.match(text, /"parent_session_id":"s0"/);
   assert.match(text, /"pane_id":"w1:p1"/);
-  assert.equal((text.match(/instance_id/g) ?? []).length, 1);
+  assert.equal((text.match(/"pane_id"/g) ?? []).length, 1);
+  assert.doesNotMatch(text, /"instance_id"/);
 });

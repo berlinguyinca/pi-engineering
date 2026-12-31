@@ -16,12 +16,10 @@ export function reportRuntimeFacts(
   env: NodeJS.ProcessEnv = process.env,
   intervalMs = 60_000,
 ): RuntimeReporter {
-  const missionId = env.PI_ENGINEERING_MISSION_ID?.trim() || undefined;
   const role = env.PI_ENGINEERING_ROLE?.trim() || undefined;
   const send = () =>
     void ingest
       .session(sessionId, "session.updated", {
-        ...(missionId ? { missionId } : {}),
         ...(role ? { agentRole: role } : {}),
         runtime: runtimeFacts() as unknown as Record<string, unknown>,
       })

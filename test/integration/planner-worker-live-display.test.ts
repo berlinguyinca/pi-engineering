@@ -7,11 +7,10 @@ import { plannerWorkerDir } from "../../src/plannerWorker/config.ts";
 import { registerPlannerWorker } from "../../src/plannerWorker/extension.ts";
 import { GatewayChatWorkerExecutor } from "../../src/plannerWorker/gatewayWorker.ts";
 import { acquireMissionLock } from "../../src/plannerWorker/missionLock.ts";
-import type { MissionAttentionSnapshot } from "../../src/runtime/herdr/MissionAttentionReporter.ts";
 import { makeFixtureRepo } from "../fixtures/make-fixture.ts";
 import { startGatewayServer } from "../support/gatewayServer.ts";
 
-test("planner extension continuously displays activity and routes only final/stall attention", async (t) => {
+test("planner extension continuously displays activity and notifies only of the outcome", async (t) => {
   const fixture = await makeFixtureRepo();
   t.after(fixture.cleanup);
   await mkdir(join(fixture.root, ".pi"), { recursive: true });
@@ -54,12 +53,10 @@ test("planner extension continuously displays activity and routes only final/sta
   const gateway = new GatewayChatWorkerExecutor({ baseUrl: server.baseUrl, defaultModel: "plan" });
   const widgets: Array<string[] | undefined> = [];
   const notices: string[] = [];
-  const attention: MissionAttentionSnapshot[] = [];
   let delayed = false;
   const integration = registerPlannerWorker({ registerCommand() {}, on() {} } as unknown as ExtensionAPI, {
     host: async () => ({
       repoRoot: fixture.root,
-      reportAttention: (snapshot) => attention.push(snapshot),
       worker: {
         async run(req) {
           if (!delayed) {
@@ -89,20 +86,14 @@ test("planner extension continuously displays activity and routes only final/sta
     "one-second tick refreshes a quiet model request",
   );
   assert.equal(widgets.at(-1), undefined, "display is cleared after completion");
-  assert.equal(attention.at(-1)?.state, "completed");
-  assert.ok(
-    attention.slice(0, -1).every((snapshot) => snapshot.health === "active"),
-    "routine observations remain non-notifying attention states",
-  );
-  const missionId = attention.at(-1)!.missionId;
+  const missionId = /Mission (\S+) \[completed\]/.exec(notices[0]!)![1]!;
   const stateDir = join(plannerWorkerDir(fixture.root), missionId);
-  const attentionCount = attention.length;
   await integration.resumeIfOwned(missionId, context);
-  assert.equal(attention.length, attentionCount, "already completed resume is a refusal, not a crash");
+  assert.match(notices.at(-1)!, /request refused/, "already completed resume is a refusal, not a crash");
   const lock = await acquireMissionLock(stateDir);
   try {
     await integration.resumeIfOwned(missionId, context);
-    assert.equal(attention.length, attentionCount, "live owner lock refusal must not report the mission as failed");
+    assert.match(notices.at(-1)!, /request refused/, "live owner lock refusal must not report the mission as failed");
   } finally {
     await lock.release();
   }
@@ -112,9 +103,9 @@ test("planner extension continuously displays activity and routes only final/sta
   saved.integration_branch = "nonexistent-branch";
   await writeFile(join(stateDir, "state.json"), JSON.stringify(saved));
   await integration.resumeIfOwned(missionId, context);
-  assert.equal(
-    attention.at(-1)?.state,
-    "failed",
-    "failure after taking ownership and validating resume reports a genuine crash",
+  assert.match(
+    notices.at(-1)!,
+    /mission failed/,
+    "failure after taking ownership and validating resume is a genuine crash",
   );
 });

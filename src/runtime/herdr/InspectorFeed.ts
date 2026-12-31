@@ -70,7 +70,6 @@ export interface InspectorSink {
 }
 
 export interface InspectorAssociation {
-  mission_id?: string;
   handoff_id?: string;
   handoff_from?: string;
   parent_session_id?: string;
@@ -97,7 +96,7 @@ export interface InspectorFeedOptions {
 
 export interface InspectorFeedHandle {
   readonly feed: InspectorFeed;
-  /** Report mission / handoff / PR linkage (association event). */
+  /** Report handoff / PR linkage (association event). */
   associate(a: InspectorAssociation): void;
   /** Flush now (fire-and-forget). */
   flush(): void;

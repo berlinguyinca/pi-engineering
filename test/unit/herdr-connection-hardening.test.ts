@@ -94,7 +94,7 @@ test("redirects are refused on every request that carries the key", async () => 
   const dir = await mkdtemp(join(tmpdir(), "herdr-redir-"));
 
   const ingest = createIngestFromConnection(conn, "host-1", { fetch: spy("ingest") });
-  await ingest.emit("mission", "m1", "mission.started", {});
+  await ingest.emit("session", "s1", "session.started", {});
 
   const lineage = createLineageFromConnection(conn, "host-1", { fetch: spy("lineage"), envelopeDir: join(dir, "env") });
   assert.ok(lineage);

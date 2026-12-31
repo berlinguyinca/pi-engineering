@@ -23,7 +23,7 @@ import type {
   RuntimeId,
 } from "../AgentRuntime.ts";
 import type { AgentRuntime } from "../AgentRuntime.ts";
-import { paneLink, tidyAgentName } from "./CollabLayout.ts";
+import { tidyAgentName } from "./CollabLayout.ts";
 import type { ControlPlaneIngest } from "./ControlPlaneIngest.ts";
 import { type HerdrAgent, type HerdrCli, HerdrError } from "./HerdrCli.ts";
 import { AttemptTransitions, type LineageEmitter, type LineageState } from "./lineage.ts";
@@ -434,15 +434,12 @@ export class HerdrAgentRuntime implements AgentRuntime {
     const send = async (): Promise<void> => {
       const git = await sessionGitFacts(dir).catch(() => null);
       await ingest.session(rec.worker.id, eventType, {
-        missionId: rec.worker.missionId,
         agentRole: rec.worker.role,
         model: rec.worker.model ?? undefined,
         status,
         parentSessionId: rec.request.parentRuntimeId,
         // rec.target is a workspace id after worktree provisioning; only a pane id (`w2B:p1`) is a pane
         paneId: rec.target.includes(":") ? rec.target : undefined,
-        // rec.target is a workspace id after worktree provisioning; only a pane id (`w2B:p1`) makes a pane link
-        instanceId: rec.target.includes(":") ? (paneLink(ingest.host.hostId, rec.target) ?? undefined) : undefined,
         name: tidyAgentName(`${rec.worker.role}-${rec.worker.id.slice(-6)}`) ?? undefined,
         ...(git ? { worktreeId: git.worktreeId, commitSha: git.commitSha, repoUrl: git.repoUrl } : {}),
       });

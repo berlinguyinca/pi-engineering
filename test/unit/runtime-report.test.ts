@@ -22,7 +22,7 @@ test("reportRuntimeFacts sends the runtime on the existing session record, with 
   assert.ok(n >= 2, `expected an immediate and a periodic report, got ${n}`);
   assert.equal(calls[0]?.id, "w1:p2");
   assert.equal(calls[0]?.type, "session.updated");
-  assert.equal(calls[0]?.payload.missionId, "m-1");
+  assert.equal("missionId" in (calls[0]?.payload ?? {}), false, "the control plane has no missions");
   assert.equal(calls[0]?.payload.agentRole, "reviewer");
   assert.equal((calls[0]?.payload.runtime as { runtime_kind: string }).runtime_kind, "standard-pi");
   await new Promise((res) => setTimeout(res, 40));

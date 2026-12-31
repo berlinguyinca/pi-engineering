@@ -1,6 +1,8 @@
 /**
- * The attention/status emitter, built from the global engineering.yaml `herdr:` block ONLY (operator rule: no
- * environment variables, YAML only). It is the runtime caller of `createIngestFromConnection`.
+ * The control-plane emitter built from the global engineering.yaml `herdr:` block ONLY (operator rule: no
+ * environment variables, YAML only). It is the runtime caller of `createIngestFromConnection`. Pi no longer sends
+ * anything through it (there are no mission alerts); the extension still resolves it to report and scrub the retired
+ * variables.
  *
  * Off unless the block is present in the GLOBAL file (a repository file cannot set it). The legacy variables
  * HERDR_INGEST_URL / HERDR_INGEST_API_KEY / HERDR_HOST_ID are no longer read. When any is set, Pi says so loudly
@@ -45,7 +47,7 @@ export function legacyHerdrEnvMessage(names: readonly string[], haveYaml: boolea
 }
 
 /**
- * The attention emitter, or null when the global YAML has no (valid) `herdr:` block. Never rejects.
+ * The emitter, or null when the global YAML has no (valid) `herdr:` block. Never rejects.
  * `env` is only inspected to report the retired variables (their values are never used) and then scrubbed of them.
  */
 export async function resolveAttentionIngest(
