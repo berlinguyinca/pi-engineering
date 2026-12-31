@@ -1866,8 +1866,8 @@ herdr:
   workspace_id: ws-1                        # optional
 ```
 
-An unknown key, an unsafe key file or any other invalid value turns this connection off, with a note that says why. The
-key is never logged. `HERDR_DISABLED=1` turns this connection off for one process; it does not stop the fleet file path.
+An unknown key, an unsafe key file or any other invalid value turns this connection off. A session then shows one
+warning that says why (`herdr off: ...`). The key is never logged. `HERDR_DISABLED=1` turns this connection off for one process; it does not stop the fleet file path.
 When the block does not turn lineage on, sessions still send lineage events if the fleet configuration sets both
 `lineage.enabled` and `ingest.outbox` to `true`.
 
