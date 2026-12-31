@@ -109,13 +109,11 @@ test("repo config rejects bad input with the file and key", () => {
   assert.throws(() => parseRepoConfig(["x"]), RemoteDockerConfigError);
 });
 
-test("loaders read the YAML files and report invalid YAML", async () => {
+test("loaders read the YAML files", async () => {
   const dir = await mkdtemp(join(tmpdir(), "pe-rd-config-"));
   assert.equal((await loadClustersConfig(dir, {})).defaultCluster, "whiteale");
   await writeFile(join(dir, "remote-docker.yaml"), "clusters:\n  whiteale:\n    nodelist: kvm-node-5\n");
   assert.equal((await loadClustersConfig(dir, {})).clusters.whiteale!.nodelist, "kvm-node-5");
-  await writeFile(join(dir, "remote-docker.yaml"), "clusters: [unclosed");
-  await assert.rejects(loadClustersConfig(dir, {}), /invalid YAML/);
   await mkdir(join(dir, ".pi"));
   assert.deepEqual(await loadRepoConfig(dir), { dockerfile: "Dockerfile", context: ".", buildArgs: {} });
   await writeFile(join(dir, ".pi", "remote-docker.yaml"), "test: echo hi\ncpus: 2\n");
@@ -126,4 +124,22 @@ test("loaders read the YAML files and report invalid YAML", async () => {
     test: "echo hi",
     cpus: 2,
   });
+});
+
+test("a broken file is reported without its content, which may hold a secret build arg", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pe-rd-config-"));
+  await mkdir(join(dir, ".pi"));
+  const loaders = [
+    { path: join(dir, "remote-docker.yaml"), load: () => loadClustersConfig(dir, {}) },
+    { path: join(dir, ".pi", "remote-docker.yaml"), load: () => loadRepoConfig(dir) },
+  ];
+  for (const { path, load } of loaders) {
+    for (const [line, reason] of [
+      ["TOKEN: a: hunter2", "BLOCK_AS_IMPLICIT_KEY at line 1, column 8"],
+      ["TOKEN: *hunter2", "invalid YAML"], // this error names the value itself and has no code
+    ]) {
+      await writeFile(path, `${line}\n`);
+      await assert.rejects(load(), new RemoteDockerConfigError(`${path}: unreadable: ${reason}`));
+    }
+  }
 });

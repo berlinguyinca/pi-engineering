@@ -179,3 +179,14 @@ test("schema: release-gate gate values must be 'pass'", () => {
   assert.equal(roadmap, null);
   assert.ok(issues.some((i) => i.path.includes("typecheck") && i.message.includes("'pass'")));
 });
+
+test("schema: a YAML parse error is reported without the file's content", () => {
+  for (const [line, reason] of [
+    ["token: a: hunter2", "BLOCK_AS_IMPLICIT_KEY at line 1, column 8"],
+    ["token: *hunter2", "invalid YAML"], // this error names the value itself and has no code
+  ]) {
+    const { roadmap, issues } = parseRoadmap(`${line}\n`, ALLOWED);
+    assert.equal(roadmap, null);
+    assert.deepEqual(issues, [{ path: "$", message: `YAML parse error: ${reason}` }]);
+  }
+});
