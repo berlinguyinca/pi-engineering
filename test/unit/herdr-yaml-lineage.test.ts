@@ -251,6 +251,16 @@ describe("loadSessionLineageEmitter tells the operator why the block is off", ()
     assert.deepEqual(notices, [{ level: "warning", text: "herdr off: unknown keys colour" }]);
   });
 
+  it("an unreadable file is one line with a position, never the file's content", async () => {
+    const reason = "herdr off: engineering.yaml unreadable";
+    const broken = await noticesFor("  room_id: a: hunter2\n"); // line 4: setup writes the first three
+    assert.deepEqual(broken.notices, [
+      { level: "warning", text: `${reason} (BLOCK_AS_IMPLICIT_KEY at line 4, column 12)` },
+    ]);
+    const alias = await noticesFor("  room_id: *hunter2\n"); // this error names the value in its first line
+    assert.deepEqual(alias.notices, [{ level: "warning", text: `${reason} (invalid YAML)` }]);
+  });
+
   it("a valid block says nothing, whether lineage is on or off", async () => {
     const on = await noticesFor("  lineage: true\n");
     assert.ok(on.emitter instanceof LineageEmitter);

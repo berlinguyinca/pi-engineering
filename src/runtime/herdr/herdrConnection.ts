@@ -115,6 +115,14 @@ function readKeyFile(path: string): { key: string } | { error: string } {
   return { key };
 }
 
+/** Why the file could not be read, without the parser's message: that quotes the file, which may hold a secret. */
+function unreadableReason(err: unknown): string {
+  const { code, linePos } = err as { code?: unknown; linePos?: Array<{ line: number; col: number }> };
+  if (typeof code !== "string") return "invalid YAML";
+  const at = linePos?.[0];
+  return at ? `${code} at line ${at.line}, column ${at.col}` : code;
+}
+
 /** The `herdr:` block of the global `engineering.yaml`, or null (with a note) when absent or unsafe. */
 export async function loadHerdrConnection(
   agentDir: string,
@@ -132,7 +140,7 @@ export async function loadHerdrConnection(
   try {
     raw = (await readYaml(join(agentDir, "engineering.yaml"))).raw;
   } catch (err) {
-    return { connection: null, notes: [`herdr off: engineering.yaml unreadable (${(err as Error).message})`] };
+    return { connection: null, notes: [`herdr off: engineering.yaml unreadable (${unreadableReason(err)})`] };
   }
   const block = isPlain(raw) ? raw.herdr : undefined;
   if (block === undefined) return { connection: null, notes: [] };
