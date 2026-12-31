@@ -12,6 +12,7 @@ import { loadAutoSpecConfig } from "../../src/integrations/autospec/provider.ts"
 import { loadHindsightSettings, loadPolicy } from "../../src/lifecycle/policy.ts";
 import { loadPlanReviewSettings } from "../../src/plan/planReviewConfig.ts";
 import { loadQuotaFallbackConfig, loadValidatedQuotaFallbacks } from "../../src/runtime/quotaFallbackConfig.ts";
+import { loadWorkerSkillPacksConfig } from "../../src/skillpack/workerPacks.ts";
 import { loadVisionDelegateSettings } from "../../src/visionDelegation/config.ts";
 
 type Layer = "global" | "repo";
@@ -28,6 +29,7 @@ const READERS: Array<{ name: string; layers: Layer[]; load: (d: Dirs) => unknown
   { name: "quota fallbacks", layers: ["global"], load: (d) => loadQuotaFallbackConfig(d.agentDir) },
   { name: "validated quota fallbacks", layers: ["global"], load: (d) => loadValidatedQuotaFallbacks(d.agentDir) },
   { name: "vision delegation", layers: ["global"], load: (d) => loadVisionDelegateSettings(d.agentDir) },
+  { name: "worker skill packs", layers: ["global"], load: (d) => loadWorkerSkillPacksConfig(d.cwd, d.agentDir) },
   { name: "policy", layers: ["global", "repo"], load: (d) => loadPolicy({ ...d, env: {} }) },
   { name: "memory", layers: ["global", "repo"], load: (d) => loadHindsightSettings(d.cwd, d.agentDir) },
   { name: "autospec", layers: ["global", "repo"], load: (d) => loadAutoSpecConfig(d.cwd, { ...d, env: {} }) },
