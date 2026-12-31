@@ -5,6 +5,7 @@
  * Validation is deterministic and model-free.
  */
 import { parse } from "yaml";
+import { unreadableReason } from "../lifecycle/policy.ts";
 import { GENERATED_TYPES, MANUAL_TYPES } from "./checks.ts";
 import type { EvidenceType, MilestoneDef, RoadmapDef } from "./types.ts";
 
@@ -67,7 +68,7 @@ export function parseRoadmap(
   try {
     doc = parse(yamlText);
   } catch (err) {
-    issues.push({ path: "$", message: `YAML parse error: ${err instanceof Error ? err.message : String(err)}` });
+    issues.push({ path: "$", message: `YAML parse error: ${unreadableReason(err)}` });
     return { roadmap: null, issues };
   }
   if (!isPlainObject(doc) || !isPlainObject(doc.roadmap)) {

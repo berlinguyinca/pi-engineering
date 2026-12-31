@@ -15,6 +15,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { unreadableReason } from "../lifecycle/policy.ts";
 
 export class RemoteDockerConfigError extends Error {
   constructor(message: string) {
@@ -279,7 +280,7 @@ async function readYamlFile(path: string): Promise<unknown> {
   try {
     return parseYaml(text);
   } catch (err) {
-    throw new RemoteDockerConfigError(`${path}: invalid YAML: ${(err as Error).message}`);
+    throw new RemoteDockerConfigError(`${path}: unreadable: ${unreadableReason(err)}`);
   }
 }
 
