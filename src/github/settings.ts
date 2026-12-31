@@ -15,7 +15,7 @@
  * Anything malformed or unsafe turns the layer off with a note.
  */
 import { isAbsolute, join } from "node:path";
-import { readYaml } from "../lifecycle/policy.ts";
+import { readYaml, unreadableReason } from "../lifecycle/policy.ts";
 import type { GithubConfig } from "./client.ts";
 
 export interface GithubSettings {
@@ -44,7 +44,7 @@ export async function loadGithubSettings(
   try {
     raw = (await readYaml(join(agentDir, "engineering.yaml"))).raw;
   } catch (err) {
-    return { settings: null, notes: [`github off: engineering.yaml unreadable (${(err as Error).message})`] };
+    return { settings: null, notes: [`github off: engineering.yaml unreadable (${unreadableReason(err)})`] };
   }
   const block = isPlain(raw) ? raw.github : undefined;
   if (block === undefined) return { settings: null, notes: [] };

@@ -9,7 +9,7 @@
  *     alias_preference: [qwen3.8-vision] # non-empty list of model aliases, in order of preference
  */
 import { join } from "node:path";
-import { readYaml } from "../lifecycle/policy.ts";
+import { readYaml, unreadableReason } from "../lifecycle/policy.ts";
 
 export interface VisionDelegateSettings {
   enabled: boolean;
@@ -39,7 +39,7 @@ export async function loadVisionDelegateSettings(agentDir: string): Promise<Visi
   try {
     raw = (await readYaml(join(agentDir, "engineering.yaml"))).raw;
   } catch (err) {
-    return off(`engineering.yaml unreadable (${(err as Error).message})`);
+    return off(`engineering.yaml unreadable (${unreadableReason(err)})`);
   }
   const block = isPlain(raw) ? raw.vision_delegate : undefined;
   if (block === undefined) return { ...base, aliasPreference: [...base.aliasPreference] };

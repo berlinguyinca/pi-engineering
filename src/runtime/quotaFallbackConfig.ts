@@ -11,7 +11,7 @@
  * operator's behalf.
  */
 import { join } from "node:path";
-import { readYaml } from "../lifecycle/policy.ts";
+import { readYaml, unreadableReason } from "../lifecycle/policy.ts";
 import { sameModel } from "./host/quotaResume.ts";
 
 export interface QuotaFallbackConfig {
@@ -64,7 +64,7 @@ export async function loadQuotaFallbackConfig(
   } catch (err) {
     return {
       config: EMPTY_QUOTA_FALLBACK_CONFIG,
-      notes: [`quota_fallbacks: engineering.yaml unreadable (${(err as Error).message})`],
+      notes: [`quota_fallbacks: engineering.yaml unreadable (${unreadableReason(err)})`],
     };
   }
 }
@@ -186,7 +186,7 @@ export async function loadValidatedQuotaFallbacks(
   } catch (err) {
     return {
       config: EMPTY_QUOTA_FALLBACK_CONFIG,
-      errors: [`quota_fallbacks: engineering.yaml unreadable (${(err as Error).message})`],
+      errors: [`quota_fallbacks: engineering.yaml unreadable (${unreadableReason(err)})`],
       warnings: [],
     };
   }

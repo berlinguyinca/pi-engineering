@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { normalizeAgentDir } from "../core/piAgentDir.ts";
+import { unreadableReason } from "../lifecycle/policy.ts";
 import { assertPrivateDir, defaultFirewallDir } from "../omp/firewall.ts";
 import { PACK_MANIFEST_FILE, type PackManifest, verifyPack } from "./verify.ts";
 
@@ -88,7 +89,7 @@ function workersSkillPacksOf(file: string): { present: boolean; raw?: unknown; e
       typeof workers === "object" && workers !== null ? (workers as Record<string, unknown>).skillPacks : undefined;
     return raw === undefined ? { present: false } : { present: true, raw };
   } catch (error) {
-    return { present: false, error: `unparseable: ${(error as Error).message}` };
+    return { present: false, error: `unparseable: ${unreadableReason(error)}` };
   }
 }
 
