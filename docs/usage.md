@@ -1845,6 +1845,31 @@ context only when Pi reports a window. The floor when nothing trustworthy is
 known is **128 000** tokens — never 260 000/262 144, which came from an admission
 implementation rather than from any model.
 
+### Herdr connection
+
+Pi can reach a Herdr control plane in two independent ways:
+
+- **The `herdr:` block** of the global `engineering.yaml` (`~/.pi/agent/engineering.yaml`; a repository cannot set it),
+  described here.
+- **The fleet file** `~/.config/herdr-engineering/host.json`, written by `herdr-eng fleet join`. On a joined machine Pi
+  fetches the fleet configuration from the control plane named there, and that configuration decides whether the agent
+  inspector (see [agent-inspector.md](agent-inspector.md)) and lineage events are on. It needs no `herdr:` block.
+
+```yaml
+herdr:
+  url: https://herdr.example.org            # required; http only for localhost, 127.0.0.1 or ::1
+  api_key_file: /home/me/.config/herdr/key  # optional; absolute path, one line, owned by you, mode 0600
+  instance_id: pi-laptop-1                  # optional; names this Pi when several share one key
+  lineage: true                             # optional, default false; send lineage events
+  visibility: room                          # optional; private (default), room or org
+  room_id: room-abc                         # optional; stamped on every lineage event
+  workspace_id: ws-1                        # optional
+```
+
+An unknown key, an unsafe key file or any other invalid value turns this connection off, with a note that says why. The
+key is never logged. `HERDR_DISABLED=1` turns this connection off for one process; it does not stop the fleet file path.
+When the block does not turn lineage on, sessions still send lineage events if the fleet configuration sets both
+`lineage.enabled` and `ingest.outbox` to `true`.
 
 Herdr has no missions, so Pi sends it none: lineage events carry no `mission_id` and there are no mission nodes or
 edges (a GitHub link whose subject is a mission adds the issue or PR node only). Node ids such as
@@ -2085,8 +2110,9 @@ session's `session/` directory. A result that lands after a timeout is left ther
 Each delegation emits two handoffs through the existing lineage emitter: out, id `vision-<requestId>-out`,
 cause `vision_delegate`; and back, id `vision-<requestId>-back`, cause `vision_return`. The handoff kind
 carries the outcome (`vision`, `vision_partial`, `vision_failed`, `vision_timeout`), and both carry the text
-and vision model. No image count is carried. The events reach herdr only when the `herdr:` block of the global
-`engineering.yaml` sets `lineage: true` (see "Herdr connection" above); without it nothing is sent.
+and vision model. No image count is carried. The events reach herdr when the `herdr:` block of the global
+`engineering.yaml` sets `lineage: true`, or when the fleet configuration turns lineage on (see "Herdr connection" above);
+otherwise nothing is sent.
 
 ## Worker skill packs (opt-in)
 
