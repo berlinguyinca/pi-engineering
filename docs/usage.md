@@ -1845,6 +1845,24 @@ context only when Pi reports a window. The floor when nothing trustworthy is
 known is **128 000** tokens — never 260 000/262 144, which came from an admission
 implementation rather than from any model.
 
+### Herdr connection
+
+Pi talks to a Herdr control plane only when the global `engineering.yaml` (`~/.pi/agent/engineering.yaml`; a repository
+cannot set it) has a `herdr:` block:
+
+```yaml
+herdr:
+  url: https://herdr.example.org            # required; http only for localhost, 127.0.0.1 or ::1
+  api_key_file: /home/me/.config/herdr/key  # optional; absolute path, one line, owned by you, mode 0600
+  instance_id: pi-laptop-1                  # optional; names this Pi when several share one key
+  lineage: true                             # optional, default false; send lineage events
+  visibility: room                          # optional; private (default), room or org
+  room_id: room-abc                         # optional; stamped on every lineage event
+  workspace_id: ws-1                        # optional
+```
+
+An unknown key, an unsafe key file or any other invalid value turns the connection off, with a note that says why. The
+key is never logged. `HERDR_DISABLED=1` turns the connection off for one process.
 
 Herdr has no missions, so Pi sends it none: lineage events carry no `mission_id` and there are no mission nodes or
 edges (a GitHub link whose subject is a mission adds the issue or PR node only). Node ids such as

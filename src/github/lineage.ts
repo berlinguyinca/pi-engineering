@@ -148,7 +148,6 @@ export function emitDependencyEdges(
   sink: GithubLineageSink | null | undefined,
   edges: readonly DependencyEdge[],
   refs: ReadonlyMap<string, GithubRef>,
-  scope: GithubLineageScope = {},
 ): void {
   if (!sink) return;
   for (const e of edges) {
@@ -157,14 +156,10 @@ export function emitDependencyEdges(
     // A text-declared prerequisite is an issue by the Dependencies-section contract.
     const from = a ? canonicalId({ ...a, kind: a.kind === "unknown" ? "issue" : a.kind }) : undefined;
     const to = b ? canonicalId({ ...b, kind: b.kind === "unknown" ? "issue" : b.kind }) : undefined;
-    sink.edgeAdd(
-      "dependency",
-      from,
-      to,
-      `ghd:${e.dependent}>${e.prerequisite}`,
-      { source: e.source, cross_repo: e.crossRepo },
-      scope,
-    );
+    sink.edgeAdd("dependency", from, to, `ghd:${e.dependent}>${e.prerequisite}`, {
+      source: e.source,
+      cross_repo: e.crossRepo,
+    });
   }
 }
 
@@ -202,7 +197,6 @@ export function emitCiValidation(
   pr: GithubRef,
   headSha: string,
   runs: readonly CheckRun[],
-  scope: GithubLineageScope = {},
   options: CiValidationOptions = {},
 ): void {
   const prId = canonicalId({ ...pr, kind: "pr" });
@@ -225,10 +219,9 @@ export function emitCiValidation(
         attrs: { commit: headSha },
       },
       t,
-      scope,
     );
     const counts = run.status === "pass" && (!required || required.includes(run.name));
-    if (green && counts) sink.edgeAdd("validated", ci, prId, t, { commit: headSha }, scope);
+    if (green && counts) sink.edgeAdd("validated", ci, prId, t, { commit: headSha });
   }
 }
 

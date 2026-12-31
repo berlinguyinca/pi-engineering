@@ -465,10 +465,10 @@ describe("lineage through an injected sink", () => {
       { name: "optional-lint", sha: SHA1, status: "fail" },
     ];
     const sink = new RecordingSink();
-    emitCiValidation(sink, pr, SHA1, runs, {}, { required: ["build"] });
+    emitCiValidation(sink, pr, SHA1, runs, { required: ["build"] });
     assert.equal(sink.events.filter((e) => e[1] === "validated").length, 1);
     const missing = new RecordingSink();
-    emitCiValidation(missing, pr, SHA1, runs, {}, { required: ["build", "deploy"] });
+    emitCiValidation(missing, pr, SHA1, runs, { required: ["build", "deploy"] });
     assert.equal(missing.events.filter((e) => e[1] === "validated").length, 0, "a missing required check is not green");
   });
 
@@ -476,7 +476,7 @@ describe("lineage through an injected sink", () => {
     const pr = ref("https://github.com/acme/widgets/pull/30");
     const count = (runs: CheckRun[], opts = {}) => {
       const sink = new RecordingSink();
-      emitCiValidation(sink, pr, SHA1, runs, {}, opts);
+      emitCiValidation(sink, pr, SHA1, runs, opts);
       return sink.events.filter((e) => e[0] === "edgeAdd" && e[1] === "validated").length;
     };
     const pass: CheckRun = { name: "build", sha: SHA1, status: "pass" };

@@ -283,7 +283,7 @@ export async function githubSync(deps: GithubSyncDeps): Promise<GithubSyncReport
       }
     }
     const required = deps.requiredChecks?.length ? [...deps.requiredChecks] : undefined;
-    emitCiValidation(sink, ref, head, runs, {}, required ? { required } : {});
+    emitCiValidation(sink, ref, head, runs, required ? { required } : {});
     report.ciPrs++;
 
     if (!deps.quorum) continue;
