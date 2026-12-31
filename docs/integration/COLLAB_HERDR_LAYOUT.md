@@ -7,7 +7,6 @@ reader of the dashboard sees one picture of how everything coordinates. The cont
 
 * **Layout:** workspace `herd-<prefix>`; one tab per agent, named after the agent; helpers an agent starts are
   panes split from the parent's tab, named after themselves.
-* **Link:** an agent's pane is `pane:<host>:<pane>` (`herdr:...` is the fabric session namespace, a different thing).
   The worker's session events (`session.started/updated/terminated`) carry `pane_id` (the bare pane id, only when
   the target is a pane id, never a workspace id) and, when known, `workspace_id`, `agent_instance_id`,
   `parent_session_id` and `name`. They carry no `instance_id`, `room_id` or mission id: the control plane retired

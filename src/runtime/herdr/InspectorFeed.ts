@@ -96,7 +96,7 @@ export interface InspectorFeedOptions {
 
 export interface InspectorFeedHandle {
   readonly feed: InspectorFeed;
-  /** Report mission / handoff / PR linkage (association event). */
+  /** Report handoff / PR linkage (association event). */
   associate(a: InspectorAssociation): void;
   /** Flush now (fire-and-forget). */
   flush(): void;

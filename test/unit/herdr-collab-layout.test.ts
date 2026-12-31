@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { herdWorkspaceLabel, paneLink, parsePaneLink, tidyAgentName } from "../../src/runtime/herdr/CollabLayout.ts";
+import { herdWorkspaceLabel, tidyAgentName } from "../../src/runtime/herdr/CollabLayout.ts";
 import { ControlPlaneIngest } from "../../src/runtime/herdr/ControlPlaneIngest.ts";
 
 test("names are tidied like the control plane does", () => {
@@ -10,14 +10,6 @@ test("names are tidied like the control plane does", () => {
   assert.equal(tidyAgentName("a".repeat(60))?.length, 32);
   assert.equal(herdWorkspaceLabel("Fleet 1"), "herd-fleet-1");
   assert.equal(herdWorkspaceLabel("???"), "herd-fleet");
-});
-
-test("pane links round-trip and reject anything else", () => {
-  const link = paneLink("bender", "w2B:p1");
-  assert.equal(link, "pane:bender:w2B:p1");
-  assert.deepEqual(parsePaneLink(link as string), { hostId: "bender", paneId: "w2B:p1" });
-  assert.equal(paneLink("bender", "p 1;rm"), null);
-  assert.equal(parsePaneLink("herdr:a:b:c"), null);
 });
 
 test("session events carry the pane id, parent and name only when given", async () => {

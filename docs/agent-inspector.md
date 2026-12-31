@@ -38,7 +38,7 @@ A revoked host token (HTTP 401) discards the cache and disables the feed. Nothin
 
 **Attach window**: the config is loaded in the background, so events emitted before the attach completes (up to
 ~6 s worst case on a slow control plane; none when the config is cached or the control plane answers quickly) are
-not captured. Only the last `session_start` and the latest mission association made in that window are replayed.
+not captured. Only the last `session_start` and the latest association made in that window are replayed.
 
 **Bounds and overhead**
 

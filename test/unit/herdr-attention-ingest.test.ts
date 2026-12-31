@@ -100,7 +100,7 @@ describe("attention ingest (YAML only)", () => {
     );
     assert.equal(ingest?.url, "http://127.0.0.1:9");
     assert.equal(ingest?.host.hostId, "pi-laptop-1");
-    await ingest?.emit("mission", "m1", "mission.started", {});
+    await ingest?.emit("session", "s1", "session.started", {});
     assert.equal(calls[0]?.url.startsWith("http://127.0.0.1:9"), true);
     assert.equal(calls[0]?.headers.get("x-api-key"), FAKE_KEY);
   });

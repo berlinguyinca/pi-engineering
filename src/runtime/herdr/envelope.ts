@@ -45,7 +45,7 @@ export interface EnvelopeIds {
   mission_id?: string;
   task_id?: string;
   agent_id?: string;
-  /** The agent INSTANCE (a Pi process / worker); not the pane-link `instance_id`. */
+  /** The agent INSTANCE (a Pi process / worker). */
   agent_instance_id?: string;
 }
 
