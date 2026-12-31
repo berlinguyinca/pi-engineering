@@ -121,7 +121,7 @@ import { EngineeringRuntime } from "../src/runtime/EngineeringRuntime.ts";
 import { RealHerdrCli } from "../src/runtime/herdr/HerdrCli.ts";
 import { attachInspectorWhenReady, createInspectorSlot } from "../src/runtime/herdr/attachInspector.ts";
 import type { LineageEmitter } from "../src/runtime/herdr/lineage.ts";
-import { loadLineageEmitter } from "../src/runtime/herdr/lineageConfig.ts";
+import { loadSessionLineageEmitter } from "../src/runtime/herdr/lineageConfig.ts";
 import { getHostMaintenance } from "../src/runtime/host/maintenance.ts";
 import { gitRunner } from "../src/runtime/host/sourceWatch.ts";
 import { sessionBindingInfo } from "../src/runtime/isolation/RuntimeBinding.ts";
@@ -386,12 +386,13 @@ export async function settleWorkspaceActivity(): Promise<void> {
  * stale in-memory ledger over the same shared `.pi-eng/ledger.jsonl` file.
  */
 /**
- * The lineage emitter, built once per process from the central fleet config.
- * Null (and free) unless `lineage.enabled` and `ingest.outbox` are both true there.
+ * The lineage emitter, built once per process: from the global engineering.yaml `herdr:` block when it turns lineage
+ * on, else from the central fleet config when `lineage.enabled` and `ingest.outbox` are both true there, else null.
+ * A refused `herdr:` block is reported to the session by that one build.
  */
 let lineageEmitterOnce: Promise<LineageEmitter | null> | undefined;
 function lineageEmitter(): Promise<LineageEmitter | null> {
-  lineageEmitterOnce ??= loadLineageEmitter();
+  lineageEmitterOnce ??= loadSessionLineageEmitter();
   return lineageEmitterOnce;
 }
 

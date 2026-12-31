@@ -15,7 +15,11 @@ import {
   resetRetiredHerdrKeyWarnings,
 } from "../../src/runtime/herdr/herdrConnection.ts";
 import { LineageEmitter } from "../../src/runtime/herdr/lineage.ts";
-import { createLineageFromConnection, loadLineageEmitter } from "../../src/runtime/herdr/lineageConfig.ts";
+import {
+  createLineageFromConnection,
+  loadLineageEmitter,
+  loadSessionLineageEmitter,
+} from "../../src/runtime/herdr/lineageConfig.ts";
 import { setTelemetrySink } from "../../src/telemetry/sink.ts";
 
 async function setup(block: string): Promise<{ dir: string; key: string }> {
@@ -217,6 +221,64 @@ describe("loadLineageEmitter from engineering.yaml", () => {
     const em = await loadLineageEmitter({ agentDir: dir, fetch, hostConfig: { home } });
     assert.equal(em, null);
     assert.equal(calls.length, 0);
+  });
+});
+
+describe("loadSessionLineageEmitter tells the operator why the block is off", () => {
+  async function noticesFor(block: string) {
+    const { dir } = await setup(block);
+    const home = await mkdtemp(join(tmpdir(), "pi-yaml-nohome-"));
+    const state = await mkdtemp(join(tmpdir(), "pi-yaml-lineage-state-"));
+    const notices: { level: string; text: string }[] = [];
+    const restore = setTelemetrySink(({ level, text }) => notices.push({ level, text }));
+    try {
+      const { fetch } = recorder();
+      const emitter = await loadSessionLineageEmitter({
+        agentDir: dir,
+        envelopeDir: state,
+        fetch,
+        hostConfig: { home },
+      });
+      return { emitter, notices };
+    } finally {
+      restore();
+    }
+  }
+
+  it("an invalid block is one warning with the reason, and no emitter", async () => {
+    const { emitter, notices } = await noticesFor("  lineage: true\n  colour: red\n");
+    assert.equal(emitter, null);
+    assert.deepEqual(notices, [{ level: "warning", text: "herdr off: unknown keys colour" }]);
+  });
+
+  it("an unreadable file is one line with a position, never the file's content", async () => {
+    const reason = "herdr off: engineering.yaml unreadable";
+    const broken = await noticesFor("  room_id: a: hunter2\n"); // line 4: setup writes the first three
+    assert.deepEqual(broken.notices, [
+      { level: "warning", text: `${reason} (BLOCK_AS_IMPLICIT_KEY at line 4, column 12)` },
+    ]);
+    const alias = await noticesFor("  room_id: *hunter2\n"); // this error names the value in its first line
+    assert.deepEqual(alias.notices, [{ level: "warning", text: `${reason} (invalid YAML)` }]);
+  });
+
+  it("a valid block says nothing, whether lineage is on or off", async () => {
+    const on = await noticesFor("  lineage: true\n");
+    assert.ok(on.emitter instanceof LineageEmitter);
+    assert.deepEqual(on.notices, []);
+    const off = await noticesFor("  lineage: false\n");
+    assert.equal(off.emitter, null);
+    assert.deepEqual(off.notices, []);
+  });
+
+  it("HERDR_DISABLED=1 is the operator's own choice, so it is not a warning", async () => {
+    process.env.HERDR_DISABLED = "1";
+    try {
+      const { emitter, notices } = await noticesFor("  colour: red\n");
+      assert.equal(emitter, null);
+      assert.deepEqual(notices, []);
+    } finally {
+      delete process.env.HERDR_DISABLED;
+    }
   });
 });
 

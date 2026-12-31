@@ -13,6 +13,7 @@
 
 import { hostname } from "node:os";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { emitTelemetry } from "../../telemetry/sink.ts";
 import { ControlPlaneIngest } from "./ControlPlaneIngest.ts";
 import { type HostConfig, type LoadHostConfigOptions, loadHostConfig } from "./HostConfig.ts";
 import { EnvelopeStore } from "./envelopeStore.ts";
@@ -134,4 +135,21 @@ export async function loadLineageEmitter(
   } catch {
     return null;
   }
+}
+
+/**
+ * The emitter for an interactive session: loadLineageEmitter, plus a warning in the session's own notices when the
+ * `herdr:` block was refused. The loader's other lines are not problems and stay silent: "[lineage] on", and the
+ * HERDR_DISABLED note, because whoever set that variable asked for it.
+ */
+export function loadSessionLineageEmitter(
+  opts: Omit<NonNullable<Parameters<typeof loadLineageEmitter>[0]>, "log"> = {},
+): Promise<LineageEmitter | null> {
+  const disabled = process.env.HERDR_DISABLED === "1";
+  return loadLineageEmitter({
+    ...opts,
+    log: (line) => {
+      if (!disabled && line.startsWith("herdr off:")) emitTelemetry({ level: "warning", key: "herdr-off", text: line });
+    },
+  });
 }
