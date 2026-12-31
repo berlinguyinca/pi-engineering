@@ -15,7 +15,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, sep } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { readYaml } from "../../lifecycle/policy.ts";
+import { readYaml, unreadableReason } from "../../lifecycle/policy.ts";
 import type { GateItem } from "../../lifecycle/types.ts";
 import { type AutoSpecConfig, type AutoSpecConfigResult, type AutoSpecLayer, mergeAutoSpecLayers } from "./config.ts";
 import {
@@ -68,7 +68,7 @@ export async function loadAutoSpecConfig(cwd: string, opts: LoadOptions = {}): P
       if (!isPlain(raw)) return { error: `${path} is not a mapping` };
       return raw.autospec === undefined ? {} : { raw: raw.autospec };
     } catch (e) {
-      return { error: `${path}: ${(e as Error).message}` };
+      return { error: `${path}: ${unreadableReason(e)}` };
     }
   };
   return mergeAutoSpecLayers({

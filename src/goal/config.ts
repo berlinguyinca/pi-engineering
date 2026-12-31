@@ -6,7 +6,7 @@
  *     no_progress_turns: 3     # 2 to 20
  */
 import { join } from "node:path";
-import { readYaml } from "../lifecycle/policy.ts";
+import { readYaml, unreadableReason } from "../lifecycle/policy.ts";
 import { DEFAULT_NO_PROGRESS_TURNS } from "./decide.ts";
 
 export interface GoalConfig {
@@ -44,7 +44,7 @@ export async function loadGoalConfig(agentDir: string): Promise<{ config: GoalCo
   } catch (error) {
     return {
       config: { ...DEFAULT_GOAL_CONFIG },
-      notes: [`goal: engineering.yaml unreadable (${(error as Error).message})`],
+      notes: [`goal: engineering.yaml unreadable (${unreadableReason(error)})`],
     };
   }
 }

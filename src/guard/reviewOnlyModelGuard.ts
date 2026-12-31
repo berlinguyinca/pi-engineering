@@ -49,7 +49,7 @@
  * it bites, not a contract hole.
  */
 import { join } from "node:path";
-import { readYaml } from "../lifecycle/policy.ts";
+import { readYaml, unreadableReason } from "../lifecycle/policy.ts";
 import {
   atCommandPosition,
   extractWriteTargets,
@@ -158,7 +158,7 @@ export async function loadReviewOnlyModelConfig(
   } catch (err) {
     return {
       config: resolveReviewOnlyModelGuardConfig(env, []),
-      notes: [`models off: engineering.yaml unreadable (${(err as Error).message})`],
+      notes: [`models off: engineering.yaml unreadable (${unreadableReason(err)})`],
     };
   }
 }

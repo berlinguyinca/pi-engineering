@@ -29,7 +29,7 @@
  */
 
 import { join } from "node:path";
-import { readYaml } from "../lifecycle/policy.ts";
+import { readYaml, unreadableReason } from "../lifecycle/policy.ts";
 import { assertTrustedCommand, createHerdrPlannotatorTransport } from "../platform/HerdrPlannotatorTransport.ts";
 import { FilePendingPlanStore, PlannotatorAdapter } from "../platform/Plannotator.ts";
 import { resolveStateRoot } from "../runtime/isolation/stateDir.ts";
@@ -276,7 +276,7 @@ export async function loadPlanReviewSettings(
           ? {}
           : { error: `${path} is not a mapping` };
     } catch (e) {
-      return { error: `${path}: ${(e as Error).message}` };
+      return { error: `${path}: ${unreadableReason(e)}` };
     }
   };
   return mergePlanReviewLayers(

@@ -646,7 +646,7 @@ export async function readYaml(path: string): Promise<{ raw: unknown; text?: str
   }
 }
 
-/** Why `readYaml` threw, without the parser's message: that quotes the file, which may hold a secret. */
+/** Why a YAML file could not be read, without the parser's message: that quotes the file, which may hold a secret. */
 export function unreadableReason(err: unknown): string {
   const { code, linePos } = err as { code?: unknown; linePos?: Array<{ line: number; col: number }> };
   if (typeof code !== "string") return "invalid YAML";
@@ -689,7 +689,7 @@ export async function loadPolicy(opts: LoadPolicyOptions): Promise<PolicyLoadRes
 
   let policy = structuredClone(DEFAULT_POLICY);
   const globalResult = await readYaml(globalPath).catch((err: Error) => {
-    issues.push({ path: globalPath, message: `unreadable: ${err.message}`, severity: "warning" });
+    issues.push({ path: globalPath, message: `unreadable: ${unreadableReason(err)}`, severity: "warning" });
     return { raw: undefined };
   });
   if (globalResult.raw !== undefined) {
@@ -698,7 +698,7 @@ export async function loadPolicy(opts: LoadPolicyOptions): Promise<PolicyLoadRes
   }
 
   const repoResult = await readYaml(repoPath).catch((err: Error) => {
-    issues.push({ path: repoPath, message: `unreadable: ${err.message}`, severity: "error" });
+    issues.push({ path: repoPath, message: `unreadable: ${unreadableReason(err)}`, severity: "error" });
     return { raw: undefined };
   });
   if (repoResult.raw !== undefined) {
@@ -806,7 +806,7 @@ export function loadHindsightSettings(cwd: string, agentDir?: string): Hindsight
         // A cwd that is not a directory has no repository config; anything else unreadable fails closed.
         const code = (err as NodeJS.ErrnoException)?.code;
         if (code === "ENOTDIR" || code === "ENOENT") return undefined;
-        issues.push({ path, message: `unreadable: ${(err as Error).message}`, severity: "error" });
+        issues.push({ path, message: `unreadable: ${unreadableReason(err)}`, severity: "error" });
         return undefined;
       }
     };
