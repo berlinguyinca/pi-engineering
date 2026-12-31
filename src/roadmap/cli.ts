@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
+import { unreadableReason } from "../lifecycle/policy.ts";
 import { ALL_EVIDENCE_TYPES, RoadmapEngine, RoadmapError } from "./RoadmapEngine.ts";
 import { MANUAL_TYPES } from "./checks.ts";
 import { parseRoadmap } from "./schema.ts";
@@ -104,7 +105,7 @@ export async function runRoadmapStructural(opts: RoadmapCliOptions): Promise<Roa
       }
     }
   } catch (err) {
-    problems.push(`cannot read evidence index: ${String(err)}`);
+    problems.push(`cannot read evidence index: ${unreadableReason(err)}`);
   }
   if (roadmap) {
     for (const m of roadmap.milestones)

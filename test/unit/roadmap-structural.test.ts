@@ -113,3 +113,15 @@ test("structural: evidence.yaml that is not a list exits 2", async () => {
   const r = await run(roadmap(), "key: value\n");
   assert.equal(r.exitCode, 2);
 });
+
+test("structural: an unreadable evidence.yaml is reported without its content", async () => {
+  for (const [evidence, reason] of [
+    ["token: a: hunter2\n", "BLOCK_AS_IMPLICIT_KEY at line 1, column 8"],
+    ["token: *hunter2\n", "invalid YAML"], // this error names the value itself and has no code
+    [null, "ENOENT"],
+  ] as const) {
+    const r = await run(roadmap(), evidence);
+    assert.equal(r.exitCode, 2);
+    assert.ok(r.text.split("\n").includes(`  - cannot read evidence index: ${reason}`), r.text);
+  }
+});
