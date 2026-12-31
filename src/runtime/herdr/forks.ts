@@ -267,7 +267,7 @@ export class ForkManager {
   }
 
   private scope(rec: ForkRecord) {
-    return { mission_id: rec.missionId, task_id: rec.taskId };
+    return { task_id: rec.taskId };
   }
 
   private emitApproach(
@@ -284,7 +284,6 @@ export class ForkManager {
         attrs: {
           approach_id: rec.approachId,
           origin_id: rec.originNodeId,
-          mission_id: rec.missionId,
           task_id: rec.taskId,
           base_sha: rec.baseSha,
           branch: rec.branch,

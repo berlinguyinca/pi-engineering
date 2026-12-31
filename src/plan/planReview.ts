@@ -411,7 +411,7 @@ async function emitRevision(
 ): Promise<void> {
   if (!emitter) return;
   const node = planNode(rev.missionId, rev.revision);
-  const common = { occurred_at: rev.createdAt, entity_type: "lineage", mission_id: rev.missionId };
+  const common = { occurred_at: rev.createdAt, entity_type: "lineage" };
   const evidence: EvidenceRef[] = [{ kind: "plan", uri: node, digest: rev.planDigest, revision: String(rev.revision) }];
   const key = `${rev.missionId}-r${rev.revision}-${short(rev.planDigest)}`;
   await safeStage(emitter, {
@@ -436,27 +436,6 @@ async function emitRevision(
       },
     },
     evidence_refs: evidence,
-  });
-  // The `produced` edge needs both endpoints to exist in the graph: make sure the mission is there (a bare ensure:
-  // a richer upsert by whoever knows the title wins and is never overwritten by this one).
-  await safeStage(emitter, {
-    ...common,
-    event_id: `plan-${rev.missionId}-mission`,
-    entity_id: `mission:${rev.missionId}`,
-    event_type: "node.upsert",
-    payload: { node_type: "mission", node_id: `mission:${rev.missionId}` },
-  });
-  await safeStage(emitter, {
-    ...common,
-    event_id: `plan-${key}-produced`,
-    entity_id: node,
-    event_type: "edge.add",
-    payload: {
-      edge_type: "produced",
-      from_id: `mission:${rev.missionId}`,
-      to_id: node,
-      attrs: { plan_digest: rev.planDigest },
-    },
   });
   if (parent) {
     const parentNode = planNode(parent.missionId, parent.revision);
@@ -491,7 +470,7 @@ async function emitDecision(
 ): Promise<void> {
   if (!emitter) return;
   const node = planNode(d.missionId, d.revision);
-  const common = { occurred_at: d.decidedAt, entity_type: "lineage", mission_id: d.missionId };
+  const common = { occurred_at: d.decidedAt, entity_type: "lineage" };
   const key = `${missionIdKey(rev)}-${d.outcome}`;
   const state = d.proceed ? (d.outcome === "approved" ? "approved" : "proceeding") : d.outcome;
   await safeStage(emitter, {

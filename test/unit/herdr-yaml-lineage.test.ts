@@ -1,4 +1,4 @@
-/** T16 glue: the global engineering.yaml `herdr:` block drives lineage (room/mission/visibility) and the attention ingest. */
+/** T16 glue: the global engineering.yaml `herdr:` block drives lineage (room/visibility) and the attention ingest. */
 // This file exercises the connection layer itself, so it opts back in from the
 // harness-wide HERDR_DISABLED default (test/support/isolatedState.ts).
 delete process.env.HERDR_DISABLED;
@@ -9,9 +9,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { resetLegacyHerdrEnvWarning, resolveAttentionIngest } from "../../src/runtime/herdr/attentionIngest.ts";
-import { createIngestFromConnection, loadHerdrConnection } from "../../src/runtime/herdr/herdrConnection.ts";
+import {
+  createIngestFromConnection,
+  loadHerdrConnection,
+  resetRetiredHerdrKeyWarnings,
+} from "../../src/runtime/herdr/herdrConnection.ts";
 import { LineageEmitter } from "../../src/runtime/herdr/lineage.ts";
 import { createLineageFromConnection, loadLineageEmitter } from "../../src/runtime/herdr/lineageConfig.ts";
+import { setTelemetrySink } from "../../src/telemetry/sink.ts";
 
 async function setup(block: string): Promise<{ dir: string; key: string }> {
   const dir = await mkdtemp(join(tmpdir(), "pi-yaml-lineage-"));
@@ -41,16 +46,46 @@ function recorder() {
 
 describe("herdr: YAML lineage keys", () => {
   it("parses lineage, visibility and scope ids", async () => {
-    const { dir } = await setup(
-      "  lineage: true\n  visibility: room\n  room_id: room-1\n  workspace_id: ws.1\n  mission_id: m:1\n",
-    );
+    const { dir } = await setup("  lineage: true\n  visibility: room\n  room_id: room-1\n  workspace_id: ws.1\n");
     const { connection, notes } = await loadHerdrConnection(dir);
     assert.deepEqual(notes, []);
     assert.equal(connection?.lineage, true);
     assert.equal(connection?.visibility, "room");
     assert.equal(connection?.roomId, "room-1");
     assert.equal(connection?.workspaceId, "ws.1");
-    assert.equal(connection?.missionId, "m:1");
+  });
+
+  it("retired mission keys keep the connection on: mission_id ignored, visibility private, one warning each", async () => {
+    const notices: string[] = [];
+    const restore = setTelemetrySink((n) => notices.push(n.text));
+    try {
+      resetRetiredHerdrKeyWarnings();
+      const { dir } = await setup(
+        `  lineage: true\n  visibility: mission\n  room_id: room-1\n  mission_id: ${"x y".repeat(99)}\n`,
+      );
+      await loadHerdrConnection(dir);
+      const { connection } = await loadHerdrConnection(dir);
+      assert.equal(connection?.visibility, "private");
+      assert.equal(connection?.roomId, "room-1");
+      assert.ok(!JSON.stringify(connection).includes("x y"));
+      assert.equal(notices.length, 2, notices.join("\n"));
+      assert.ok(notices.some((t) => t.includes("herdr.mission_id")));
+      assert.ok(notices.some((t) => t.includes("herdr.visibility: mission")));
+
+      const state = await mkdtemp(join(tmpdir(), "pi-yaml-lineage-state-"));
+      const { calls, fetch } = recorder();
+      const em = await loadLineageEmitter({ agentDir: dir, envelopeDir: state, fetch });
+      assert.ok(em instanceof LineageEmitter);
+      em.workerSpawned({ agent: "lead", attempt: "lead.1", transition: "t" });
+      await em.idle();
+      assert.ok(calls.length > 0);
+      for (const c of calls) {
+        assert.equal("mission_id" in c.body, false);
+        assert.equal(c.body.visibility_scope, "private");
+      }
+    } finally {
+      restore();
+    }
   });
 
   it("HERDR_DISABLED=1 is a hard off switch even for a valid config", async () => {
@@ -79,7 +114,6 @@ describe("herdr: YAML lineage keys", () => {
       "  lineage: yes-please\n",
       "  visibility: everyone\n",
       "  room_id: 'a b'\n",
-      `  mission_id: ${"x".repeat(129)}\n`,
       "  room_id: 5\n",
       "  frobnicate: 1\n",
     ]) {
@@ -99,33 +133,29 @@ describe("herdr: YAML lineage keys", () => {
 });
 
 describe("LineageEmitter defaultScope", () => {
-  it("stamps room/workspace/mission; per-call fields win", async () => {
+  it("stamps room/workspace on every event", async () => {
     const drafts: Record<string, unknown>[] = [];
     const em = new LineageEmitter({
       source: "pi",
       visibility: "room",
-      defaultScope: { room_id: "room-1", workspace_id: "ws-1", mission_id: "m-default" },
+      defaultScope: { room_id: "room-1", workspace_id: "ws-1" },
       sink: { stage: async (d) => void drafts.push(d as unknown as Record<string, unknown>) },
     });
-    em.workerSpawned({ agent: "a", attempt: "a.1", missionId: "m-real", transition: "t" });
-    em.workerSpawned({ agent: "b", attempt: "b.1", transition: "t" });
+    em.workerSpawned({ agent: "a", attempt: "a.1", transition: "t" });
     await em.idle();
-    const a = drafts.filter((d) => String(d.entity_id).endsWith(":a") || String(d.entity_id).endsWith(":a.1"));
-    const b = drafts.filter((d) => String(d.entity_id).endsWith(":b") || String(d.entity_id).endsWith(":b.1"));
-    assert.ok(a.length && b.length);
+    assert.ok(drafts.length > 0);
     for (const d of drafts) {
       assert.equal(d.room_id, "room-1");
       assert.equal(d.workspace_id, "ws-1");
       assert.equal(d.visibility_scope, "room");
+      assert.equal("mission_id" in d, false);
     }
-    assert.ok(a.every((d) => d.mission_id === "m-real"));
-    assert.ok(b.every((d) => d.mission_id === "m-default"));
   });
 });
 
 describe("loadLineageEmitter from engineering.yaml", () => {
   it("delivers room-scoped v2 envelopes with the YAML key", async () => {
-    const { dir, key } = await setup("  lineage: true\n  visibility: room\n  room_id: room-9\n  mission_id: m-9\n");
+    const { dir, key } = await setup("  lineage: true\n  visibility: room\n  room_id: room-9\n");
     const state = await mkdtemp(join(tmpdir(), "pi-yaml-lineage-state-"));
     const { calls, fetch } = recorder();
     const em = await loadLineageEmitter({ agentDir: dir, envelopeDir: state, fetch });
@@ -137,7 +167,7 @@ describe("loadLineageEmitter from engineering.yaml", () => {
       assert.equal(c.headers.get("x-api-key"), key);
       assert.equal(c.body.schema_version, 2);
       assert.equal(c.body.room_id, "room-9");
-      assert.equal(c.body.mission_id, "m-9");
+      assert.equal("mission_id" in c.body, false);
       assert.equal(c.body.visibility_scope, "room");
       assert.equal(c.body.entity_type, "lineage");
     }

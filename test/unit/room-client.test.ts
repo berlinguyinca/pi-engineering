@@ -155,7 +155,8 @@ describe("/room over the authenticated Herdr API", () => {
     const out = await runRoomCommand("", { agentDir: dir });
     assert.equal(out.level, "info");
     assert.match(out.text, /Room room-1 \(seq 7\)/);
-    assert.match(out.text, /mission m-77/);
+    assert.match(out.text, /Project tree \(2 tasks\)/);
+    assert.doesNotMatch(out.text, /mission|m-77/);
     assert.match(out.text, /\[accepted\] pi-laptop: build the thing RED/);
     assert.match(out.text, /└ \[pending\] claude-b: review it/, "child task nests under its parent");
     assert.match(out.text, /● pi-laptop \[pi\] ag-1/);

@@ -21,7 +21,6 @@ export type GithubLineageState = "pending" | "running" | "blocked" | "done" | "f
 export type GithubEdgeType = "issue_link" | "dependency" | "produced" | "validated";
 
 export interface GithubLineageScope {
-  mission_id?: string;
   task_id?: string;
 }
 
@@ -65,12 +64,14 @@ export interface GithubLineageSink {
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
 export function subjectNodeId(subject: LinkSubject): string | undefined {
-  if (!subject.id || subject.id.length > 190 || CONTROL.test(subject.id)) return undefined;
+  // Herdr has no missions: a link whose subject is one has no node there, so no edge either.
+  if (subject.kind === "mission" || !subject.id || subject.id.length > 190 || CONTROL.test(subject.id))
+    return undefined;
   return `${subject.kind}:${subject.id}`;
 }
 
 function scopeOf(link: GithubLinkRecord): GithubLineageScope {
-  return { mission_id: link.missionId, ...(link.subject.kind === "task" ? { task_id: link.subject.id } : {}) };
+  return link.subject.kind === "task" ? { task_id: link.subject.id } : {};
 }
 
 export function targetState(kind: "issue" | "pr", state: string | undefined): GithubLineageState {

@@ -271,7 +271,7 @@ test("worker identity is exported into the pane before the agent starts (launche
   const id = await rt.create({ role: "reviewer", objective: "x", missionId: "mission-7" });
   await rt.start(id);
   assert.deepEqual(order, ["export", "start"]);
-  assert.deepEqual(exported[0], { PI_ENGINEERING_ROLE: "reviewer", PI_ENGINEERING_MISSION_ID: "mission-7" });
+  assert.deepEqual(exported[0], { PI_ENGINEERING_ROLE: "reviewer" });
 });
 
 test("an env export failure never blocks the agent from starting", async () => {

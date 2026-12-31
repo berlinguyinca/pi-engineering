@@ -313,12 +313,10 @@ export class HerdrAgentRuntime implements AgentRuntime {
       rec.target = workspace.paneId;
       if (rec.request.isolation === "worktree") rec.worker.worktree = workspace.path;
     }
-    // Worker identity for the runtime report (role/mission shown on the dashboard session row). Best-effort:
-    // without it the agent is simply reported with no role or mission.
+    // Worker identity for the runtime report (the role shown on the dashboard session row). Best-effort:
+    // without it the agent is simply reported with no role.
     if (this.cli.exportEnv) {
-      const vars: Record<string, string> = { PI_ENGINEERING_ROLE: rec.worker.role };
-      if (rec.worker.missionId) vars.PI_ENGINEERING_MISSION_ID = rec.worker.missionId;
-      await this.cli.exportEnv(rec.target, vars).catch(() => {});
+      await this.cli.exportEnv(rec.target, { PI_ENGINEERING_ROLE: rec.worker.role }).catch(() => {});
     }
     try {
       const name = tidyAgentName(`pi-${rec.worker.id}-${rec.worker.role}`)!;
@@ -369,7 +367,6 @@ export class HerdrAgentRuntime implements AgentRuntime {
         // parentRuntimeId is the one real parent datum; absent => no spawn edge.
         parentAgent: parent,
         parentAttempt: parent,
-        missionId: rec.worker.missionId,
         role: rec.worker.role,
         model: rec.worker.model,
         transition: "start",
@@ -391,7 +388,6 @@ export class HerdrAgentRuntime implements AgentRuntime {
           surface: rec.request.parentRuntimeId ? "pane" : "tab",
           id: rec.worker.id,
           agent: rec.worker.id,
-          missionId: rec.worker.missionId,
           at: rec.worker.updated_at,
         },
         state,
@@ -411,7 +407,7 @@ export class HerdrAgentRuntime implements AgentRuntime {
       const transition = this.lineageTransitions.advance(rec.worker.id, state);
       if (transition === null) return;
       lineage.attemptState(
-        { attempt: rec.worker.id, agent: rec.worker.id, missionId: rec.worker.missionId },
+        { attempt: rec.worker.id, agent: rec.worker.id },
         state,
         transition,
         reason,

@@ -64,6 +64,7 @@ describe("a re-planned DAG withdraws what it dropped", () => {
         `issue_link task:${m}/t-2>issue:github.com/a/b#2`,
       ].sort(),
     );
+    assert.doesNotMatch(JSON.stringify(events), /"mission_id"|"mission:/);
     for (const r of removed) assert.ok(r.reason && r.reason.length > 3, "every removal carries a reason");
     const cancelled = events
       .filter((e) => e.event_type === "node.state" && e.payload.state === "cancelled")

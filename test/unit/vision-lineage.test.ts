@@ -38,7 +38,6 @@ test("out emits cause vision_delegate with the text and vision models", () => {
     {
       id: "vision-req-1-out",
       kind: "vision",
-      missionId: null,
       fromSession: "sess-text",
       toSession: "sess-vision",
       state: "acknowledged",
@@ -63,7 +62,7 @@ test("back with ok emits cause vision_return, kind vision and a committed state"
   assert.equal(c.toSession, "sess-text");
   assert.equal(c.fromModel, "text-model");
   assert.equal(c.toModel, "lab/qwen3.8-vision");
-  assert.equal(c.missionId, null);
+  assert.equal("missionId" in c, false);
   assert.equal(c.checkpointSha, null);
 });
 

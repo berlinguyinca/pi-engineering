@@ -2,7 +2,7 @@
 // HERDR_DISABLED default (test/support/isolatedState.ts).
 delete process.env.HERDR_DISABLED;
 /**
- * T16 wiring: the plan CLIs (standalone `plan` and `plan --from-autospec`) project the mission, the plan revision, its
+ * T16 wiring: the plan CLIs (standalone `plan` and `plan --from-autospec`) project the plan revision, its
  * digest, the review decision and the AutoSpec issue DAG into Herdr through the global-YAML emitter. The recorded
  * requests are the proof; each assertion fails when the caller is removed.
  */
@@ -74,35 +74,38 @@ async function plan(s: Setup, args: string[], stdin: unknown) {
 const events = (s: Setup) => s.calls.map((c) => c.body).sort((a, b) => a.source_sequence - b.source_sequence);
 const byType = (s: Setup, type: string) => events(s).filter((e) => e.event_type === type);
 
+/** No mission node, edge endpoint, envelope field or attribute. Ids such as `plan:<id>/<rev>` stay opaque. */
+function assertNoMission(s: Setup): void {
+  const sent = JSON.stringify(events(s));
+  assert.doesNotMatch(sent, /"mission_id"|"mission:|"node_type":"mission"/);
+}
+
 const LOW = { goal: "tidy the docs", tasks: [{ objective: "tidy the docs", write_domains: ["docs/x.md"] }] };
 
 describe("standalone plan CLI -> Herdr", () => {
-  it("projects the mission, the plan revision with its digest, the decision and the produced edge", async () => {
+  it("projects the plan revision with its digest and the decision, and nothing about missions", async () => {
     const s = setup("  lineage: true\n  visibility: room\n  room_id: room-7\n");
     const r = await plan(s, [], LOW);
     assert.equal(r.code, 0, r.err);
-    const mission = `mission:${r.json?.missionId}`;
     const planNode = `plan:${r.json?.missionId}/${r.json?.revision}`;
     const upserts = byType(s, "node.upsert");
-    const m = upserts.find((e) => e.payload.node_id === mission);
-    assert.ok(m, "mission node was sent");
-    assert.equal(m.payload.state, "pending");
-    assert.equal(m.payload.label, "tidy the docs");
-    const p = upserts.find((e) => e.payload.node_id === planNode);
-    assert.equal(p?.payload.attrs.plan_digest, r.json?.planDigest, "the digest on the node is the CLI's digest");
+    assert.deepEqual(
+      upserts.map((e) => e.payload.node_id),
+      [planNode],
+    );
+    const p = upserts[0]!;
+    assert.equal(p.payload.attrs.plan_digest, r.json?.planDigest, "the digest on the node is the CLI's digest");
     const decision = byType(s, "node.state").find((e) => e.payload.node_id === planNode);
     assert.ok(decision, "the review decision (skipped by policy) reached Herdr");
-    const edge = byType(s, "edge.add").find((e) => e.payload.edge_type === "produced");
-    assert.deepEqual([edge?.payload.from_id, edge?.payload.to_id], [mission, planNode]);
-    // the mission node precedes the edge that needs it (Herdr refuses an edge to an undefined node)
-    assert.ok(m.source_sequence < edge?.source_sequence);
+    assert.equal(byType(s, "edge.add").length, 0);
+    assertNoMission(s);
     // scope, visibility, key and instance come from the YAML through the emitter
     for (const e of events(s)) {
       assert.equal(e.room_id, "room-7");
       assert.equal(e.visibility_scope, "room");
     }
     assert.ok(s.calls.every((c) => c.headers.get("x-api-key") === s.key));
-    assert.equal(m.payload.attrs.instance_id, "pi-plan-1");
+    assert.equal(p.payload.attrs.instance_id, "pi-plan-1");
   });
 
   it("an approved Plannotator decision becomes a reviewed edge bound to the plan digest", async () => {
@@ -199,7 +202,7 @@ describe("plan --from-autospec -> Herdr", () => {
       const def = upserts.find((u) => u.payload.node_id === e.payload.to_id);
       assert.ok((def?.source_sequence ?? 1e9) < e.source_sequence, e.payload.to_id);
     }
-    assert.ok(upserts.some((e) => e.payload.node_id === `mission:${missionId}`));
+    assertNoMission(s);
   });
 
   it("DAG refused (not enabled / bad executor): nothing is sent", async () => {

@@ -309,7 +309,7 @@ describe("scenario 1 / worker spawn, review evidence and the Herdr graph (real p
   const read = (id: string, user: string) => plane.c("GET", `/graph/nodes/${encodeURIComponent(id)}`, { user });
 
   it("a reported worker reaches the room: the member sees it, an outsider and a wrong id see the same 404", async () => {
-    new LineageAttempt(emitterRef, { agent: taskIds.lead, attempt: "EXE-s1-lead", missionId: mission, role: "lead" });
+    new LineageAttempt(emitterRef, { agent: taskIds.lead, attempt: "EXE-s1-lead", role: "lead" });
     await emitterRef.idle();
     const seen = await eventually(async () => {
       const r = await read(`agent:${taskIds.lead}`, "alice");
@@ -327,7 +327,7 @@ describe("scenario 1 / worker spawn, review evidence and the Herdr graph (real p
   });
 
   it("a checkpoint is evidence: an artifact PRODUCED by the attempt, bound to the exact commit; a new session rolls over without changing agent/attempt ids", async () => {
-    const impl = new LineageAttempt(emitterRef, { agent: taskIds.impl, attempt: "EXE-s1-impl", missionId: mission });
+    const impl = new LineageAttempt(emitterRef, { agent: taskIds.impl, attempt: "EXE-s1-impl" });
     impl.onSession("S-a");
     impl.checkpoint("TCP-impl", SHA);
     impl.onSession("S-b");
@@ -393,14 +393,9 @@ describe("scenario 1 / worker spawn, review evidence and the Herdr graph (real p
     assert.equal(n.body.node.attrs.plan_digest, planRun.json.planDigest, "the node carries the CLI's digest");
     assert.equal(n.body.node.attrs.risk_class, planRun.json.riskClass);
     assert.equal(n.body.node.state, "proceeding", "skipped by policy: allowed to proceed, not 'approved'");
-    const m = await read(`mission:${mission}`, "alice");
-    assert.equal(m.status, 200, "the CLI defined the mission node the produced edge needs");
-    assert.equal(m.body.node.label, "tidy the docs");
+    assert.equal((await read(`mission:${mission}`, "alice")).status, 404, "Herdr has no missions");
     const produced = ((await hoodOf(planNode)).body.edges ?? []).filter((e: any) => e.edge_type === "produced");
-    assert.deepEqual(
-      produced.map((e: any) => [e.from_id, e.to_id]),
-      [[`mission:${mission}`, planNode]],
-    );
+    assert.deepEqual(produced, []);
     // paired negative: the same read by a signed-in non-member answers like an absent node
     assert.equal((await read(planNode, "bob")).status, 404);
 
@@ -460,7 +455,7 @@ describe("scenario 1 / standalone survives the control plane being absent or dow
     const env = join(w.cwd, "env");
     const em = await loadLineageEmitter({ agentDir: w.agentDir, envelopeDir: env });
     assert.ok(em);
-    new LineageAttempt(em, { agent: "TSK-dead", attempt: "EXE-dead", missionId: r.json.missionId });
+    new LineageAttempt(em, { agent: "TSK-dead", attempt: "EXE-dead" });
     await em.idle();
     const st = new EnvelopeStore({ dir: env });
     assert.ok((await st.outbox.pending()).length > 0, "undelivered lineage must be queued, not dropped");

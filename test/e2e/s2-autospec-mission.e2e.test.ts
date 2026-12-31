@@ -331,16 +331,13 @@ describe("scenario 2 / AutoSpec mission: DAG -> worktrees -> PR -> independent r
     );
   });
 
-  it("the plan CLI itself writes the mission and the DAG to Herdr (planCli builds the YAML lineage emitter): a Pi source registered, the mission and its tasks are in the graph", async () => {
+  it("the plan CLI itself writes the DAG to Herdr (planCli builds the YAML lineage emitter): a Pi source registered, its tasks are in the graph and no mission is", async () => {
     const sources = Object.keys(await plane.sources("operator"));
     assert.ok(
       sources.some((s) => s.includes("pi")),
       `a Pi source registered: ${sources.join(",")}`,
     );
-    // org scope: readable by an ordinary (viewer) key, which is not the operator bypass
-    const mission = await plane.node(`mission:${missionId}`, "viewer");
-    assert.equal(mission.status, 200, JSON.stringify(mission.body));
-    assert.equal(mission.body.node.attrs.source, "autospec");
+    assert.equal((await plane.node(`mission:${missionId}`, "viewer")).status, 404, "Herdr has no missions");
     for (const t of ["t-1", "t-2", "t-3"]) {
       const n = await plane.node(`task:${missionId}/${t}`, "viewer");
       assert.equal(n.status, 200, t);
@@ -385,7 +382,6 @@ describe("scenario 2 / AutoSpec mission: DAG -> worktrees -> PR -> independent r
       const attempt = new LineageAttempt(emitter, {
         agent: `TSK-${t.taskId}`,
         attempt: `EXE-${t.taskId}`,
-        missionId,
       });
       attempt.onSession(`S-${t.taskId}`);
     }

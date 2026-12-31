@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import { Ledger } from "../ledger/Ledger.ts";
 import { type FileLock, LedgerLockTimeoutError, acquireFileLock } from "../ledger/fileLock.ts";
 import { loadHerdrConnection } from "../runtime/herdr/herdrConnection.ts";
-import { loadPlanCliLineage } from "../runtime/herdr/missionLineage.ts";
+import { loadPlanCliLineage } from "../runtime/herdr/planCliLineage.ts";
 import { type GithubClient, createGithubClient, refConfigOf } from "./client.ts";
 import { LedgerGithubStore } from "./ledgerStore.ts";
 import {

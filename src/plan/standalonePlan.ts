@@ -22,7 +22,7 @@ import { assertRootMissionAllowed } from "../execution/missionMode.ts";
 import { createHerdrPlannotatorTransport } from "../platform/HerdrPlannotatorTransport.ts";
 import { PlannotatorAdapter } from "../platform/Plannotator.ts";
 import type { LineageEmitter } from "../runtime/herdr/lineage.ts";
-import { type PlanCliLineageDeps, emitMissionPlanned, loadPlanCliLineage } from "../runtime/herdr/missionLineage.ts";
+import { type PlanCliLineageDeps, loadPlanCliLineage } from "../runtime/herdr/planCliLineage.ts";
 import { LedgerPlanStore } from "./ledgerPlanStore.ts";
 import {
   PLAN_REVIEW_MODES,
@@ -239,11 +239,6 @@ export async function runStandalonePlan(
     // Herdr projection (T16 wiring): only when the GLOBAL engineering.yaml has an enabled `herdr:` block. Absent, this
     // is null and nothing below sends anything anywhere.
     lineage = await loadPlanCliLineage(env, deps);
-    emitMissionPlanned(lineage, {
-      missionId,
-      title,
-      source: "standalone",
-    });
     try {
       const configured =
         deps.adapter === undefined && deps.policy === undefined && !pluggedAdapter

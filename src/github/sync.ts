@@ -252,7 +252,6 @@ export async function githubSync(deps: GithubSyncDeps): Promise<GithubSyncReport
       signal.target,
       { attrs: { rereview_head: signal.headSha, rereview_signal: signal.signalId } },
       `rereview:${signal.signalId}`,
-      { mission_id: signal.missionId },
     );
   }
 
@@ -266,7 +265,6 @@ export async function githubSync(deps: GithubSyncDeps): Promise<GithubSyncReport
     const ref = parseCanonicalId(link.target, cfg);
     const head = lower(link.observed.headSha);
     if (!ref || ref.kind !== "pr" || !head || !/^[0-9a-f]{7,64}$/.test(head)) continue;
-    const scope = { mission_id: link.missionId };
     let runs: CheckRun[] = [];
     // No answer from the checks API (absent, failing or malformed) is "no CI evidence", never "no checks needed".
     // The statuses surface counts as checks: Woodpecker (#722) publishes there and nowhere else, so a head whose
@@ -285,7 +283,7 @@ export async function githubSync(deps: GithubSyncDeps): Promise<GithubSyncReport
       }
     }
     const required = deps.requiredChecks?.length ? [...deps.requiredChecks] : undefined;
-    emitCiValidation(sink, ref, head, runs, scope, required ? { required } : {});
+    emitCiValidation(sink, ref, head, runs, {}, required ? { required } : {});
     report.ciPrs++;
 
     if (!deps.quorum) continue;
@@ -346,17 +344,12 @@ export async function githubSync(deps: GithubSyncDeps): Promise<GithubSyncReport
         },
       },
       `gate:${head}:${decision.decision}:${rev}`,
-      scope,
     );
     if (decision.decision === "merge") {
-      lineage?.edgeAdd(
-        "validated",
-        gate,
-        link.target,
-        `gate-valid:${head}:${rev}`,
-        { commit: head, source: "merge-gate" },
-        scope,
-      );
+      lineage?.edgeAdd("validated", gate, link.target, `gate-valid:${head}:${rev}`, {
+        commit: head,
+        source: "merge-gate",
+      });
     } else if (previous?.decision === "merge") {
       // The gate no longer says merge (at this or another head): withdraw Pi's own edge, with the reason.
       lineage?.edgeRemove(
@@ -365,7 +358,6 @@ export async function githubSync(deps: GithubSyncDeps): Promise<GithubSyncReport
         link.target,
         `merge gate is now ${decision.decision}: ${decision.reasons[0] ?? "no reason"}`.slice(0, 300),
         `gate-void:${head}:${rev}`,
-        scope,
       );
     }
   }
@@ -396,7 +388,7 @@ export async function githubSync(deps: GithubSyncDeps): Promise<GithubSyncReport
   if (items.length) {
     const graph = buildDependencyGraph(items, { cfg });
     const refs = new Map<string, GithubRef>();
-    const define = (r: GithubRef, state?: "open" | "closed", scopeMission?: string): void => {
+    const define = (r: GithubRef, state?: "open" | "closed"): void => {
       const id = canonicalId({ ...r, kind: r.kind === "unknown" ? "issue" : r.kind });
       if (!id || refs.has(refKey(r))) return;
       refs.set(refKey(r), r);
@@ -408,16 +400,14 @@ export async function githubSync(deps: GithubSyncDeps): Promise<GithubSyncReport
           attrs: { repo: `${r.host}/${r.owner}/${r.repo}`, number: r.number },
         },
         `ghd-node:${id}:${state ?? "?"}`,
-        scopeMission ? { mission_id: scopeMission } : {},
       );
     };
-    const missionOf = (r: GithubRef) => issueLinks.find((l) => l.target === `issue:${refKey(r)}`)?.missionId;
-    for (const it of items) define(it.ref, it.state, missionOf(it.ref));
+    for (const it of items) define(it.ref, it.state);
     for (const e of graph.edges) {
       const p = parseCanonicalId(`issue:${e.prerequisite}`, cfg);
       if (p) define(p);
     }
-    emitDependencyEdges(sink, graph.edges, refs, deps.missionId ? { mission_id: deps.missionId } : {});
+    emitDependencyEdges(sink, graph.edges, refs);
     report.dependencyEdges = graph.edges.length;
   }
   return report;

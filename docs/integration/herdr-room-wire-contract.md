@@ -16,7 +16,7 @@ If the file is absent, or Herdr cannot be imported, the test skips cleanly. All 
 |---|---|---|
 | auth (all) | `Authorization: Bearer <user token>` | 200. Missing, wrong, or `X-API-Key: <token>` header: 401 `{"error":"unauthorized"}` |
 | `rooms` | `GET /rooms` | 200 `{"rooms":[{"room_id","name","role","project_id"}]}` (the field is `room_id`, not `id`) |
-| `status` | `GET /rooms/{id}/state?since=-1&cursor=0&wait=0` | 200 `{seq, changed, events[], next_cursor, agents[], people[], tasks[], flow, links, missions, requests}`. `agents[]`: `agent_id,name,harness_type,owner_user_id,actions,address,aliases,online`. `tasks[]`: `task_id,target_agent_id,target_name,status,text,parent_task_id,untrusted`. Unknown room: 404 `{"error":"not found"}` |
+| `status` | `GET /rooms/{id}/state?since=-1&cursor=0&wait=0` | 200 `{seq, changed, events[], next_cursor, agents[], people[], tasks[], flow, links, missions, requests}` (Pi ignores `missions`: Herdr has none). `agents[]`: `agent_id,name,harness_type,owner_user_id,actions,address,aliases,online`. `tasks[]`: `task_id,target_agent_id,target_name,status,text,parent_task_id,untrusted`. Unknown room: 404 `{"error":"not found"}` |
 | `status` | `GET /rooms/{id}/attention` | 200 `{items[],counts{open,...}}`; an item has `key,category,severity,subject,since,for_you,detail` and NO `title`; `subject` is an object `{node_id,node_type,label}`. 403 `{"code":"insights_disabled"}` when the operator has not enabled insights (Pi shows "Attention: unavailable") |
 | `status` | `GET /rooms/{id}/agents` (used by `assign` to resolve a name) | 200 `{"agents":[...]}` same row shape as `state.agents` |
 | `say` (retired) | No request | Local guidance to use AGAR. |

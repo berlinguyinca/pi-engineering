@@ -69,12 +69,11 @@ function assertEndpointsUpserted(events: EnvelopeV2[]): void {
 
 const SHA = "a".repeat(40);
 
-const attemptRig = (emitter: LineageEmitter) =>
-  new LineageAttempt(emitter, { agent: "task-a", attempt: "EXE-1", missionId: "MSN-lin" });
+const attemptRig = (emitter: LineageEmitter) => new LineageAttempt(emitter, { agent: "task-a", attempt: "EXE-1" });
 
 /** A handoff record moving through its states, as the session handoff reports it. */
 function handOff(emitter: LineageEmitter, id: string, from: string, to: string): void {
-  const base = { id, kind: "context", missionId: "MSN-lin", fromSession: from, fromGeneration: 1 };
+  const base = { id, kind: "context", fromSession: from, fromGeneration: 1 };
   emitter.handoff({ ...base, state: "prepared" });
   emitter.handoff({ ...base, state: "validated" });
   emitter.handoff({ ...base, state: "acknowledged", toSession: to, toGeneration: 2 });

@@ -35,7 +35,6 @@ export const LINEAGE_ENTITY_TYPE = "lineage";
 export const LINEAGE_NODE_KINDS = [
   "room",
   "workspace",
-  "mission",
   "plan",
   "task",
   "agent",
@@ -109,9 +108,9 @@ export interface LineageEmitterOptions {
   visibility?: VisibilityScope;
   /**
    * Scope ids stamped on every draft (e.g. the HCN room this Pi reports into, from the global YAML).
-   * Per-call scope fields win; `mission_id` here is only a default for events that carry none.
+   * Per-call scope fields win.
    */
-  defaultScope?: { room_id?: string; workspace_id?: string; mission_id?: string };
+  defaultScope?: { room_id?: string; workspace_id?: string };
   /**
    * Names this Pi (`herdr.instance_id` in the global YAML). Stamped as `attrs.instance_id` on every node this
    * emitter upserts, which is what Herdr pins a steering request to: another instance sharing the same key is not
@@ -135,7 +134,6 @@ export interface LineageCounters {
 }
 
 export interface LineageScope {
-  mission_id?: string;
   task_id?: string;
   agent_id?: string;
   workspace_id?: string;
@@ -197,7 +195,6 @@ export interface WorkerLineageInput {
   /** REAL parent data only: the parent's logical agent / attempt. */
   parentAgent?: string | null;
   parentAttempt?: string | null;
-  missionId?: string | null;
   taskId?: string | null;
   role?: string | null;
   model?: string | null;
@@ -212,7 +209,6 @@ export interface HandoffLineageInput {
   /** Handoff record id. */
   id: string;
   kind: string;
-  missionId?: string | null;
   fromSession: string;
   /** Only known once the successor acknowledged. */
   toSession?: string | null;
@@ -231,7 +227,6 @@ export interface CheckpointLineageInput {
   checkpointId: string;
   /** Producing attempt (the execution). */
   attempt: string;
-  missionId?: string | null;
   taskId?: string | null;
   sequence: number;
   commit?: string | null;
@@ -278,7 +273,7 @@ export class LineageEmitter {
   private readonly sink: LineageSink;
   private readonly host?: string;
   private readonly visibility?: VisibilityScope;
-  private readonly defaultScope: { room_id?: string; workspace_id?: string; mission_id?: string };
+  private readonly defaultScope: { room_id?: string; workspace_id?: string };
   private readonly instanceId?: string;
   private readonly now: () => Date;
   private readonly onError?: (error: unknown) => void;
@@ -384,7 +379,7 @@ export class LineageEmitter {
 
   /** State of the LOGICAL agent (e.g. aggregated from its attempts). Never from a pane/tab closing. */
   agentState(
-    input: { agent: string; missionId?: string | null; taskId?: string | null },
+    input: { agent: string; taskId?: string | null },
     state: LineageState,
     transition: string,
     reason?: string,
@@ -479,7 +474,7 @@ export class LineageEmitter {
    * never changes the agent or the attempt (the worker may still be running without a pane).
    */
   surfaceState(
-    input: { surface: "tab" | "pane"; id: string; agent: string; missionId?: string | null; at?: string | Date },
+    input: { surface: "tab" | "pane"; id: string; agent: string; at?: string | Date },
     state: "open" | "closed" | "gone",
     transition: string,
     reason?: string,
@@ -491,7 +486,7 @@ export class LineageEmitter {
         this.drop();
         return;
       }
-      const scope = scopeOf(input, input.agent);
+      const scope: LineageScope = { agent_id: input.agent };
       if (state === "open") {
         this.nodeUpsert(
           node,
@@ -510,7 +505,7 @@ export class LineageEmitter {
 
   /** Worker end / state change. Never touches the agent node: only the run ended. */
   attemptState(
-    input: { attempt: string; agent?: string | null; missionId?: string | null; taskId?: string | null },
+    input: { attempt: string; agent?: string | null; taskId?: string | null },
     state: LineageState,
     transition: string,
     reason?: string,
@@ -539,7 +534,6 @@ export class LineageEmitter {
     attempt: string;
     fromSession: string;
     toSession: string;
-    missionId?: string | null;
     taskId?: string | null;
     transition: string;
     at?: string | Date;
@@ -586,7 +580,6 @@ export class LineageEmitter {
     agent: string;
     attempt: string;
     session: string;
-    missionId?: string | null;
     taskId?: string | null;
     transition: string;
     at?: string | Date;
@@ -624,7 +617,6 @@ export class LineageEmitter {
         this.drop();
         return;
       }
-      const scope: LineageScope = input.missionId ? { mission_id: input.missionId } : {};
       const attrs: Record<string, unknown> = {
         handoff_kind: input.kind,
         from_session_id: from,
@@ -637,12 +629,12 @@ export class LineageEmitter {
       };
       const to = lineageNodeId("session", input.toSession);
       if (to) attrs.to_session_id = to;
-      this.nodeUpsert(node, { state: input.state, attrs }, input.state, scope, input.at);
+      this.nodeUpsert(node, { state: input.state, attrs }, input.state, {}, input.at);
       if (to && to !== from && (input.state === "acknowledged" || input.state === "committed")) {
         // Both endpoint sessions are upserted (with the handoff they belong to) before the edge.
-        const endpointAttrs = { handoff_id: node, ...(input.missionId ? { mission_id: input.missionId } : {}) };
-        this.nodeUpsert(from, { attrs: endpointAttrs }, input.id, scope, input.at);
-        this.nodeUpsert(to, { attrs: endpointAttrs }, input.id, scope, input.at);
+        const endpointAttrs = { handoff_id: node };
+        this.nodeUpsert(from, { attrs: endpointAttrs }, input.id, {}, input.at);
+        this.nodeUpsert(to, { attrs: endpointAttrs }, input.id, {}, input.at);
         this.edgeAdd(
           "handoff",
           from,
@@ -655,7 +647,7 @@ export class LineageEmitter {
             ...(input.fromModel ? { from_model: input.fromModel } : {}),
             ...(input.toModel ? { to_model: input.toModel } : {}),
           },
-          scope,
+          {},
           input.at,
         );
       }
@@ -673,10 +665,7 @@ export class LineageEmitter {
         this.drop();
         return;
       }
-      const scope: LineageScope = {
-        ...(input.missionId ? { mission_id: input.missionId } : {}),
-        ...(input.taskId ? { task_id: input.taskId } : {}),
-      };
+      const scope: LineageScope = input.taskId ? { task_id: input.taskId } : {};
       const t = `seq${input.sequence}`;
       const attrs = {
         kind: "checkpoint",
@@ -784,7 +773,7 @@ export class LineageEmitter {
 
   /**
    * Stage a lineage draft that a caller built itself (the plan-review gate does: see `PlanLineageEmitter`) THROUGH
-   * this emitter, so it gets the same room/workspace/mission default scope, visibility, `instance_id` stamp, host
+   * this emitter, so it gets the same room/workspace default scope, visibility, `instance_id` stamp, host
    * label and keyed event id as every other event. Never throws; resolves once the sink settled, so a short-lived
    * CLI can wait for it. A malformed draft is dropped and counted, never repaired.
    */
@@ -805,7 +794,6 @@ export class LineageEmitter {
         payload = attrs ? { ...payload, attrs } : payload;
       }
       const scope: LineageScope = {
-        ...(draft.mission_id ? { mission_id: draft.mission_id } : {}),
         ...(draft.task_id ? { task_id: draft.task_id } : {}),
         ...(draft.agent_id ? { agent_id: draft.agent_id } : {}),
         ...(draft.workspace_id ? { workspace_id: draft.workspace_id } : {}),
@@ -826,9 +814,8 @@ export class LineageEmitter {
   }
 }
 
-function scopeOf(input: { missionId?: string | null; taskId?: string | null }, agent?: string | null): LineageScope {
+function scopeOf(input: { taskId?: string | null }, agent?: string | null): LineageScope {
   return {
-    ...(input.missionId ? { mission_id: input.missionId } : {}),
     ...(input.taskId ? { task_id: input.taskId } : {}),
     ...(agent ? { agent_id: agent } : {}),
   };

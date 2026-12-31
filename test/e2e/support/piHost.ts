@@ -15,8 +15,7 @@ export interface PiHostOptions {
   instanceId: string;
   roomId: string;
   workspaceId?: string;
-  missionId?: string;
-  visibility?: "private" | "mission" | "room" | "org";
+  visibility?: "private" | "room" | "org";
 }
 
 export interface PiHost {
@@ -45,7 +44,6 @@ export async function startPiHost(plane: Plane, o: PiHostOptions): Promise<PiHos
     `  visibility: ${o.visibility ?? "room"}`,
     `  room_id: ${o.roomId}`,
     ...(o.workspaceId ? [`  workspace_id: ${o.workspaceId}`] : []),
-    ...(o.missionId ? [`  mission_id: ${o.missionId}`] : []),
   ];
   writeFileSync(join(agentDir, "engineering.yaml"), `${lines.join("\n")}\n`);
   const notes: string[] = [];
