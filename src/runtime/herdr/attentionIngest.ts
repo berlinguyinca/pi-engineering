@@ -42,7 +42,7 @@ export function legacyHerdrEnvMessage(names: readonly string[], haveYaml: boolea
   const head = `[pi-engineering] ERROR: ${names.join(", ")} ${names.length === 1 ? "is" : "are"} set but no longer read.`;
   const tail = haveYaml
     ? "The `herdr:` block in the global engineering.yaml is used; unset the variable(s)."
-    : "Herdr reporting is OFF until you add a `herdr: {url, api_key_file, instance_id, room_id, mission_id}` block to the global engineering.yaml (see docs/usage.md) and unset the variable(s).";
+    : "Herdr reporting is OFF until you add a `herdr: {url, api_key_file, instance_id, room_id}` block to the global engineering.yaml (see docs/usage.md) and unset the variable(s).";
   return `${head} ${tail}`;
 }
 

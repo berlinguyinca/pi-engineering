@@ -92,10 +92,8 @@ describe("scenario 7 / cross-repo issues in the Herdr graph", () => {
     const refs = new Map(items.map((i) => [refKey(i.ref), i.ref]));
     // the endpoints are materialised first: the plane refuses an edge whose endpoint exists only as an "ensure" placeholder
     for (const i of items)
-      emitter.nodeUpsert(canonicalId(i.ref), { label: `Issue in ${refKey(i.ref)}`, state: "pending" }, "s7-seed", {
-        mission_id: "M-s7",
-      });
-    emitDependencyEdges(emitter, graph.edges, refs, { mission_id: "M-s7" });
+      emitter.nodeUpsert(canonicalId(i.ref), { label: `Issue in ${refKey(i.ref)}`, state: "pending" }, "s7-seed");
+    emitDependencyEdges(emitter, graph.edges, refs);
     // each repo's issue is also linked from a Pi task (the real link-record projection)
     for (const [n, target] of [
       ["t-api", api7],
@@ -169,7 +167,7 @@ describe("scenario 7 / cross-repo issues in the Herdr graph", () => {
       },
     ];
     const g = buildDependencyGraph(items);
-    emitDependencyEdges(emitter, g.edges, new Map(items.map((i) => [refKey(i.ref), i.ref])), { mission_id: "M-s7" });
+    emitDependencyEdges(emitter, g.edges, new Map(items.map((i) => [refKey(i.ref), i.ref])));
     await emitter.idle();
     await eventually(
       async () => (await new EnvelopeStore({ dir: envDir }).outbox.pending()).length === 0,

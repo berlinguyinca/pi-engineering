@@ -131,7 +131,7 @@ describe("scenario 3: one room, two workspaces, two hosts", () => {
     // Host B (workspace ws-b): its own agent
     hostB = await startPiHost(plane, { key: "hostB", instanceId: "pi-b", roomId, workspaceId: "ws-b" });
     agentB = "task-b";
-    new LineageAttempt(hostB.emitter, { agent: agentB, attempt: "EXE-b", missionId: "MSN-s3b" });
+    new LineageAttempt(hostB.emitter, { agent: agentB, attempt: "EXE-b" });
 
     await Promise.all([hostA.drain(), hostB.drain()]);
     await eventually(async () => {

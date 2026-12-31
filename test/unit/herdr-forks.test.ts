@@ -312,6 +312,7 @@ describe("fork creation", () => {
     assert.equal((up[2] as { attrs: Record<string, unknown> }).attrs.base_sha, s.base);
     assert.equal((up[2] as { attrs: Record<string, unknown> }).attrs.origin_id, "task:t1");
     const fe = s.lineage.edges("fork")[0] as unknown[];
+    assert.doesNotMatch(JSON.stringify(s.lineage.ev), /mission_id/, "no scope or attribute names a mission");
     assert.deepEqual([fe[2], fe[3]], ["task:t1", f.node]);
   });
 

@@ -81,7 +81,6 @@ test("buildEnvelope: v2 shape, private default, no trusted actor/received_at", (
   const e = buildEnvelope(
     {
       ...draft("e1"),
-      mission_id: "m1",
       correlation_id: "c1",
       causation_id: "e0",
       evidence_refs: [{ kind: "git", uri: "x", revision: "abc" }],
@@ -93,7 +92,6 @@ test("buildEnvelope: v2 shape, private default, no trusted actor/received_at", (
   assert.equal(e.source_sequence, 7);
   assert.equal(e.occurred_at, "2026-10-22T10:00:00.000Z");
   assert.equal(e.visibility_scope, "private");
-  assert.equal(e.mission_id, "m1");
   assert.equal(e.causation_id, "e0");
   assert.deepEqual(e.evidence_refs, [{ kind: "git", uri: "x", revision: "abc" }]);
   assert.equal("actor" in e, false);
@@ -444,7 +442,7 @@ test("adapter: LedgerEvent keeps its event_id, claims actor in payload, copies o
   assert.equal(e.entity_id, "WI-1");
   assert.equal(e.task_id, "T9");
   assert.equal(e.causation_id, "EVT-0");
-  assert.equal(e.mission_id, undefined);
+  assert.equal("mission_id" in e, false);
   assert.deepEqual(e.evidence_refs, [{ kind: "test-run", uri: "test-run://1" }]);
   assert.deepEqual(e.payload.claimed_actor, { type: "agent", role: "implementer" });
   assert.equal("actor" in e, false);
@@ -504,10 +502,41 @@ test("adapter: InspectorEvent keeps parent_agent_id as data, never as causation;
   assert.equal(e.event_type, "inspector.tool_call");
   assert.equal(e.entity_id, "pane-1");
   assert.equal(e.agent_id, "a2");
-  assert.equal(e.mission_id, undefined);
+  assert.equal("mission_id" in e, false);
   assert.equal(e.causation_id, undefined);
   assert.equal(e.payload.parent_agent_id, "a1");
   assert.equal(e.visibility_scope, "private");
   const noId = inspectorEventToDraft({ kind: "file", ts: "2026-10-22T10:00:00Z" }, { sessionId: "p" });
   assert.match(noId.event_id as string, /^insp_/);
+});
+
+test("adapters: an explicit payload mission_id stays out of the envelope (ledger, platform, telemetry)", () => {
+  const payload = { mission_id: "MSN-x", task_id: "T1" };
+  const at = "2026-10-22T10:00:00Z";
+  const drafts = [
+    ledgerEventToDraft({
+      event_id: "E1",
+      work_item_id: "WI-1",
+      timestamp: at,
+      actor: { type: "system" },
+      type: "task.started",
+      payload,
+    }),
+    platformEventToDraft({
+      event_id: "P1",
+      project_id: "P",
+      run_id: "R",
+      worker_id: "W",
+      timestamp: at,
+      type: "platform.worker.created",
+      actor: "system",
+      payload,
+    }),
+    telemetryEventToDraft({ at, name: "lifecycle.transition", attributes: payload }),
+  ];
+  for (const d of drafts) {
+    const e = buildEnvelope(d, { source: "pi", sourceSequence: 1 });
+    assert.equal("mission_id" in e, false, e.entity_type);
+    assert.equal(e.task_id, "T1", `${e.entity_type}: other explicit ids are still copied`);
+  }
 });

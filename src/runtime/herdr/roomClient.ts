@@ -156,13 +156,9 @@ export function renderRoomView(
 ): string {
   const agents = arr(state.agents);
   const tasks = arr(state.tasks);
-  const missions = arr(state.missions);
   const lines: string[] = [`Room ${str(roomId, 64)}${typeof state.seq === "number" ? ` (seq ${state.seq})` : ""}`];
 
-  lines.push(
-    `Project tree (${missions.length} mission${missions.length === 1 ? "" : "s"}, ${tasks.length} task${tasks.length === 1 ? "" : "s"})`,
-  );
-  for (const m of missions.slice(0, 10)) lines.push(`  mission ${str(m.mission_id, 64)}`);
+  lines.push(`Project tree (${tasks.length} task${tasks.length === 1 ? "" : "s"})`);
   const known = new Set(tasks.map((t) => str(t.task_id, 80)));
   const children = new Map<string, Record<string, unknown>[]>();
   const roots: Record<string, unknown>[] = [];

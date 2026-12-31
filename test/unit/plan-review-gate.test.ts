@@ -390,7 +390,7 @@ describe("gatePlanBeforeWorkers", () => {
     const edges = drafts
       .filter((d) => d.event_type === "edge.add")
       .map((d) => d.payload as { edge_type: string; from_id: string; to_id: string; attrs: Record<string, string> });
-    assert.ok(edges.some((e) => e.edge_type === "produced" && e.from_id === "mission:M14" && e.to_id === "plan:M14/2"));
+    assert.equal(edges.filter((e) => e.edge_type === "produced").length, 0);
     assert.ok(
       edges.some((e) => e.edge_type === "supersession" && e.from_id === "plan:M14/2" && e.to_id === "plan:M14/1"),
     );
@@ -399,15 +399,15 @@ describe("gatePlanBeforeWorkers", () => {
     const revs = ledger.listPlanRevisions("M14");
     assert.equal(reviewed[1]?.attrs.plan_digest, revs[1]?.planDigest);
     assert.equal(reviewed[0]?.attrs.plan_digest, revs[0]?.planDigest);
-    assert.ok(drafts.every((d) => d.entity_type === "lineage" && d.mission_id === "M14" && d.event_id));
-    // the mission ensure is re-staged for every revision under ONE id on purpose: Herdr dedupes the replay
+    assert.ok(drafts.every((d) => d.entity_type === "lineage" && !("mission_id" in d) && d.event_id));
+    assert.ok(!JSON.stringify(drafts).includes("mission"), "no mission node, edge or id is sent");
     const ids = drafts.map((d) => d.event_id);
-    const repeated = ids.filter((id, i) => ids.indexOf(id) !== i);
-    assert.deepEqual(repeated, ["plan-M14-mission"], "the only repeated id is the idempotent mission ensure");
+    assert.equal(new Set(ids).size, ids.length, "every event id is used once");
 
+    const before = drafts.length;
     const none = new MemoryPlanLedger();
     await gatePlanBeforeWorkers({ missionId: "M15", goal: "g", plan: async () => LOW(), ledger: none });
-    assert.equal(drafts.filter((d) => d.mission_id === "M15").length, 0);
+    assert.equal(drafts.length, before, "without an emitter nothing is staged");
   });
 
   it("an emitter that throws never blocks planning", async () => {

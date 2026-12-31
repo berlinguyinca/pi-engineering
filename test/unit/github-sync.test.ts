@@ -95,6 +95,14 @@ const quorum = (q: Partial<QuorumView>) => async () => ({
 const green: RestCheckRun[] = [{ name: "ci", status: "completed", conclusion: "success" }];
 
 describe("githubSync", () => {
+  it("names no mission in any lineage call", async () => {
+    const { store, rec, client } = await world();
+    client.runs = green;
+    await githubSync({ client, store, cfg, lineage: rec as never, quorum: quorum({ status: "satisfied" }) });
+    assert.ok(rec.calls.length > 0);
+    assert.doesNotMatch(JSON.stringify(rec.calls), /mission_id/);
+  });
+
   it("is inert without a client", async () => {
     const { store, rec } = await world();
     const r = await githubSync({ client: null, store, cfg, lineage: rec as never });

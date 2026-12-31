@@ -1846,6 +1846,11 @@ known is **128 000** tokens — never 260 000/262 144, which came from an admiss
 implementation rather than from any model.
 
 
+Herdr has no missions, so Pi sends it none: lineage events carry no `mission_id` and there are no mission nodes or
+edges (a GitHub link whose subject is a mission adds the issue or PR node only). Node ids such as
+`plan:<id>/<revision>` and `task:<id>/<task>` are unchanged opaque keys. In an existing `herdr:` block, `mission_id`
+is ignored and `visibility: mission` is read as `private`; each is warned about once, and the connection stays on.
+
 ### `/room`
 
 `/room` is a thin client over Herdr's authenticated collaboration API, using only the `herdr:` block above (`url`,

@@ -104,7 +104,6 @@ export class WorkGraph {
         role: w.role,
         model: w.model,
         taskId: null,
-        missionId: null,
         transition,
         at: w.created_at,
       });

@@ -14,7 +14,6 @@ function toHandoff(e: LineageEvent): HandoffLineageInput {
   const base = {
     id: `vision-${e.requestId}-${e.phase}`,
     kind,
-    missionId: null,
     checkpointSha: null,
     fromModel: e.fromModel,
     toModel: e.toModel,

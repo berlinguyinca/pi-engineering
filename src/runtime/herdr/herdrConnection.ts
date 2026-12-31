@@ -6,10 +6,12 @@
  *     api_key_file: /home/me/.config/herdr/key # absolute, mode 0600, owned by you, one line
  *     instance_id: pi-laptop-1                 # optional; names this Pi when several share one key
  *     lineage: true                            # optional (default false): emit typed lineage events
- *     visibility: room                         # optional private|mission|room|org (default private)
+ *     visibility: room                         # optional private|room|org (default private)
  *     room_id: room-abc                        # optional: stamped on every lineage event
  *     workspace_id: ws-1                       # optional
- *     mission_id: m-1                          # optional default mission for events that carry none
+ *
+ * Herdr has no missions. An old config may still hold `mission_id` or `visibility: mission`: the first is ignored,
+ * the second reads as `private` (the narrower scope), and each is warned about once. The connection stays on.
  *
  * A repository file cannot set it. Anything malformed or unsafe yields `null` plus a note and the caller stays
  * silent. The key is read from the file and never logged, copied into an error, or accepted inline.
@@ -18,8 +20,9 @@
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { readYaml } from "../../lifecycle/policy.ts";
+import { emitTelemetry } from "../../telemetry/sink.ts";
 import { ControlPlaneIngest } from "./ControlPlaneIngest.ts";
-import type { VisibilityScope } from "./envelope.ts";
+import { VISIBILITY_SCOPES, type VisibilityScope } from "./envelope.ts";
 import type { EnvelopeStore } from "./envelopeStore.ts";
 
 export interface HerdrConnection {
@@ -31,12 +34,35 @@ export interface HerdrConnection {
   visibility?: VisibilityScope;
   roomId?: string;
   workspaceId?: string;
-  missionId?: string;
 }
 
-const SCOPE_KEYS = ["room_id", "workspace_id", "mission_id"] as const;
-const VISIBILITIES: readonly string[] = ["private", "mission", "room", "org"];
-const KNOWN_KEYS = new Set(["url", "api_key_file", "instance_id", "lineage", "visibility", ...SCOPE_KEYS]);
+const SCOPE_KEYS = ["room_id", "workspace_id"] as const;
+/** `mission_id` is retired: still accepted so that an old config does not switch the connection off. */
+const KNOWN_KEYS = new Set([
+  "url",
+  "api_key_file",
+  "instance_id",
+  "lineage",
+  "visibility",
+  "mission_id",
+  ...SCOPE_KEYS,
+]);
+
+const warnedRetired = new Set<string>();
+/** Test hook: let the once-per-process warnings fire again. */
+export function resetRetiredHerdrKeyWarnings(): void {
+  warnedRetired.clear();
+}
+
+function warnRetired(name: string, effect: string): void {
+  if (warnedRetired.has(name)) return;
+  warnedRetired.add(name);
+  emitTelemetry({
+    level: "warning",
+    key: `herdr-retired:${name}`,
+    text: `engineering.yaml: \`${name}\` is retired (Herdr has no missions) and ${effect}; remove it`,
+  });
+}
 
 const LOOPBACK = new Set(["127.0.0.1", "[::1]", "localhost"]);
 const INSTANCE_RE = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -134,19 +160,21 @@ export async function loadHerdrConnection(
     if (typeof block.lineage !== "boolean") return off("`herdr.lineage` must be true or false");
     out.lineage = block.lineage;
   }
-  if (block.visibility !== undefined) {
-    if (typeof block.visibility !== "string" || !VISIBILITIES.includes(block.visibility)) {
-      return off("`herdr.visibility` must be private, mission, room or org");
-    }
-    out.visibility = block.visibility as VisibilityScope;
+  if (block.mission_id !== undefined) warnRetired("herdr.mission_id", "is ignored");
+  if (block.visibility === "mission") {
+    warnRetired("herdr.visibility: mission", "is read as private");
+    out.visibility = "private";
+  } else if (block.visibility !== undefined) {
+    const visibility = VISIBILITY_SCOPES.find((v) => v === block.visibility);
+    if (!visibility) return off("`herdr.visibility` must be private, room or org");
+    out.visibility = visibility;
   }
   for (const key of SCOPE_KEYS) {
     const v = block[key];
     if (v === undefined) continue;
     if (typeof v !== "string" || !INSTANCE_RE.test(v)) return off(`\`herdr.${key}\` must be 1-128 of A-Za-z0-9._:-`);
     if (key === "room_id") out.roomId = v;
-    else if (key === "workspace_id") out.workspaceId = v;
-    else out.missionId = v;
+    else out.workspaceId = v;
   }
   return { connection: out, notes: [] };
 }

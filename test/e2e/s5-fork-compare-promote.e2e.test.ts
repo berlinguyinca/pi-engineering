@@ -286,10 +286,7 @@ describe("scenario 5: comment on a failed review, fork from history, compare, pr
     executionId = log.execution(task, { status: "RUNNING" }).execution_id;
     store = log.read();
     attemptNode = `attempt:${executionId}`;
-    new LineageAttempt(host.emitter, { agent: "task-a", attempt: executionId, missionId: "MSN-s5" }).checkpoint(
-      "TCP-s5",
-      sha.C1,
-    );
+    new LineageAttempt(host.emitter, { agent: "task-a", attempt: executionId }).checkpoint("TCP-s5", sha.C1);
     await host.drain();
 
     // the failed review: an external reviewer's operator key writes a `reviewed` edge bound to C1. (AutoSpec's own

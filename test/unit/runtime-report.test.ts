@@ -13,7 +13,6 @@ test("reportRuntimeFacts sends the runtime on the existing session record, with 
   };
   const env = {
     PI_ENGINEERING_ROLE: "reviewer",
-    PI_ENGINEERING_MISSION_ID: "m-1",
   };
   const r = reportRuntimeFacts(ingest as never, "w1:p2", env, 15);
   await new Promise((res) => setTimeout(res, 70));

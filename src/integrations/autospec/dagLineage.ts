@@ -43,18 +43,16 @@ export function withdrawDroppedDag(
   current: DagProjectionRecord,
 ): void {
   if (!lineage || !previous) return;
-  const scope = { mission_id: current.missionId };
   const keep = (list: Array<[string, string]>) => new Set(list.map(([a, b]) => `${a}\u0000${b}`));
   const dep = keep(current.dependencies);
   const links = keep(current.issueLinks);
   const reason = "no longer in the re-planned DAG";
   for (const [a, b] of previous.dependencies)
-    if (!dep.has(`${a}\u0000${b}`)) lineage.edgeRemove("dependency", a, b, reason, `dag-drop:${a}>${b}`, scope);
+    if (!dep.has(`${a}\u0000${b}`)) lineage.edgeRemove("dependency", a, b, reason, `dag-drop:${a}>${b}`);
   for (const [a, b] of previous.issueLinks)
-    if (!links.has(`${a}\u0000${b}`)) lineage.edgeRemove("issue_link", a, b, reason, `dag-drop:${a}>${b}`, scope);
+    if (!links.has(`${a}\u0000${b}`)) lineage.edgeRemove("issue_link", a, b, reason, `dag-drop:${a}>${b}`);
   const tasks = new Set(current.tasks);
-  for (const t of previous.tasks)
-    if (!tasks.has(t)) lineage.nodeState(t, "cancelled", `dag-drop:${t}`, { reason }, scope);
+  for (const t of previous.tasks) if (!tasks.has(t)) lineage.nodeState(t, "cancelled", `dag-drop:${t}`, { reason });
 }
 
 export function emitDagLineage(
@@ -72,7 +70,6 @@ export function emitDagLineage(
     projection,
   };
   if (!lineage) return out;
-  const scope = { mission_id: ingest.missionId };
   const seenIssues = new Set<string>();
   for (const task of ingest.tasks) {
     const taskId = task.task_id;
@@ -85,13 +82,13 @@ export function emitDagLineage(
       node,
       { label: task.objective.slice(0, 120), state: "pending", attrs: { role: task.role, source: "autospec" } },
       "dag",
-      { ...scope, task_id: taskId },
+      { task_id: taskId },
     );
     out.tasks++;
     projection.tasks.push(node);
     for (const dep of task.depends_on ?? []) {
       const to = dagTaskNodeId(ingest.missionId, dep);
-      lineage.edgeAdd("dependency", node, to, `dag:${taskId}>${dep}`, { source: "autospec" }, scope);
+      lineage.edgeAdd("dependency", node, to, `dag:${taskId}>${dep}`, { source: "autospec" });
       if (to) {
         out.dependencies++;
         projection.dependencies.push([node, to]);
@@ -118,7 +115,6 @@ export function emitDagLineage(
             attrs: { repo: `${parsed.ref.host}/${parsed.ref.owner}/${parsed.ref.repo}`, number: parsed.ref.number },
           },
           "dag-issue",
-          scope,
         );
         out.issues++;
       }
@@ -129,10 +125,7 @@ export function emitDagLineage(
         id,
         `dag:${taskId}>${id}`,
         { provenance: "autospec", source: "issue_refs" },
-        {
-          ...scope,
-          task_id: taskId,
-        },
+        { task_id: taskId },
       );
     }
   }

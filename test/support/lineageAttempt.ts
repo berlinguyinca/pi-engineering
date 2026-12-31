@@ -2,17 +2,14 @@ import type { LineageEmitter } from "../../src/runtime/herdr/lineage.ts";
 
 /** Reports one worker attempt to an emitter: the logical agent is the task, every run of it is an attempt. */
 export class LineageAttempt {
-  readonly scope: { agent: string; attempt: string; missionId: string | null; taskId: string };
+  readonly scope: { agent: string; attempt: string; taskId: string };
   private readonly emitter: LineageEmitter;
   private session: string | null = null;
   private checkpoints = 0;
 
-  constructor(
-    emitter: LineageEmitter,
-    ids: { agent: string; attempt: string; missionId?: string; role?: string; parentAgent?: string },
-  ) {
+  constructor(emitter: LineageEmitter, ids: { agent: string; attempt: string; role?: string; parentAgent?: string }) {
     this.emitter = emitter;
-    this.scope = { agent: ids.agent, attempt: ids.attempt, missionId: ids.missionId ?? null, taskId: ids.agent };
+    this.scope = { agent: ids.agent, attempt: ids.attempt, taskId: ids.agent };
     emitter.workerSpawned({
       ...this.scope,
       role: ids.role ?? "implementer",

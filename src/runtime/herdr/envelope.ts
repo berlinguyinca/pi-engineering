@@ -21,8 +21,8 @@ import { randomUUID } from "node:crypto";
 
 export const ENVELOPE_SCHEMA_VERSION = 2 as const;
 
-export type VisibilityScope = "private" | "mission" | "room" | "org";
-export const VISIBILITY_SCOPES: readonly VisibilityScope[] = ["private", "mission", "room", "org"];
+export type VisibilityScope = "private" | "room" | "org";
+export const VISIBILITY_SCOPES: readonly VisibilityScope[] = ["private", "room", "org"];
 
 /** Existing v1 `source` rule: identifies the sequence domain. */
 export const SOURCE_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
@@ -42,7 +42,6 @@ export interface EnvelopeIds {
   project_id?: string;
   room_id?: string;
   workspace_id?: string;
-  mission_id?: string;
   task_id?: string;
   agent_id?: string;
   /** The agent INSTANCE (a Pi process / worker). */
@@ -100,7 +99,6 @@ const ID_KEYS = [
   "project_id",
   "room_id",
   "workspace_id",
-  "mission_id",
   "task_id",
   "agent_id",
   "agent_instance_id",

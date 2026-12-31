@@ -18,7 +18,7 @@ import { join, resolve } from "node:path";
 import { LedgerPlanStore } from "../../plan/ledgerPlanStore.ts";
 import { loadPlanReviewSettings } from "../../plan/planReviewConfig.ts";
 import type { StandalonePlanDeps, StandalonePlanIo } from "../../plan/standalonePlan.ts";
-import { emitMissionPlanned, loadPlanCliLineage } from "../../runtime/herdr/missionLineage.ts";
+import { loadPlanCliLineage } from "../../runtime/herdr/planCliLineage.ts";
 import { ingestAutoSpecDag } from "./dagIngest.ts";
 import { emitDagLineage } from "./dagLineage.ts";
 import { bindAutoSpecPlan } from "./planBinding.ts";
@@ -118,7 +118,6 @@ export async function runAutoSpecPlan(
       out(`${JSON.stringify({ result: "rejected", code: "ID_CONFLICT", reason })}\n`);
       return 2;
     }
-    emitMissionPlanned(lineage, { missionId: ingest.missionId, title, source: "autospec" });
     const settings =
       deps.adapter === undefined && deps.policy === undefined ? await loadPlanReviewSettings(cwd, { env }) : null;
     const outcome = await bindAutoSpecPlan(ingest, {

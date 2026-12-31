@@ -34,7 +34,7 @@ export interface ConnectionLineageOptions extends LineageWiringOptions {
  * `conn.lineage === true`. The ingest gets a durable envelope store: a store-less ingest (what
  * createIngestFromConnection builds by default) is v1-only, has no diagnostics() and so
  * createLineageEmitter would return null for it. The key is sent directly (never logged) and
- * redirects are refused. room/workspace/mission ids become the emitter's default scope and
+ * redirects are refused. room/workspace ids become the emitter's default scope and
  * `visibility` (default private) is the scope of every event.
  */
 export function createLineageFromConnection(
@@ -57,7 +57,6 @@ export function createLineageFromConnection(
   const defaultScope = {
     ...(conn.roomId ? { room_id: conn.roomId } : {}),
     ...(conn.workspaceId ? { workspace_id: conn.workspaceId } : {}),
-    ...(conn.missionId ? { mission_id: conn.missionId } : {}),
   };
   return createLineageEmitter(
     { ingest },
