@@ -12,7 +12,7 @@
  */
 
 import { join } from "node:path";
-import { readYaml } from "../../lifecycle/policy.ts";
+import { readYaml, unreadableReason } from "../../lifecycle/policy.ts";
 import { loadHerdrConnection } from "./herdrConnection.ts";
 import {
   FileSteeringLedger,
@@ -263,7 +263,7 @@ export async function loadSteeringSettings(agentDir: string): Promise<SteeringSe
   try {
     raw = (await readYaml(join(agentDir, "engineering.yaml"))).raw;
   } catch (err) {
-    return off(`steering off: engineering.yaml unreadable (${(err as Error).message})`);
+    return off(`steering off: engineering.yaml unreadable (${unreadableReason(err)})`);
   }
   const block = isPlain(raw) ? raw.steering : undefined;
   if (block === undefined) return { enabled: false, intervalMs: DEFAULT_INTERVAL_MS, notes: [] };

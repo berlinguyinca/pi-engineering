@@ -646,6 +646,14 @@ export async function readYaml(path: string): Promise<{ raw: unknown; text?: str
   }
 }
 
+/** Why `readYaml` threw, without the parser's message: that quotes the file, which may hold a secret. */
+export function unreadableReason(err: unknown): string {
+  const { code, linePos } = err as { code?: unknown; linePos?: Array<{ line: number; col: number }> };
+  if (typeof code !== "string") return "invalid YAML";
+  const at = linePos?.[0];
+  return at ? `${code} at line ${at.line}, column ${at.col}` : code;
+}
+
 function envOverride(): Plain | undefined {
   const raw = process.env.PI_ENGINEERING_POLICY;
   if (!raw?.trim()) return undefined;

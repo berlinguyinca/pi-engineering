@@ -781,6 +781,16 @@ describe("forks settings: global YAML only, off unless valid", () => {
       assert.ok(s.notes[0]?.startsWith("forks off:"), bad);
     }
   });
+  it("the note about an unreadable file never quotes the file", async () => {
+    for (const [line, reason] of [
+      ["room_id: a: hunter2", "BLOCK_AS_IMPLICIT_KEY at line 1, column 10"],
+      ["room_id: *hunter2", "invalid YAML"],
+    ]) {
+      const s = await write(`${line}\n`);
+      assert.equal(s.enabled, false);
+      assert.deepEqual(s.notes, [`forks off: engineering.yaml unreadable (${reason})`]);
+    }
+  });
 });
 
 describe("production wiring (createForkRuntime)", () => {

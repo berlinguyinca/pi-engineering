@@ -19,7 +19,7 @@
 
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { readYaml } from "../../lifecycle/policy.ts";
+import { readYaml, unreadableReason } from "../../lifecycle/policy.ts";
 import { emitTelemetry } from "../../telemetry/sink.ts";
 import { ControlPlaneIngest } from "./ControlPlaneIngest.ts";
 import { VISIBILITY_SCOPES, type VisibilityScope } from "./envelope.ts";
@@ -113,14 +113,6 @@ function readKeyFile(path: string): { key: string } | { error: string } {
     if (c <= 0x1f || c === 0x7f) return { error: "api_key_file must hold a single line" };
   }
   return { key };
-}
-
-/** Why the file could not be read, without the parser's message: that quotes the file, which may hold a secret. */
-function unreadableReason(err: unknown): string {
-  const { code, linePos } = err as { code?: unknown; linePos?: Array<{ line: number; col: number }> };
-  if (typeof code !== "string") return "invalid YAML";
-  const at = linePos?.[0];
-  return at ? `${code} at line ${at.line}, column ${at.col}` : code;
 }
 
 /** The `herdr:` block of the global `engineering.yaml`, or null (with a note) when absent or unsafe. */

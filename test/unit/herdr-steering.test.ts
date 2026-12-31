@@ -365,6 +365,19 @@ test("settings: absent or malformed YAML is off; only the global file can enable
   }
 });
 
+test("settings: the note about an unreadable file never quotes the file", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "steer-"));
+  for (const [line, reason] of [
+    ["room_id: a: hunter2", "BLOCK_AS_IMPLICIT_KEY at line 1, column 10"],
+    ["room_id: *hunter2", "invalid YAML"],
+  ]) {
+    await writeFile(join(dir, "engineering.yaml"), `${line}\n`);
+    const s = await loadSteeringSettings(dir);
+    assert.equal(s.enabled, false);
+    assert.deepEqual(s.notes, [`steering off: engineering.yaml unreadable (${reason})`]);
+  }
+});
+
 test("standalone: nothing is built without the YAML switch and a safe herdr connection, and no network is touched", async () => {
   const dir = await mkdtemp(join(tmpdir(), "steer-"));
   let fetched = 0;
